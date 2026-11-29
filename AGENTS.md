@@ -74,6 +74,7 @@ db/schema.sql                # DBスキーマの正（マイグレーション�
 db/official_event_environments.sql  # 環境の例外の登録データ（official_events の取り込み後に流す）
 adr/                         # 設計判断の記録と、アルゴリズム仕様書
 config/crontab               # cmd配下のバッチの定期実行定義（ホストOSのcron）
+config/logrotate-vsrecorder  # バッチのログのローテーション定義（本番の /etc/logrotate.d へ置く雛形）
 ```
 
 ### リクエストの流れ
@@ -306,7 +307,11 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
 ```
 
 - `make deploy` は `make build`（cron が叩く `bin/` のバッチ）→ イメージの pull →
-  コンテナの作り直し、の順に進む。コンテナの作り直しで数秒止まる。
+  コンテナの作り直し → 名前の無くなった古いイメージの削除（作られて7日以内は残す）、の順に進む。
+  コンテナの作り直しで数秒止まる。
+- コンテナのログは `docker-compose.yml` の `logging` で 10MiB × 3世代に抑えている。バッチのログ
+  （`/var/log/vsrecorder/`）は `config/logrotate-vsrecorder` を本番の `/etc/logrotate.d/vsrecorder`
+  に置いてローテーションする。これも `config/crontab` と同じく雛形で、置き方はファイル冒頭に書いた。
 - **For Production（`production.yml`、`v*` タグで起動）は使っていない。** 2026-11-29 時点で
   タグは1つも無く、実行履歴も無い。バージョンを固定して出す運用に変えるときは、
   `docker-compose.yml` のイメージ指定とあわせて直すこと。

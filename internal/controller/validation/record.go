@@ -30,6 +30,10 @@ func RecordGetMiddleware() gin.HandlerFunc {
 		}
 
 		eventType, err := helper.ParseQueryEventType(ctx)
+		if err != nil {
+			apierror.ErrBadRequest.JSON(ctx, err)
+			return
+		}
 
 		helper.SetLimit(ctx, limit)
 		helper.SetOffset(ctx, offset)

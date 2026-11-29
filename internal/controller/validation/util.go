@@ -1,28 +1,15 @@
 package validation
 
 import (
-	"encoding/json"
-	"io"
-	"log/slog"
-	"net/http"
 	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"github.com/gin-gonic/gin"
-
-	"github.com/vsrecorder/core-apiserver/internal/controller/apierror"
-	"github.com/vsrecorder/core-apiserver/internal/httpclient"
 )
 
 const (
 	DateLayout = time.DateOnly
 )
-
-// DeckIDCheckURL はデッキコードの実在確認APIのURL。外部サイトへ実通信せずに
-// テストできるよう、httptestサーバへ差し替え可能な変数にしている。
-var DeckIDCheckURL = "https://www.pokemon-card.com/deck/deckIDCheck.php"
 
 // 文字列長の上限。VARCHARのカラムは db/schema.sql の定義と対応させており、
 // 超過した値がPostgres側のエラー(500)になる前に400として弾く。
@@ -156,86 +143,4 @@ func isValidTCGMeisterURL(s string) bool {
 // スキーマ上は収まる文字列を誤って拒否してしまう。
 func exceedsLength(s string, max int) bool {
 	return utf8.RuneCountInString(s) > max
-}
-
-type DeckIDCheckResponse struct {
-	Result    int    `json:"result"`
-	ErrMsg    string `json:"errMsg"`
-	DeckID    string `json:"deckID"`
-	Existence int    `json:"existence"`
-}
-
-// deckCodeCheckLogAttrs はデッキコード確認APIのログに共通で付与する属性を返す。
-// request_idはアクセスログと突き合わせるためにRequestIDMiddlewareが設定した値を利用する。
-// deckCodeCheckLogAttrs はデッキコード検証APIのログに共通で載せる属性を返す。
-// request_id は ContextHandler が ctx から付与するためここには含めない。
-func deckCodeCheckLogAttrs(deckCode string) []any {
-	return []any{
-		slog.String("deck_code", deckCode),
-		slog.String("request_url", DeckIDCheckURL),
-	}
-}
-
-func checkDeckCode(ctx *gin.Context, logger *slog.Logger, deckCode string) {
-	data := url.Values{}
-	data.Add("deckID", deckCode)
-
-	resp, err := httpclient.PostForm(DeckIDCheckURL, data)
-
-	if err != nil {
-		logger.ErrorContext(
-			ctx.Request.Context(),
-			"failed to request deck code check API",
-			append(
-				deckCodeCheckLogAttrs(deckCode),
-				slog.String("error_message", err.Error()),
-			)...,
-		)
-
-		apierror.ErrInternalServerError.JSON(ctx, err)
-		return
-	}
-
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		logger.ErrorContext(
-			ctx.Request.Context(),
-			"deck code check API returned non-200 status",
-			append(
-				deckCodeCheckLogAttrs(deckCode),
-				slog.Int("status_code", resp.StatusCode),
-			)...,
-		)
-
-		switch resp.StatusCode {
-		case http.StatusServiceUnavailable:
-			apierror.ErrServiceUnavailable.JSON(ctx)
-			return
-		case http.StatusGatewayTimeout:
-			apierror.ErrGatewayTimeout.JSON(ctx)
-			return
-		default:
-			apierror.ErrBadGateway.JSON(ctx)
-			return
-		}
-	}
-
-	body, err := io.ReadAll(resp.Body)
-
-	if err != nil {
-		apierror.ErrInternalServerError.JSON(ctx, err)
-		return
-	}
-
-	var res DeckIDCheckResponse
-	if err := json.Unmarshal(body, &res); err != nil {
-		apierror.ErrInternalServerError.JSON(ctx, err)
-		return
-	}
-
-	if res.Existence == 0 {
-		apierror.ErrBadRequest.JSON(ctx, err)
-		return
-	}
 }

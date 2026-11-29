@@ -6,7 +6,7 @@
 
 ## Context
 
-「対戦環境分析(週次デッキ使用率)」は、プラットフォーム全体のデッキ使用率ランキングを非会員にも公開するレポートである([webapp `/deck_meta`](webapp/src/app/deck_meta/page.tsx))。本ADRは以下の3つを扱う。
+「対戦環境分析(週次デッキ使用率)」は、プラットフォーム全体のデッキ使用率ランキングを非会員にも公開するレポートである([webapp `/deck_meta`](../../webapp/src/app/deck_meta/page.tsx))。本ADRは以下の3つを扱う。
 
 1. **使用率ランキングの算出方法** — 何を母数に、どの単位でデッキを同一視して数えるか
 2. **スプライト未設定票の救済** — スプライトが登録されていない対戦を、デッキ名から推測して集計に含める仕組み
@@ -22,7 +22,7 @@
 
 ### 既存コードベースの前提(踏襲する規約)
 
-- **スプライトの識別子は `pokemon_sprites.id`(`VARCHAR(128)`)** で、`'0006'`(リザードン)、`'0006_mega_x'`(メガリザードンX)のような padded 形式。`national_pokedex_no` のような数値IDではない。名前は同テーブルの `name` に持つ([schema.sql](core-apiserver/db/schema.sql))。
+- **スプライトの識別子は `pokemon_sprites.id`(`VARCHAR(128)`)** で、`'0006'`(リザードン)、`'0006_mega_x'`(メガリザードンX)のような padded 形式。`national_pokedex_no` のような数値IDではない。名前は同テーブルの `name` に持つ([schema.sql](../db/schema.sql))。
 - **中間テーブルは `(親ID, position, pokemon_sprite_id)` + `PRIMARY KEY(親ID, position)`** の形。`match_pokemon_sprites` / `deck_pokemon_sprites` が前例。`position` は UI の表示スロット(1枠目/2枠目)に対応する。
 - レイヤードアーキテクチャ(gin + gorm): `entity` → `repository`(interface) → `infrastructure` → `usecase` → `controller`。
 - バッチは `cmd/<name>/main.go` に置き、`-dry-run` を既定 true にする(`cmd/backfill-tonamel-events` 等)。
@@ -35,7 +35,7 @@
 
 ### D1. 使用率の母数は「のべ票数」— 1対戦につき自分・相手の2票
 
-1マッチから**2票**を独立に生成する([weekly_deck_usage_stat.go](core-apiserver/internal/infrastructure/weekly_deck_usage_stat.go))。
+1マッチから**2票**を独立に生成する([weekly_deck_usage_stat.go](../internal/infrastructure/weekly_deck_usage_stat.go))。
 
 - **相手側の票**: 相手デッキの指紋に1票。勝敗は `!victory_flg`(記録者が負けた = その指紋が勝った)
 - **自分側の票**: 自分デッキの指紋に1票。勝敗は `victory_flg` そのまま
@@ -52,7 +52,7 @@
 
 ### D2. デッキの同一視は「スプライト指紋」— 名前は使わない
 
-指紋は `NormalizeFingerprint`([fingerprint.go](core-apiserver/internal/infrastructure/fingerprint.go))が決める。
+指紋は `NormalizeFingerprint`([fingerprint.go](../internal/infrastructure/fingerprint.go))が決める。
 
 - スプライトIDの**重複を排除**する
 - 集計キーは**並び順を無視**する(ソートしてカンマ連結)。登録順の違いで変種が分裂しないため
@@ -69,13 +69,13 @@
 
 ### D3. 出現数が閾値未満の変種は「その他」に集約する
 
-`minVariantCount = 3` 未満の変種は、指紋 `""`・スプライト空の1件にまとめる。少数の変種をそのまま公開すると個人が特定されうるため(匿名化・希薄化対策、[DATA_STRATEGY.md](vsrecorder/DATA_STRATEGY.md) 第5章)。
+`minVariantCount = 3` 未満の変種は、指紋 `""`・スプライト空の1件にまとめる。少数の変種をそのまま公開すると個人が特定されうるため(匿名化・希薄化対策、[DATA_STRATEGY.md](../../vsrecorder/DATA_STRATEGY.md) 第5章)。
 
 **この「その他」は `total_votes` に含まれる。** 後述する「集計不能で除外される票」とは別物なので混同しないこと。
 
 ### D4. 並び順は使用率の降順、同数は勝率の降順
 
-「その他」は常に末尾。サーバ側で確定した順序を webapp 側でも同じ規則で安定ソートし直す([WeeklyDeckUsagePanel.tsx](webapp/src/app/components/organisms/DeckMeta/WeeklyDeckUsagePanel.tsx))。
+「その他」は常に末尾。サーバ側で確定した順序を webapp 側でも同じ規則で安定ソートし直す([WeeklyDeckUsagePanel.tsx](../../webapp/src/app/components/organisms/DeckMeta/WeeklyDeckUsagePanel.tsx))。
 
 使用率の分母は UI で切り替えられる。「全体」は `total_votes`、「その他を除く」は `total_votes - その他の件数` をフロント側で再計算する(この表示では「その他」自身は分母から外れるため「集計対象外」と表示する)。
 
@@ -110,7 +110,7 @@
 
 ### D6. 名前の正規化は表記ゆれを吸収する
 
-`NormalizeDeckName`([deck_name.go](core-apiserver/internal/infrastructure/deck_name.go))が突合の直前に次を行う。辞書側・デッキ名側の**両方に等しくかかる**。
+`NormalizeDeckName`([deck_name.go](../internal/infrastructure/deck_name.go))が突合の直前に次を行う。辞書側・デッキ名側の**両方に等しくかかる**。
 
 1. 全角英数→半角、半角カナ→全角カナ(`width.Fold`)。半角濁点は結合文字になるため **NFC で合成**する(`ﾊﾞ`→`バ`)
 2. **ひらがな→カタカナ**(U+3041〜U+3096 に +0x60)
@@ -155,7 +155,7 @@ CREATE TABLE deck_name_aliases (
 
 **デッキ名とスプライトを両方登録している記録が、そのまま名前→スプライトの教師データになる。** 外部データも LLM も不要。
 
-処理は4段階([deck_name_alias_generator.go](core-apiserver/internal/infrastructure/deck_name_alias_generator.go))。
+処理は4段階([deck_name_alias_generator.go](../internal/infrastructure/deck_name_alias_generator.go))。
 
 ```
 供給側(教師データ)                        需要側(救済対象)
@@ -260,11 +260,11 @@ API は `GET /api/v1beta/deck_meta/weekly_usage?week=<月曜日YYYY-MM-DD>`(認�
 
 ## 3. フロントエンド (webapp)
 
-レスポンス形式が変わらないため、変更は注記1行のみ([WeeklyDeckUsagePanel.tsx](webapp/src/app/components/organisms/DeckMeta/WeeklyDeckUsagePanel.tsx))。
+レスポンス形式が変わらないため、変更は注記1行のみ([WeeklyDeckUsagePanel.tsx](../../webapp/src/app/components/organisms/DeckMeta/WeeklyDeckUsagePanel.tsx))。
 
 > ※ポケモン未設定の対戦はデッキ名から推測して集計しています
 
-週の既定値は**先週**(今週は記録が途中経過で使用率が変動しやすいため)。週は月曜始まりで、`week` パラメータはその週の月曜日を `YYYY-MM-DD` で表す([week.ts](webapp/src/app/utils/week.ts))。
+週の既定値は**先週**(今週は記録が途中経過で使用率が変動しやすいため)。週は月曜始まりで、`week` パラメータはその週の月曜日を `YYYY-MM-DD` で表す([week.ts](../../webapp/src/app/utils/week.ts))。
 
 ## 4. Consequences
 

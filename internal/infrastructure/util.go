@@ -5,11 +5,9 @@ import (
 	"database/sql/driver"
 	"errors"
 	"log/slog"
-	"math/rand"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	ulid "github.com/oklog/ulid/v2"
 	"gorm.io/gorm"
 
 	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
@@ -17,7 +15,6 @@ import (
 )
 
 var (
-	entropy    = rand.New(rand.NewSource(time.Now().UnixNano()))
 	DateLayout = time.DateOnly
 )
 
@@ -41,13 +38,6 @@ type AnyTime struct{}
 func (a AnyTime) Match(v driver.Value) bool {
 	_, ok := v.(time.Time)
 	return ok
-}
-
-func generateId() (string, error) {
-	ms := ulid.Timestamp(time.Now())
-	id, err := ulid.New(ms, entropy)
-
-	return id.String(), err
 }
 
 // wrapError は gorm の永続化エラーをドメインエラーへ変換する。

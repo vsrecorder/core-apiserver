@@ -2,7 +2,6 @@ package validation
 
 import (
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -102,7 +101,7 @@ func TestReferenceIdLengthValidation(t *testing.T) {
 
 			ctx, w := newValidationJSONContext(t, string(b))
 
-			DeckCreateMiddleware(slog.Default())(ctx)
+			DeckCreateMiddleware()(ctx)
 
 			require.Equal(t, http.StatusBadRequest, w.Code)
 		})
@@ -116,7 +115,7 @@ func TestReferenceIdLengthValidation(t *testing.T) {
 
 			ctx, w := newValidationJSONContext(t, string(b))
 
-			DeckCreateMiddleware(slog.Default())(ctx)
+			DeckCreateMiddleware()(ctx)
 
 			require.Equal(t, http.StatusOK, w.Code)
 		})

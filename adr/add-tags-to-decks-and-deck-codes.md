@@ -2,7 +2,7 @@
 
 ## ステータス
 
-提案中 (Proposed) — 2026-07-12
+採用 (Accepted) — 実装済み(2026-07-12 に提案。稼働DBへの適用は本文の「既存データの補正」を参照)
 
 ## Context
 
@@ -14,12 +14,12 @@
 
 本機能は以下の既存規約・パターンを踏襲する:
 
-- **多対多は「エンティティ別の中間テーブル + FK制約」で表現する。** 既に `deck_pokemon_sprites` / `match_pokemon_sprites`([schema.sql:511-529](core-apiserver/db/schema.sql#L511-L529))という前例がある。ポリモーフィック(`taggable_type` + `taggable_id` の単一中間テーブル)は採用しない(理由は後述)。
+- **多対多は「エンティティ別の中間テーブル + FK制約」で表現する。** 既に `deck_pokemon_sprites` / `match_pokemon_sprites`([schema.sql](../db/schema.sql))という前例がある。ポリモーフィック(`taggable_type` + `taggable_id` の単一中間テーブル)は採用しない(理由は後述)。
 - ID は ULID (`VARCHAR(26)`)。`internal/usecase/util.go` の `generateId()` で生成。
 - 各エンティティは `created_at` / `updated_at` / `deleted_at`(`gorm.DeletedAt` によるソフトデリート)を持つ。所有者は `user_id VARCHAR(32)`。
 - レイヤードアーキテクチャ(gin + gorm): `entity` → `repository`(interface) → `infrastructure`(model + impl) → `usecase` → `controller`(+ `dto` / `presenter` / `validation`)。
 - 複数テーブルへの書き込みは `TransactionManager.Do(ctx, func)` でトランザクション化する。
-- **子要素はエンティティの作成/更新リクエストに埋め込んで渡す。** `pokemon_sprites` が `DeckCreateRequest` / `DeckUpdateRequest` に配列で埋め込まれている([dto/deck.go](core-apiserver/internal/controller/dto/deck.go))のと同じ形をタグにも適用する。
+- **子要素はエンティティの作成/更新リクエストに埋め込んで渡す。** `pokemon_sprites` が `DeckCreateRequest` / `DeckUpdateRequest` に配列で埋め込まれている([dto/deck.go](../internal/controller/dto/deck.go))のと同じ形をタグにも適用する。
 - フロントエンド(webapp)は Next.js の BFF(`src/app/api/*/route.ts`)経由でバックエンドに中継し、`src/app/types/*.ts` に型を定義、`src/app/components/**` で描画する。
 
 ---
@@ -109,7 +109,7 @@ CREATE TABLE deck_code_tags (
 CREATE INDEX idx_deck_code_tags_tag_id ON deck_code_tags(tag_id);
 ```
 
-GRANT 一覧([schema.sql:731 付近](core-apiserver/db/schema.sql#L731))にも既存テーブルと揃えて追加する:
+GRANT 一覧([schema.sql](../db/schema.sql) 末尾)にも既存テーブルと揃えて追加する:
 
 ```sql
 GRANT SELECT ON tags           TO grafana;

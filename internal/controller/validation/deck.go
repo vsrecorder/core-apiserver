@@ -1,8 +1,6 @@
 package validation
 
 import (
-	"log/slog"
-
 	"github.com/gin-gonic/gin"
 
 	"github.com/vsrecorder/core-apiserver/internal/controller/apierror"
@@ -44,7 +42,7 @@ func DeckGetMiddleware() gin.HandlerFunc {
 	}
 }
 
-func DeckCreateMiddleware(logger *slog.Logger) gin.HandlerFunc {
+func DeckCreateMiddleware() gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		// private_flg を省いた要求は非公開として扱う。bool の既定値(false)のままだと公開になり、
 		// 他人から GET /decks/:id とデッキコード(メモを含む)を読まれる。JSON に無いキーは
@@ -73,10 +71,11 @@ func DeckCreateMiddleware(logger *slog.Logger) gin.HandlerFunc {
 				return
 			}
 
-			// フロントエンド側でデッキコードの有効性を確認しているのでチェックは不要だが、念のためサーバ側でも確認したいが、
-			// 大量のリクエストが来ると外部APIに負荷がかかるので、現状はコメントアウトしている。
-			// もし外部APIの負荷が問題ない場合は、コメントアウトを解除してチェックを有効化する。
-			//checkDeckCode(ctx, logger, req.DeckCode)
+			// デッキコードが公式サイトに実在するかは確かめない(形式だけ上で検証する)。
+			// 確かめると作成のたびに www.pokemon-card.com へ問い合わせることになり、利用者が
+			// 増えたときの外部APIへの負荷が読めないため。webapp が入力時に確認している。
+			// サーバ側の確認処理(checkDeckCode)は使われないまま残っていたので 2026-11-29 に消した。
+			// 戻すときはコミット 6f39225 の validation/util.go を参照する。
 		}
 
 		if !validatePokemonSprites(req.PokemonSprites) {

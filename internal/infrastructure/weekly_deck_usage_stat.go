@@ -16,11 +16,9 @@ import (
 
 // minVariantCount はプラットフォーム公開時にデッキ変種を個別表示する最小出現数。
 // これ未満の変種は匿名化・希薄化対策として「その他」に集約する（DATA_STRATEGY 第5章）。
+// 「その他」は指紋・スプライトが空の1行で返し、表示名は webapp が付ける(adr/deck-meta-algorithms.md 1.5)。
 // 暫定値であり、データ量に応じて調整する。
 const minVariantCount = 3
-
-// otherVariantLabel は minVariantCount 未満の変種をまとめる「その他」枠のラベル。
-const otherVariantLabel = "その他"
 
 type WeeklyDeckUsageStat struct {
 	db *gorm.DB

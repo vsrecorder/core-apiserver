@@ -239,7 +239,10 @@ func newFirebaseAuthClient(ctx context.Context) (*auth.Client, error) {
 			return nil, err
 		}
 
-		opts = append(opts, option.WithCredentialsJSON(credentials))
+		// 種類を明示して読ませる。WithCredentialsJSON は JSON の type を見て何でも受け付けるため
+		// 非推奨になった(外部から受け取った設定で任意の認証方式に切り替えられる)。
+		// ここで組み立てるのは常にサービスアカウントの JSON(buildCredentialsJSON)。
+		opts = append(opts, option.WithAuthCredentialsJSON(option.ServiceAccount, credentials))
 		config.ProjectID = projectId
 	} else if projectId != "" {
 		config.ProjectID = projectId

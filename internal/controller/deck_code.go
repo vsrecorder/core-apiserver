@@ -57,7 +57,7 @@ func (c *DeckCode) RegisterRoute(relativePath string) {
 		r.POST(
 			"",
 			authentication.RequiredAuthenticationMiddleware(),
-			validation.DeckCodeCreateMiddleware(c.logger),
+			validation.DeckCodeCreateMiddleware(),
 			c.Create,
 		)
 		r.PUT(

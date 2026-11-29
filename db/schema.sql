@@ -1112,7 +1112,7 @@ INSERT INTO designations (id, tier, code, emoji, name, description, criteria_typ
 
 
 -- 公式サイト(プレイヤーズクラブ)のアバター一覧(avatar_search API)を
--- cmd/sync-avatars バッチで定期的に同期して保持するマスタテーブル。
+-- cmd/sync-pokemon-avatars バッチで定期的に同期して保持するマスタテーブル。
 -- id は公式サイトの avatar_id をそのまま使う。
 CREATE TABLE pokemon_avatars (
     id         INT NOT NULL PRIMARY KEY,

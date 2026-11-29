@@ -14,6 +14,11 @@ import (
 )
 
 func TestBuildStatPeriod(t *testing.T) {
+	// 今日を m6 の期間内に固定する。終了日を過ぎた環境だけは「現在の環境か」を問い合わせる
+	// ため、実際の日付のままだと下のケースの前提(問い合わせない)が日付で変わってしまう。
+	// 終了日を過ぎたときの振る舞いは TestBuildStatPeriodAfterToDate で見る。
+	overrideTimeNow(t, time.Date(2026, 8, 15, 12, 0, 0, 0, time.Local))
+
 	// チャンピオンズリーグ2027横浜(2026-09-20〜22)は m6a(09-16〜)の期間に開催されるが、
 	// カードプールは m6(ストームエメラルダ)まで、という実際のケースを模した値。
 	m6 := entity.NewEnvironment(
@@ -120,6 +125,81 @@ func TestBuildStatPeriod(t *testing.T) {
 		officialEventEnvironmentRepo.EXPECT().FindAll(gomock.Any()).Return(nil, errors.New("db error"))
 
 		period, err := buildStatPeriod(t.Context(), environmentRepo, officialEventEnvironmentRepo, "m6", time.Time{}, time.Time{})
+
+		require.Error(t, err)
+		require.Equal(t, repository.StatPeriod{}, period)
+	})
+}
+
+// 環境テーブルは次の環境が登録されるまで更新されないことがある。今日が終了日を過ぎていても、
+// その環境が現在の環境(開始日が最新)なら終了日で区切らない。環境の判定(FindByDate)では
+// この環境になる記録が、統計から外れないようにするため。
+func TestBuildStatPeriodAfterToDate(t *testing.T) {
+	m6a := entity.NewEnvironment(
+		"m6a", "30th CELEBRATION",
+		time.Date(2026, 9, 16, 0, 0, 0, 0, time.Local),
+		time.Date(2026, 11, 26, 0, 0, 0, 0, time.Local),
+	)
+	m7 := entity.NewEnvironment(
+		"m7", "次の環境",
+		time.Date(2026, 11, 27, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 2, 18, 0, 0, 0, 0, time.Local),
+	)
+	// m6a の終了日(11/26)を過ぎた日
+	overrideTimeNow(t, time.Date(2026, 11, 29, 12, 0, 0, 0, time.Local))
+
+	setup := func(t *testing.T) (*mock_repository.MockEnvironmentInterface, *mock_repository.MockOfficialEventEnvironmentInterface) {
+		mockCtrl := gomock.NewController(t)
+		environmentRepo := mock_repository.NewMockEnvironmentInterface(mockCtrl)
+		officialEventEnvironmentRepo := mock_repository.NewMockOfficialEventEnvironmentInterface(mockCtrl)
+		environmentRepo.EXPECT().FindById(gomock.Any(), "m6a").Return(m6a, nil)
+		return environmentRepo, officialEventEnvironmentRepo
+	}
+
+	t.Run("正常系_次の環境が未登録なら終了日で区切らない", func(t *testing.T) {
+		environmentRepo, officialEventEnvironmentRepo := setup(t)
+		environmentRepo.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(m6a, nil)
+		officialEventEnvironmentRepo.EXPECT().FindAll(gomock.Any()).Return(map[uint]string{}, nil)
+
+		period, err := buildStatPeriod(t.Context(), environmentRepo, officialEventEnvironmentRepo, "m6a", time.Time{}, time.Time{})
+
+		require.NoError(t, err)
+		require.Equal(t, time.Date(2026, 9, 16, 0, 0, 0, 0, time.Local), period.From)
+		require.True(t, period.To.IsZero(), "上限は付けない")
+	})
+
+	t.Run("正常系_次の環境が未登録なら他の条件の上限だけが残る", func(t *testing.T) {
+		environmentRepo, officialEventEnvironmentRepo := setup(t)
+		environmentRepo.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(m6a, nil)
+		officialEventEnvironmentRepo.EXPECT().FindAll(gomock.Any()).Return(map[uint]string{}, nil)
+
+		// year_month=2026-11 相当
+		baseFrom := time.Date(2026, 11, 1, 0, 0, 0, 0, time.Local)
+		baseTo := time.Date(2026, 12, 1, 0, 0, 0, 0, time.Local)
+
+		period, err := buildStatPeriod(t.Context(), environmentRepo, officialEventEnvironmentRepo, "m6a", baseFrom, baseTo)
+
+		require.NoError(t, err)
+		require.Equal(t, baseFrom, period.From)
+		require.Equal(t, baseTo, period.To, "11/27 以降も含む")
+	})
+
+	t.Run("正常系_次の環境が登録済みなら従来どおり終了日の翌日で区切る", func(t *testing.T) {
+		environmentRepo, officialEventEnvironmentRepo := setup(t)
+		environmentRepo.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(m7, nil)
+		officialEventEnvironmentRepo.EXPECT().FindAll(gomock.Any()).Return(map[uint]string{}, nil)
+
+		period, err := buildStatPeriod(t.Context(), environmentRepo, officialEventEnvironmentRepo, "m6a", time.Time{}, time.Time{})
+
+		require.NoError(t, err)
+		require.Equal(t, time.Date(2026, 11, 27, 0, 0, 0, 0, time.Local), period.To)
+	})
+
+	t.Run("異常系_現在の環境の取得に失敗したらエラーを返す", func(t *testing.T) {
+		environmentRepo, officialEventEnvironmentRepo := setup(t)
+		environmentRepo.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(nil, errors.New("db error"))
+
+		period, err := buildStatPeriod(t.Context(), environmentRepo, officialEventEnvironmentRepo, "m6a", time.Time{}, time.Time{})
 
 		require.Error(t, err)
 		require.Equal(t, repository.StatPeriod{}, period)

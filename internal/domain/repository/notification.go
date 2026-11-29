@@ -59,6 +59,17 @@ type NotificationInterface interface {
 		linkUrl string,
 	) (bool, error)
 
+	// ExistsByUserIdAndCategoryAndBody は指定ユーザに category と本文が一致する通知が
+	// 1件でもあるかを返す。シーズンのマイルストーン系バッジの獲得通知は、リンク先が
+	// 全バッジ共通のため link_url では区別できず、「シーズン名とバッジ名を含む本文」で
+	// 同じ通知を二度作らないようにする。
+	ExistsByUserIdAndCategoryAndBody(
+		ctx context.Context,
+		userId string,
+		category string,
+		body string,
+	) (bool, error)
+
 	// DeleteByUserId は退会時に、そのユーザの通知をまとめて削除する。
 	// このテーブルは論理削除を持たないため行ごと物理削除する。
 	DeleteByUserId(

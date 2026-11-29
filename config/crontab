@@ -33,7 +33,13 @@
 #   まま動き続けるため、バッチを直したら必ず make build で作り直すこと。
 
 # cron のタイムゾーン指定
+#   CRON_TZ は「いつ起動するか」の解釈だけを変え、起動したプロセスのタイムゾーン(Go の
+#   time.Local)は変えない。プロセス側はホストの設定のままになるため、ホストが UTC だと
+#   月曜 8:00 の notify-weekly-report が日曜 23:00 として動き、「先週」が2週前になる。
+#   2026-11-29 時点の本番ホストは Asia/Tokyo なので実害は無いが、ホストの設定に頼らない
+#   よう TZ でも固定する(API サーバは Dockerfile / docker-compose.yml の TZ で固定済み)。
 CRON_TZ=Asia/Tokyo
+TZ=Asia/Tokyo
 
 # ── B-5 ストリーク途切れ防止 nudge（B5_STREAK_NUDGE_PLAN.md）──
 # 毎週日曜 20:00 JST。今週まだ記録がなく、今週書かないと連続が途切れる瀬戸際の

@@ -185,9 +185,12 @@ func (u *User) Create(
 		return nil, err
 	}
 
+	// バッジ評価(登録バッジの付与と通知)の失敗で登録そのものを失敗させない。ユーザーは
+	// 保存済みのため、ここで 500 を返すと利用者の再試行は「登録済み」(409)になり、
+	// 登録できたのかどうかが利用者に分からなくなる(AGENTS.md「書き込みの整合性」)。
+	// 付け損ねた登録バッジは cmd/backfill-user-badges -user-id で後から付けられる。
 	if _, err := u.badgeEvaluation.EvaluateOnUserCreated(ctx, user.ID, user.CreatedAt); err != nil {
 		logError(ctx, err)
-		return nil, err
 	}
 
 	return user, nil

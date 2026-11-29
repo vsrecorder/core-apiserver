@@ -17,6 +17,8 @@ import (
 type stubUnofficialEventRepository struct {
 	findResult *entity.UnofficialEvent
 	findErr    error
+	public     bool // IsReferencedByPublicRecord の返り値
+	publicErr  error
 	saveErr    error
 	deleteErr  error
 	saved      *entity.UnofficialEvent
@@ -25,6 +27,10 @@ type stubUnofficialEventRepository struct {
 
 func (s *stubUnofficialEventRepository) FindById(ctx context.Context, id string) (*entity.UnofficialEvent, error) {
 	return s.findResult, s.findErr
+}
+
+func (s *stubUnofficialEventRepository) IsReferencedByPublicRecord(ctx context.Context, id string) (bool, error) {
+	return s.public, s.publicErr
 }
 
 func (s *stubUnofficialEventRepository) Save(ctx context.Context, e *entity.UnofficialEvent) error {
@@ -41,20 +47,63 @@ func TestUnofficialEventUsecase(t *testing.T) {
 	uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
 
 	t.Run("FindById", func(t *testing.T) {
-		t.Run("正常系_指定IDの自由形式イベントを返す", func(t *testing.T) {
-			event := &entity.UnofficialEvent{ID: "01HD7Y3K8D6FDHMHTZ2GT41TN2"}
-			usecase := NewUnofficialEvent(&stubUnofficialEventRepository{findResult: event})
+		other := "CeQ0Oa9g9uRThL11lj4l45VAg8p1"
+		event := &entity.UnofficialEvent{ID: "01HD7Y3K8D6FDHMHTZ2GT41TN2", UserId: uid}
 
-			ret, err := usecase.FindById(context.Background(), event.ID)
+		t.Run("正常系_持ち主には公開記録から参照されていなくても返す", func(t *testing.T) {
+			usecase := NewUnofficialEvent(&stubUnofficialEventRepository{findResult: event, publicErr: errors.New("呼ばれないはず")})
+
+			ret, err := usecase.FindById(context.Background(), event.ID, uid)
 
 			require.NoError(t, err)
 			require.Equal(t, event, ret)
 		})
 
+		t.Run("正常系_公開記録から参照されていれば他人にも未認証にも返す", func(t *testing.T) {
+			for _, viewer := range []string{other, ""} {
+				usecase := NewUnofficialEvent(&stubUnofficialEventRepository{findResult: event, public: true})
+
+				ret, err := usecase.FindById(context.Background(), event.ID, viewer)
+
+				require.NoError(t, err)
+				require.Equal(t, event, ret)
+			}
+		})
+
+		t.Run("異常系_非公開記録にしか使われていなければ他人と未認証にはErrRecordNotFound", func(t *testing.T) {
+			for _, viewer := range []string{other, ""} {
+				usecase := NewUnofficialEvent(&stubUnofficialEventRepository{findResult: event, public: false})
+
+				ret, err := usecase.FindById(context.Background(), event.ID, viewer)
+
+				require.ErrorIs(t, err, apperror.ErrRecordNotFound)
+				require.Nil(t, ret)
+			}
+		})
+
+		t.Run("異常系_持ち主が空文字のイベントでも未認証には持ち主扱いしない", func(t *testing.T) {
+			orphan := &entity.UnofficialEvent{ID: "01HD7Y3K8D6FDHMHTZ2GT41TN3", UserId: ""}
+			usecase := NewUnofficialEvent(&stubUnofficialEventRepository{findResult: orphan, public: false})
+
+			ret, err := usecase.FindById(context.Background(), orphan.ID, "")
+
+			require.ErrorIs(t, err, apperror.ErrRecordNotFound)
+			require.Nil(t, ret)
+		})
+
 		t.Run("異常系_リポジトリのエラーをそのまま返す", func(t *testing.T) {
 			usecase := NewUnofficialEvent(&stubUnofficialEventRepository{findErr: errors.New("")})
 
-			ret, err := usecase.FindById(context.Background(), "01HD7Y3K8D6FDHMHTZ2GT41TN2")
+			ret, err := usecase.FindById(context.Background(), "01HD7Y3K8D6FDHMHTZ2GT41TN2", uid)
+
+			require.Error(t, err)
+			require.Nil(t, ret)
+		})
+
+		t.Run("異常系_公開の確認に失敗したらエラーを返す", func(t *testing.T) {
+			usecase := NewUnofficialEvent(&stubUnofficialEventRepository{findResult: event, publicErr: errors.New("db down")})
+
+			ret, err := usecase.FindById(context.Background(), event.ID, other)
 
 			require.Error(t, err)
 			require.Nil(t, ret)

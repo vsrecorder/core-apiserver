@@ -147,7 +147,7 @@ func (u *DeckUsageStat) getDeckUsageStat(
 		toDate = fromDate.AddDate(0, 1, 0)
 	} else if season != "" {
 		var err error
-		fromDate, toDate, err = seasonRange(ctx, u.championshipSeriesRepo, season, time.Now().Local())
+		fromDate, toDate, err = seasonRange(ctx, u.championshipSeriesRepo, season, timeNow().Local())
 		if err != nil {
 			logError(ctx, err)
 			return nil, err
@@ -186,7 +186,7 @@ func (u *DeckUsageStat) getDeckUsageStat(
 
 	// いずれも未指定の場合は当月
 	if period.From.IsZero() {
-		now := time.Now().Local()
+		now := timeNow().Local()
 		period.From = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
 		period.To = period.From.AddDate(0, 1, 0)
 		period.BaseFrom, period.BaseTo = period.From, period.To

@@ -72,14 +72,14 @@ func test_DeckCodeInfrastructure_DeleteByUserId(t *testing.T) {
 
 	// 付与タグは、デッキコードを論理削除する前に消す
 	mock.ExpectExec(regexp.QuoteMeta(
-		`DELETE FROM "deck_code_tags" WHERE deck_code_id IN (SELECT "id" FROM "deck_codes" WHERE user_id = $1 AND "deck_codes"."deleted_at" IS NULL)`,
+		`DELETE FROM "deck_code_tags" WHERE deck_code_id IN (SELECT "id" FROM "deck_codes" WHERE user_id = $1)`,
 	)).WithArgs(
 		uid,
 	).WillReturnResult(sqlmock.NewResult(0, 1))
 
 	// スプライトも同じく、デッキコードを論理削除する前に消す
 	mock.ExpectExec(regexp.QuoteMeta(
-		`DELETE FROM "deck_code_pokemon_sprites" WHERE deck_code_id IN (SELECT "id" FROM "deck_codes" WHERE user_id = $1 AND "deck_codes"."deleted_at" IS NULL)`,
+		`DELETE FROM "deck_code_pokemon_sprites" WHERE deck_code_id IN (SELECT "id" FROM "deck_codes" WHERE user_id = $1)`,
 	)).WithArgs(
 		uid,
 	).WillReturnResult(sqlmock.NewResult(0, 1))

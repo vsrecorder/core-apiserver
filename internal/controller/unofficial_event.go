@@ -37,8 +37,11 @@ func NewUnofficialEvent(
 
 func (c *UnofficialEvent) RegisterRoute(relativePath string) {
 	r := c.router.Group(relativePath + UnofficialEventsPath)
+	// 未認証でも引ける(他人の公開記録の表示で使う)。返すかどうかは usecase が
+	// 「持ち主か、公開記録から参照されているか」で決める。
 	r.GET(
 		"/:id",
+		authentication.OptionalAuthenticationMiddleware(),
 		c.GetById,
 	)
 	r.POST(
@@ -65,7 +68,7 @@ func (c *UnofficialEvent) RegisterRoute(relativePath string) {
 func (c *UnofficialEvent) GetById(ctx *gin.Context) {
 	id := helper.GetId(ctx)
 
-	unofficialEvent, err := c.usecase.FindById(ctx.Request.Context(), id)
+	unofficialEvent, err := c.usecase.FindById(ctx.Request.Context(), id, helper.GetUID(ctx))
 	if err != nil {
 		if errors.Is(err, apperror.ErrRecordNotFound) {
 			apierror.ErrNotFound.JSON(ctx, err)

@@ -568,7 +568,7 @@ func TestIntegrationUserDailyActivityRepository(t *testing.T) {
 // 消えうる。sqlmockではSQL文字列しか見られないので、ここで実際の結果を検証する。
 func TestIntegrationDeleteByUserId(t *testing.T) {
 	db := setupIntegrationDB(t,
-		"match_pokemon_sprites", "deck_pokemon_sprites",
+		"match_pokemon_sprites", "deck_pokemon_sprites", "deck_code_pokemon_sprites",
 		"match_tags", "record_tags", "deck_code_tags", "deck_tags", "tags",
 		"user_favorite_decks", "user_streaks", "user_daily_activities",
 		"user_badges", "user_environment_badges", "notifications", "users_players",
@@ -648,6 +648,37 @@ func TestIntegrationDeleteByUserId(t *testing.T) {
 
 	// Myジムの参照先。マスタなので退会では消えない(消えるのは user_gyms の行だけ)。
 	insertTestShop(t, db, 90101, "テストカードショップ", 13, "町田市原町田1-1")
+
+	// --- 退会より前に、利用者が1件ずつ消していたデータ
+	// 個別の削除は親を論理削除するだけで、スプライトとタグの行は残る。退会時に
+	// 論理削除済みの親から辿れないと、これらが消し残る(2026-11-29 に修正)。
+	// タグはプリセット(tag-p1)にする。本人のタグなら Tag.DeleteByUserId がタグ側から消すため、
+	// 親から辿れなくても消えてしまい、消し残りを検出できない。
+	require.NoError(t, db.Create(&model.Deck{ID: "deck-w3", CreatedAt: now, UpdatedAt: now, UserId: withdrawUid, Name: "消したデッキ"}).Error)
+	require.NoError(t, db.Create(&model.DeckCode{ID: "dc-w4", CreatedAt: now, UpdatedAt: now, UserId: withdrawUid, DeckId: "deck-w3", Code: "ffff"}).Error)
+	require.NoError(t, db.Create(&model.DeckCode{ID: "dc-w5", CreatedAt: now, UpdatedAt: now, UserId: withdrawUid, DeckId: "deck-w1", Code: "gggg"}).Error)
+	require.NoError(t, db.Create(&model.Record{ID: "rec-w3", CreatedAt: now, UpdatedAt: now, UserId: withdrawUid, DeckId: "deck-w1", EventDate: now}).Error)
+	require.NoError(t, db.Create(&model.Match{ID: "mat-w3", CreatedAt: now, UpdatedAt: now, RecordId: "rec-w3", UserId: withdrawUid}).Error)
+	require.NoError(t, db.Create(&model.Match{ID: "mat-w4", CreatedAt: now, UpdatedAt: now, RecordId: "rec-w2", UserId: withdrawUid}).Error)
+
+	require.NoError(t, db.Create(&model.DeckTag{DeckId: "deck-w3", TagId: "tag-p1"}).Error)
+	require.NoError(t, db.Create(&model.DeckCodeTag{DeckCodeId: "dc-w4", TagId: "tag-p1"}).Error)
+	require.NoError(t, db.Create(&model.DeckCodeTag{DeckCodeId: "dc-w5", TagId: "tag-p1"}).Error)
+	require.NoError(t, db.Create(&model.RecordTag{RecordId: "rec-w3", TagId: "tag-p1"}).Error)
+	require.NoError(t, db.Create(&model.MatchTag{MatchId: "mat-w3", TagId: "tag-p1"}).Error)
+	require.NoError(t, db.Create(&model.MatchTag{MatchId: "mat-w4", TagId: "tag-p1"}).Error)
+	require.NoError(t, db.Create(&model.DeckPokemonSprite{DeckId: "deck-w3", Position: 1, PokemonSpriteId: "0025"}).Error)
+	require.NoError(t, db.Create(&model.DeckCodePokemonSprite{DeckCodeId: "dc-w4", Position: 1, PokemonSpriteId: "0025"}).Error)
+	require.NoError(t, db.Create(&model.DeckCodePokemonSprite{DeckCodeId: "dc-w5", Position: 1, PokemonSpriteId: "0025"}).Error)
+	require.NoError(t, db.Create(&model.MatchPokemonSprite{MatchId: "mat-w3", Position: 1, PokemonSpriteId: "0025"}).Error)
+	require.NoError(t, db.Create(&model.MatchPokemonSprite{MatchId: "mat-w4", Position: 1, PokemonSpriteId: "0025"}).Error)
+
+	// 各リポジトリの個別の削除で消す(API の DELETE と同じ経路)。
+	ctxBefore := context.Background()
+	require.NoError(t, NewRecord(db, slog.Default()).Delete(ctxBefore, "rec-w3"))
+	require.NoError(t, NewMatch(db).Delete(ctxBefore, "mat-w4"))
+	require.NoError(t, NewDeck(db).Delete(ctxBefore, "deck-w3"))
+	require.NoError(t, NewDeckCode(db).Delete(ctxBefore, "dc-w5"))
 
 	// ユーザ単位の付随データ(いずれも論理削除を持たない)
 	source := "x"
@@ -732,6 +763,19 @@ func TestIntegrationDeleteByUserId(t *testing.T) {
 		require.Zero(t, remaining("match_tags", "tag_id = ? OR match_id IN ?", "tag-w1", []string{"mat-w1", "mat-w2"}))
 		require.Zero(t, remaining("deck_pokemon_sprites", "deck_id IN ?", []string{"deck-w1", "deck-w2"}))
 		require.Zero(t, remaining("match_pokemon_sprites", "match_id IN ?", []string{"mat-w1", "mat-w2"}))
+	})
+
+	t.Run("正常系_退会前に1件ずつ消したデータのスプライトとタグも残らない", func(t *testing.T) {
+		require.Zero(t, remaining("deck_tags", "deck_id = ?", "deck-w3"))
+		require.Zero(t, remaining("deck_code_tags", "deck_code_id IN ?", []string{"dc-w4", "dc-w5"}))
+		require.Zero(t, remaining("record_tags", "record_id = ?", "rec-w3"))
+		require.Zero(t, remaining("match_tags", "match_id IN ?", []string{"mat-w3", "mat-w4"}))
+		require.Zero(t, remaining("deck_pokemon_sprites", "deck_id = ?", "deck-w3"))
+		require.Zero(t, remaining("deck_code_pokemon_sprites", "deck_code_id IN ?", []string{"dc-w4", "dc-w5"}))
+		require.Zero(t, remaining("match_pokemon_sprites", "match_id IN ?", []string{"mat-w3", "mat-w4"}))
+	})
+
+	t.Run("正常系_他人の中間テーブルは巻き込まれない", func(t *testing.T) {
 
 		// 他人のぶんは1行ずつ残っている
 		require.Equal(t, int64(1), remaining("deck_tags", "1 = 1"))
@@ -3176,4 +3220,58 @@ func TestIntegrationDeckCodeUsageStat(t *testing.T) {
 	require.Equal(t, 0, byId["deckcode-v2"].Losses)
 	require.Equal(t, 1, byId["deckcode-v2"].Draws)
 	require.InDelta(t, 1.0, byId["deckcode-v2"].WinRate, 1e-9)
+}
+
+// 環境バッジのリアルタイムの付与は「無ければ入れる」。2回目は何も変えずに false を返し、
+// 先に入った行(とその通知の参照)を上書きしない。
+func TestIntegrationUserEnvironmentBadgeCreateIfAbsent(t *testing.T) {
+	db := setupIntegrationDB(t, "user_environment_badges")
+	r := NewUserEnvironmentBadge(db)
+	ctx := context.Background()
+
+	first := time.Date(2026, 9, 20, 0, 0, 0, 0, time.UTC)
+	second := time.Date(2026, 9, 21, 0, 0, 0, 0, time.UTC)
+
+	created, err := r.CreateIfAbsent(ctx, entity.NewUserEnvironmentBadge("uid-ceb", "m6a", "rec-1", "ntf-1", first, first))
+	require.NoError(t, err)
+	require.True(t, created)
+
+	created, err = r.CreateIfAbsent(ctx, entity.NewUserEnvironmentBadge("uid-ceb", "m6a", "rec-2", "ntf-2", second, second))
+	require.NoError(t, err)
+	require.False(t, created)
+
+	var row model.UserEnvironmentBadge
+	require.NoError(t, db.Where("user_id = ? AND environment_id = ?", "uid-ceb", "m6a").First(&row).Error)
+	require.Equal(t, "ntf-1", row.NotificationId, "先に入った行の通知の参照が残る")
+	require.Equal(t, "rec-1", row.RecordId)
+}
+
+// 自由形式イベントを持ち主以外に見せてよいのは、論理削除されていない公開記録から参照されて
+// いるときだけ。非公開の記録・消した記録からの参照は数えない。
+func TestIntegrationUnofficialEventIsReferencedByPublicRecord(t *testing.T) {
+	db := setupIntegrationDB(t, "records", "unofficial_events")
+	r := NewUnofficialEvent(db)
+	ctx := context.Background()
+
+	now := time.Now().Local().Truncate(time.Microsecond)
+	const uid = "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+
+	for _, id := range []string{"ue-public", "ue-private", "ue-deleted", "ue-unused"} {
+		require.NoError(t, db.Create(&model.UnofficialEvent{ID: id, CreatedAt: now, UpdatedAt: now, UserId: uid, Title: id, Date: now}).Error)
+	}
+	require.NoError(t, db.Create(&model.Record{ID: "rec-public", CreatedAt: now, UpdatedAt: now, UserId: uid, EventDate: now, UnofficialEventId: "ue-public", PrivateFlg: false}).Error)
+	require.NoError(t, db.Create(&model.Record{ID: "rec-private", CreatedAt: now, UpdatedAt: now, UserId: uid, EventDate: now, UnofficialEventId: "ue-private", PrivateFlg: true}).Error)
+	require.NoError(t, db.Create(&model.Record{ID: "rec-deleted", CreatedAt: now, UpdatedAt: now, UserId: uid, EventDate: now, UnofficialEventId: "ue-deleted", PrivateFlg: false}).Error)
+	require.NoError(t, db.Where("id = ?", "rec-deleted").Delete(&model.Record{}).Error)
+
+	for id, want := range map[string]bool{
+		"ue-public":  true,
+		"ue-private": false,
+		"ue-deleted": false,
+		"ue-unused":  false,
+	} {
+		got, err := r.IsReferencedByPublicRecord(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, want, got, id)
+	}
 }

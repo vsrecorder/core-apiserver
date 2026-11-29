@@ -66,12 +66,12 @@ func TestEnvironmentBadgeEvaluation_EvaluateOnMatchCreated_NotificationUsesMatch
 			return nil
 		},
 	)
-	mockUserEnvironmentBadgeRepo.EXPECT().Save(context.Background(), gomock.Any()).DoAndReturn(
-		func(ctx context.Context, ub *entity.UserEnvironmentBadge) error {
+	mockUserEnvironmentBadgeRepo.EXPECT().CreateIfAbsent(context.Background(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, ub *entity.UserEnvironmentBadge) (bool, error) {
 			// 達成日時(achieved_at)自体はbasisTime(対戦日)基準のままでよい。
 			require.True(t, ub.AchievedAt.Equal(basisTime))
 			require.True(t, ub.CreatedAt.Equal(matchCreatedAt))
-			return nil
+			return true, nil
 		},
 	)
 
@@ -79,4 +79,52 @@ func TestEnvironmentBadgeEvaluation_EvaluateOnMatchCreated_NotificationUsesMatch
 
 	require.NoError(t, err)
 	require.Equal(t, env, ret)
+}
+
+// 既存バッジの確認は、同じ人の対戦作成が並行すると両方とも素通りする。保存の時点で先に
+// 付与されていたら、こちらで作った通知はトランザクションごと取り消し、エラーにもしない。
+func TestEnvironmentBadgeEvaluation_EvaluateOnMatchCreated_ConcurrentlyAwarded(t *testing.T) {
+	mockCtrl := gomock.NewController(t)
+	mockEnvironmentRepo := mock_repository.NewMockEnvironmentInterface(mockCtrl)
+	mockOfficialEventEnvironmentRepo := mock_repository.NewMockOfficialEventEnvironmentInterface(mockCtrl)
+	mockUserEnvironmentBadgeRepo := mock_repository.NewMockUserEnvironmentBadgeInterface(mockCtrl)
+	mockNotificationRepo := mock_repository.NewMockNotificationInterface(mockCtrl)
+	mockTransactionManager := mock_repository.NewMockTransactionManager(mockCtrl)
+
+	var txErr error
+	mockTransactionManager.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, fn func(context.Context) error) error {
+			// 本物の TransactionManager は fn がエラーを返すとロールバックする。
+			txErr = fn(ctx)
+			return txErr
+		},
+	).Times(1)
+
+	usecase := NewEnvironmentBadgeEvaluation(
+		mockEnvironmentRepo,
+		mockOfficialEventEnvironmentRepo,
+		mockUserEnvironmentBadgeRepo,
+		mockNotificationRepo,
+		mockTransactionManager,
+	)
+
+	userId := "user-1"
+	env := entity.NewEnvironment("env-1", "アビスアイ", time.Time{}, time.Time{})
+	basisTime := time.Date(2026, 7, 1, 0, 0, 0, 0, time.Local)
+	match := &entity.Match{ID: "match-2", CreatedAt: basisTime, RecordId: "record-1", UserId: userId}
+	officialEventId := uint(1234567)
+
+	mockOfficialEventEnvironmentRepo.EXPECT().FindEnvironmentIdByOfficialEventId(context.Background(), officialEventId).Return("", apperror.ErrRecordNotFound)
+	mockEnvironmentRepo.EXPECT().FindByDate(context.Background(), basisTime).Return(env, nil)
+	// 確認の時点ではまだ無い(並行した側がまだコミットしていない)
+	mockUserEnvironmentBadgeRepo.EXPECT().FindByUserId(context.Background(), userId).Return(nil, nil)
+	mockNotificationRepo.EXPECT().Save(context.Background(), gomock.Any()).Return(nil)
+	// 保存の時点では先に入っていた
+	mockUserEnvironmentBadgeRepo.EXPECT().CreateIfAbsent(context.Background(), gomock.Any()).Return(false, nil)
+
+	ret, err := usecase.EvaluateOnMatchCreated(context.Background(), userId, match, officialEventId, basisTime)
+
+	require.NoError(t, err)
+	require.Nil(t, ret, "付与していないので環境は返さない")
+	require.Error(t, txErr, "トランザクションはロールバックされる(通知も残らない)")
 }

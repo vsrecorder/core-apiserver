@@ -70,6 +70,21 @@ func (mr *MockUnofficialEventInterfaceMockRecorder) FindById(ctx, id any) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindById", reflect.TypeOf((*MockUnofficialEventInterface)(nil).FindById), ctx, id)
 }
 
+// IsReferencedByPublicRecord mocks base method.
+func (m *MockUnofficialEventInterface) IsReferencedByPublicRecord(ctx context.Context, id string) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "IsReferencedByPublicRecord", ctx, id)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// IsReferencedByPublicRecord indicates an expected call of IsReferencedByPublicRecord.
+func (mr *MockUnofficialEventInterfaceMockRecorder) IsReferencedByPublicRecord(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "IsReferencedByPublicRecord", reflect.TypeOf((*MockUnofficialEventInterface)(nil).IsReferencedByPublicRecord), ctx, id)
+}
+
 // Save mocks base method.
 func (m *MockUnofficialEventInterface) Save(ctx context.Context, entity *entity.UnofficialEvent) error {
 	m.ctrl.T.Helper()

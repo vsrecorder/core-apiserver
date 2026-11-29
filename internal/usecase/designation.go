@@ -3,7 +3,6 @@ package usecase
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
 	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
@@ -322,7 +321,7 @@ func (u *Designation) GetRankStats(
 		return nil, err
 	}
 
-	fromDate, toDate, err := seasonRange(ctx, u.championshipSeriesRepo, season, time.Now().Local())
+	fromDate, toDate, err := seasonRange(ctx, u.championshipSeriesRepo, season, timeNow().Local())
 	if err != nil {
 		logError(ctx, err)
 		return nil, err
@@ -346,7 +345,7 @@ func (u *Designation) GetRankStats(
 		return nil, err
 	}
 
-	previousFromDate, previousToDate, previousExists, err := previousSeasonRange(ctx, u.championshipSeriesRepo, season, time.Now().Local())
+	previousFromDate, previousToDate, previousExists, err := previousSeasonRange(ctx, u.championshipSeriesRepo, season, timeNow().Local())
 	if err != nil {
 		logError(ctx, err)
 		return nil, err
@@ -479,7 +478,7 @@ func (u *Designation) seasonValuesByCriteriaType(
 	userId string,
 	season string,
 ) (map[string]int, *designationSeasonHints, error) {
-	fromDate, toDate, err := seasonRange(ctx, u.championshipSeriesRepo, season, time.Now().Local())
+	fromDate, toDate, err := seasonRange(ctx, u.championshipSeriesRepo, season, timeNow().Local())
 	if err != nil {
 		logError(ctx, err)
 		return nil, nil, err
@@ -626,7 +625,7 @@ func (u *Designation) previousSeasonCityLeagueCount(
 	userId string,
 	season string,
 ) (int, error) {
-	fromDate, toDate, exists, err := previousSeasonRange(ctx, u.championshipSeriesRepo, season, time.Now().Local())
+	fromDate, toDate, exists, err := previousSeasonRange(ctx, u.championshipSeriesRepo, season, timeNow().Local())
 	if err != nil {
 		logError(ctx, err)
 		return 0, err

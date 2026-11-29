@@ -128,6 +128,10 @@ func (u *EnvironmentBadgeEvaluation) UpdateAchievedNotification(
 	return u.notificationRepo.UpdateContent(ctx, notificationId, createdAt, title, body, true)
 }
 
+// errEnvironmentBadgeAlreadyAwarded は、保存の時点で同じ環境バッジが既に付与されていたことを
+// トランザクションの外へ伝えるための印。返すとトランザクションはロールバックされる。
+var errEnvironmentBadgeAlreadyAwarded = errors.New("environment badge already awarded")
+
 func (u *EnvironmentBadgeEvaluation) EvaluateOnMatchCreated(
 	ctx context.Context,
 	userId string,
@@ -176,6 +180,10 @@ func (u *EnvironmentBadgeEvaluation) EvaluateOnMatchCreated(
 	// バッジ保存と通知作成を1つのトランザクションにまとめる。通知作成だけが失敗して
 	// バッジのみ保存された状態になると、以後の判定は既存バッジを検知して素通りしてしまい、
 	// 通知が永久に作られなくなるため。
+	//
+	// 保存は「無ければ入れる」にする。上の既存バッジの確認は、同じ人の対戦作成が並行すると
+	// 両方とも素通りする。保存を上書き(Save)にすると2件目も成功して通知が二重に残るため、
+	// 2件目は入らなかったことを受けて通知ごとロールバックする。
 	err = u.transactionManager.Do(ctx, func(ctx context.Context) error {
 		notificationId, err := u.NotifyAchieved(ctx, userId, env, match.CreatedAt, false)
 		if err != nil {
@@ -184,8 +192,20 @@ func (u *EnvironmentBadgeEvaluation) EvaluateOnMatchCreated(
 		}
 		userEnvironmentBadge.NotificationId = notificationId
 
-		return u.userEnvironmentBadgeRepo.Save(ctx, userEnvironmentBadge)
+		created, err := u.userEnvironmentBadgeRepo.CreateIfAbsent(ctx, userEnvironmentBadge)
+		if err != nil {
+			return err
+		}
+		if !created {
+			return errEnvironmentBadgeAlreadyAwarded
+		}
+
+		return nil
 	})
+	if errors.Is(err, errEnvironmentBadgeAlreadyAwarded) {
+		// 並行した別の対戦作成が先に付与した。こちらの通知はロールバック済み。
+		return nil, nil
+	}
 	if err != nil {
 		logError(ctx, err)
 		return nil, err

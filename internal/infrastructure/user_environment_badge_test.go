@@ -62,4 +62,33 @@ func TestUserEnvironmentBadgeInfrastructure(t *testing.T) {
 			require.NoError(t, mock.ExpectationsWereMet())
 		})
 	})
+
+	t.Run("CreateIfAbsent", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			affected int64
+			want     bool
+		}{
+			{name: "正常系_無ければ保存してtrue", affected: 1, want: true},
+			{name: "正常系_既にあれば何も変えずfalse", affected: 0, want: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				db, mock := setupSqlmockDB(t)
+				r := NewUserEnvironmentBadge(db)
+
+				mock.ExpectBegin()
+				mock.ExpectExec(`INSERT INTO "user_environment_badges" .*ON CONFLICT \("user_id","environment_id"\) DO NOTHING`).
+					WithArgs(uid, "sv11", "01HD7Y3K8D6FDHMHTZ2GT41TR1", "01HD7Y3K8D6FDHMHTZ2GT41TN9", achievedAt, createdAt).
+					WillReturnResult(sqlmock.NewResult(0, tc.affected))
+				mock.ExpectCommit()
+
+				badge := entity.NewUserEnvironmentBadge(uid, "sv11", "01HD7Y3K8D6FDHMHTZ2GT41TR1", "01HD7Y3K8D6FDHMHTZ2GT41TN9", achievedAt, createdAt)
+
+				got, err := r.CreateIfAbsent(context.Background(), badge)
+				require.NoError(t, err)
+				require.Equal(t, tc.want, got)
+				require.NoError(t, mock.ExpectationsWereMet())
+			})
+		}
+	})
 }

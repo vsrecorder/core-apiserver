@@ -135,6 +135,8 @@ func TestUserStatUsecase_GetUserStat(t *testing.T) {
 
 	t.Run("正常系_environment指定時は環境の期間で集計する", func(t *testing.T) {
 		mockUserStatRepo, mockEnvironmentRepo, _, _, usecase := setup4UserStatUsecase(t)
+		// 今日を環境の期間内に固定する(終了日を過ぎると「現在の環境か」の問い合わせが増える)
+		overrideTimeNow(t, time.Date(2026, 7, 15, 12, 0, 0, 0, time.Local))
 
 		env := entity.NewEnvironment(
 			"sv11",
@@ -165,6 +167,8 @@ func TestUserStatUsecase_GetUserStat(t *testing.T) {
 
 	t.Run("正常系_year_monthとenvironmentの両指定時は期間の交差を取る", func(t *testing.T) {
 		mockUserStatRepo, mockEnvironmentRepo, _, _, usecase := setup4UserStatUsecase(t)
+		// 今日を環境の期間内に固定する(終了日を過ぎると「現在の環境か」の問い合わせが増える)
+		overrideTimeNow(t, time.Date(2026, 7, 15, 12, 0, 0, 0, time.Local))
 
 		// 環境期間: 2026-06-06〜2026-07-31、year_month: 2026-06
 		env := entity.NewEnvironment(

@@ -2,9 +2,11 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
+	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
 	"github.com/vsrecorder/core-apiserver/internal/domain/repository"
 )
 
@@ -54,10 +56,27 @@ func buildStatPeriod(
 
 	// 環境の期間(to_dateは含む日付なので翌日0時をexclusive上限とする)との交差を取る。
 	envFrom, envTo := environmentPeriod(env)
+
+	// 現在の環境(今日が属する、開始日が最新の環境)は終了日で区切らない。環境テーブルは
+	// 次の環境が登録されるまで更新されないことがあり、終了日を過ぎてからの記録は、環境の
+	// 判定(FindByDate は開始日だけを見る)ではこの環境になるのに、統計からは外れていた。
+	// みんなの公開デッキの一覧(DeckCodePost.resolveEnvironment)と同じ扱いにそろえる。
+	// 問い合わせが増えるのは、今日が終了日を過ぎているときだけ。
+	if !timeNow().Before(envTo) {
+		current, err := environmentRepo.FindByDate(ctx, timeNow())
+		if err != nil && !errors.Is(err, apperror.ErrRecordNotFound) {
+			logError(ctx, err)
+			return repository.StatPeriod{}, err
+		}
+		if current != nil && current.ID == env.ID {
+			envTo = time.Time{}
+		}
+	}
+
 	if period.From.IsZero() || envFrom.After(period.From) {
 		period.From = envFrom
 	}
-	if period.To.IsZero() || envTo.Before(period.To) {
+	if !envTo.IsZero() && (period.To.IsZero() || envTo.Before(period.To)) {
 		period.To = envTo
 	}
 

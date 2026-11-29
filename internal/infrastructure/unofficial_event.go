@@ -42,6 +42,24 @@ func (i *UnofficialEvent) FindById(
 	return entity, nil
 }
 
+func (i *UnofficialEvent) IsReferencedByPublicRecord(
+	ctx context.Context,
+	id string,
+) (bool, error) {
+	var count int64
+	// model.Record から組み立てるので、論理削除済みの記録は GORM が除く(deleted_at IS NULL)。
+	tx := i.db.Model(&model.Record{}).
+		Where("unofficial_event_id = ? AND private_flg = ?", id, false).
+		Limit(1).
+		Count(&count)
+	if tx.Error != nil {
+		logError(ctx, tx.Error)
+		return false, tx.Error
+	}
+
+	return count > 0, nil
+}
+
 func (i *UnofficialEvent) Save(
 	ctx context.Context,
 	entity *entity.UnofficialEvent,

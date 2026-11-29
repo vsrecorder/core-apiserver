@@ -517,7 +517,7 @@ func (u *BadgeEvaluation) notifySeasonalCountMilestonesForCriteria(
 // award は criteriaType に該当する未獲得のバッジ定義のうち、
 // currentValue が閾値に達したものを新規付与する。
 // achievedAt には条件を満たした実際の日時(record/deck/matchの作成日時等)を渡す。
-// 通常のリアルタイム評価では概ね現在時刻と一致するが、backfill-badges による
+// 通常のリアルタイム評価では概ね現在時刻と一致するが、backfill-user-badges による
 // 遡及計算では過去日になるため、achieved_at を time.Now() 固定にしてはならない。
 func (u *BadgeEvaluation) award(
 	ctx context.Context,

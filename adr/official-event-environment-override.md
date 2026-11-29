@@ -148,7 +148,14 @@ LEFT JOIN environments ON environments.id = COALESCE(
 ## 運用
 
 新しい大型大会が登録されたら、カードプールが開催日の環境と異なる場合だけ
-`db/schema.sql` に INSERT を追記し、本番へ同じSQLを流す(マイグレーションツールは無い)。
+`db/official_event_environments.sql` に INSERT を追記し、本番へそのファイルを丸ごと流す
+(マイグレーションツールは無い)。何度流してもよい書き方にしてあるので、追記分だけを抜き出す
+必要は無い。
+
+`db/schema.sql` と分けてあるのは、参照先の `official_events` が `import-officialevent-bat` の
+取り込みで入るため。2026-11-29 までは schema.sql に書いていたが、新規構築(空のDB)では
+外部キー違反で1件も入らず、取り込み後に流し直す手順もどこにも書かれていなかった。
+新規構築では、schema.sql を流して `official_events` を取り込んだ後にこのファイルを流す。
 
 対戦記録が作られる前に登録できれば、バッジ・統計・表示のすべてが最初から正しくなる。
 記録が作られた後に登録した場合、統計と表示は都度クエリなので即座に追従するが、

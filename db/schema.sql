@@ -583,24 +583,9 @@ CREATE TABLE official_event_environments (
     environment_id    VARCHAR(8) NOT NULL REFERENCES environments (id)
 );
 
--- チャンピオンズリーグ2027 横浜(2026-09-20〜22)。30th CELEBRATION(m6a, 2026-09-16〜)の
--- 発売後の開催だが、カードプールはストームエメラルダ(m6)まで。
-INSERT INTO official_event_environments VALUES (1112094, 'm6'); -- ボランティアジャッジ募集
-INSERT INTO official_event_environments VALUES (1141900, 'm6'); -- ボランティアジャッジ募集
-INSERT INTO official_event_environments VALUES (1141901, 'm6'); -- ボランティアジャッジ募集
-INSERT INTO official_event_environments VALUES (1141902, 'm6'); -- ボランティアジャッジ募集
-
-INSERT INTO official_event_environments VALUES (1113193, 'm6'); -- マスターリーグ 1日目予選
-INSERT INTO official_event_environments VALUES (1113194, 'm6'); -- マスターリーグ 2日目予選
-INSERT INTO official_event_environments VALUES (1142033, 'm6'); -- マスターリーグ 本戦
-
-INSERT INTO official_event_environments VALUES (1113198, 'm6'); -- シニアリーグ 1日目大会
-INSERT INTO official_event_environments VALUES (1113199, 'm6'); -- シニアリーグ 2日目大会
-INSERT INTO official_event_environments VALUES (1113200, 'm6'); -- シニアリーグ 1日目大会or2日目大会どちらでも可
-
-INSERT INTO official_event_environments VALUES (1113201, 'm6'); -- ジュニアリーグ 1日目大会
-INSERT INTO official_event_environments VALUES (1113202, 'm6'); -- ジュニアリーグ 2日目大会
-INSERT INTO official_event_environments VALUES (1113203, 'm6'); -- ジュニアリーグ 1日目大会or2日目大会どちらでも可
+-- 登録データはここに書かず、db/official_event_environments.sql に置く。
+-- 参照先の official_events は import-officialevent-bat が取り込むため、このファイルを流す
+-- 時点(空のDB)では行が無く、ここに INSERT を書くと外部キー違反で1件も入らない。
 
 
 

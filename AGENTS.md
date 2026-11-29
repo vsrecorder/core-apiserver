@@ -33,6 +33,10 @@ go test -run 'TestRecordController/Create/正常系' ./internal/controller/  # �
 - CI (`.github/workflows/`) は `go test -v -cover -race ./...` を **UTC と Asia/Tokyo の
   両方** で実行する（理由は「テストで時刻を作るときの Location」を参照）。
   `make integration-test` はDockerが必要なためCIでは動かない。ローカルで回すこと。
+- `db/schema.sql` を変更したときも `make integration-test` を実行する。空のDBへ
+  `ON_ERROR_STOP=1` で流すので、1文でも失敗すればここで落ちる（CIでは検出できない）。
+  schema.sql は**空のDBにそのまま流せる**状態を保つこと。別の取り込みで入る行（`official_events`
+  など）を参照する登録データは、`db/official_event_environments.sql` のように別ファイルへ分ける。
 - リポジトリ層でSQLやテーブル・カラム名を変更したときは、sqlmockのテストが通っても
   スキーマとの不整合は検出できないため `make integration-test` も実行する。
 
@@ -67,6 +71,7 @@ internal/
   ratelimit/                 # インメモリの固定ウィンドウ制限（単一プロセス内のみ）
   mock/                      # mockgen生成物。手で編集しない
 db/schema.sql                # DBスキーマの正（マイグレーションツール・AutoMigrateは使わない）
+db/official_event_environments.sql  # 環境の例外の登録データ（official_events の取り込み後に流す）
 adr/                         # 設計判断の記録と、アルゴリズム仕様書
 config/crontab               # cmd配下のバッチの定期実行定義（ホストOSのcron）
 ```
@@ -287,6 +292,29 @@ APIサーバ本体はdistrolessコンテナで動くためコンテナ内でバ�
   の候補一覧、`check-deleted-users-data` / `purge-deleted-user-data` のレポートと確認プロンプト）
   だけは `fmt.Printf` で標準出力へ出す。JSONに混ぜると桁が揃わず目視で比較できなくなるため、
   「レポートは stdout・ログは stderr」で分けている。
+
+## デプロイ
+
+本番（`vsrecorder.mobi`）は `docker-compose.yml` のとおり **`vsrecorder/core-apiserver:latest`** を
+動かしている。このイメージを作るのは、main へのマージで動く **For Staging**（`staging.yml`）。
+つまり main へ入れた変更は、次に本番で `make deploy` を実行した時点で本番に出る。
+ステージング環境を挟んでいるわけではないので、main へは本番に出してよいものだけを入れる。
+
+```sh
+# 本番ホストで実行する
+cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
+```
+
+- `make deploy` は `make build`（cron が叩く `bin/` のバッチ）→ イメージの pull →
+  コンテナの作り直し、の順に進む。コンテナの作り直しで数秒止まる。
+- **For Production（`production.yml`、`v*` タグで起動）は使っていない。** 2026-11-29 時点で
+  タグは1つも無く、実行履歴も無い。バージョンを固定して出す運用に変えるときは、
+  `docker-compose.yml` のイメージ指定とあわせて直すこと。
+- `latest` は上書きされていくので、切り戻したくなりそうな変更を出す前に、今のイメージへ
+  別名を付けておく（`docker tag vsrecorder/core-apiserver:latest vsrecorder/core-apiserver:rollback-<コミット>`）。
+  切り戻すときは、その別名を `latest` に付け直して `docker compose up -d --no-deps --wait core-apiserver`
+  を実行する（pull はしない）。`bin/` のバッチと `db/` は戻らないので、必要なら別に戻す。
+- `db/schema.sql` は稼働中のDBには流さない。スキーマの変更は、デプロイの**前に**手で本番へ流す。
 
 ## 設計判断の記録
 

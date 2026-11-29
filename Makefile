@@ -42,6 +42,14 @@ test:
 # postgres のイメージはデータ置き場をボリュームとして宣言しているので、-v を付けて消さないと
 # 実行のたびに匿名ボリュームが残る(2026-11-27 に作業機で 289 個・約 15GB 溜まっていた)。
 #
+# schema.sql は ON_ERROR_STOP=1 で流し、1文でも失敗したらテストに進まず落とす。psql は既定では
+# エラーを出しても次の文へ進むので、付けないと schema.sql の誤り(構文エラー・存在しない表への
+# 参照など)が、その表に触るテストが無い限り素通りする。2026-11-29 までは付けておらず、
+# 外部キー違反で入らない INSERT が13件あることに気づけなかった。
+# GRANT ... TO grafana が通るよう、流す前に grafana ロールだけ作っておく(本番では
+# grafana リポジトリの setup-grafana.sh が作る)。
+# db/official_event_environments.sql はここでは流さない(参照先の official_events が空のため)。
+#
 # -p 1 でパッケージを直列に走らせる。全パッケージが同じ1つのDBを共有しているため、
 # 並列だと TRUNCATE やFK参照のロックが交差してデッドロック(SQLSTATE 40P01)になり、
 # 通ったり落ちたりする。
@@ -52,7 +60,10 @@ integration-test:
 		-e POSTGRES_USER=vsrecorder -e POSTGRES_PASSWORD=vsrecorder -e POSTGRES_DB=vsrecorder_test \
 		-e TZ=Asia/Tokyo -p 15432:5432 postgres:16-alpine
 	@until docker exec vsrecorder-test-db pg_isready -U vsrecorder >/dev/null 2>&1; do sleep 1; done
-	docker exec -i vsrecorder-test-db psql -q -U vsrecorder -d vsrecorder_test < db/schema.sql
+	docker exec vsrecorder-test-db psql -q -v ON_ERROR_STOP=1 -U vsrecorder -d vsrecorder_test -c "CREATE ROLE grafana" \
+		|| { docker rm -f -v vsrecorder-test-db >/dev/null; exit 1; }
+	docker exec -i vsrecorder-test-db psql -q -v ON_ERROR_STOP=1 -U vsrecorder -d vsrecorder_test < db/schema.sql \
+		|| { docker rm -f -v vsrecorder-test-db >/dev/null; exit 1; }
 	TZ=Asia/Tokyo VSRECORDER_TEST_DATABASE_URL="host=localhost port=15432 user=vsrecorder password=vsrecorder dbname=vsrecorder_test sslmode=disable TimeZone=Asia/Tokyo" \
 		go test -p 1 -count=1 -v -run TestIntegration ./internal/infrastructure/ ./cmd/backfill-acespec-tags/ ./cmd/backfill-user-environment-badges/ ./cmd/check-deleted-users-data/ ./cmd/purge-deleted-user-data/ ./cmd/hide-deck-code-post/ ./cmd/backfill-deck-code-post-acespec/ ; \
 		status=$$?; docker rm -f -v vsrecorder-test-db >/dev/null; exit $$status

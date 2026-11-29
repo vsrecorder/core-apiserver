@@ -1,3 +1,10 @@
+# ■■ このワークフローは、いまは使っていない ■■
+#   本番(docker-compose.yml)が動かしているのは vsrecorder/core-apiserver:latest で、
+#   それを作るのは main への push で動く For Staging(staging.yml)。ここが作る
+#   「v* タグ名のイメージ」を参照している場所は無い(2026-11-29 時点でタグは1つも無く、
+#   実行履歴も無い)。名前から「本番へ出すにはタグを打つ」と読むと誤る。
+#   バージョンを固定して出す運用に変えるときは、docker-compose.yml のイメージ指定と
+#   AGENTS.md の「デプロイ」をあわせて直すこと。
 name: For Production
 
 on:

@@ -4,7 +4,7 @@
 //
 // 新規アバターの追加やタイトル・画像URLの変更を追随できるよう、既存行は
 // avatar_id(=pokemon_avatars.id)を基準に上書き(upsert)する。定期実行を想定しており、
-// backfill-badges 等の一回限りの初期投入バッチとは異なる。
+// backfill-user-badges 等の一回限りの初期投入バッチとは異なる。
 //
 // 使い方:
 //

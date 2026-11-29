@@ -1,3 +1,7 @@
+# 名前は Staging だが、ここで push する vsrecorder/core-apiserver:latest が、本番
+# (docker-compose.yml)で動くイメージそのものになる。ステージング環境は挟んでいない。
+# main へ入れた変更は、次に本番で make deploy を実行した時点で本番に出る
+# (AGENTS.md の「デプロイ」を参照)。
 name: For Staging
 
 on:

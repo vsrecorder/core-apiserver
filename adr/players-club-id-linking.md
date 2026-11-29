@@ -6,7 +6,8 @@
 
 **改訂履歴**
 
-- 2026-11-28 (第6版): 残置していた `player_rankings` 表と、別リポジトリの `import-player-ranking-job`(日次取込)を削除。第5版で本機能からは未参照になっており、使わない個人に関する情報を持ち続けないため。
+- 2026-11-28 (第7版): 残置していた `player_rankings` 表と、別リポジトリの `import-player-ranking-job`(日次取込)を削除。第5版で本機能からは未参照になっており、使わない個人に関する情報を持ち続けないため。
+- 2026-08-17 (第6版): **連携したプレイヤーIDのシティリーグ入賞一覧を追加**(`GET /usersplayers/cityleague_results`)。称号パネルに、本人が申告したプレイヤーIDの入賞を並べる。本文への反映が漏れていたため 2026-11-29 に追記した。
 - 2026-07-30 (第5版): **チャンピオンシップポイントの表示を廃止**(D10)。プレイヤーIDが本人のものである保証が無くなったため。`GET /usersplayers` はランキング検索を行わず、`champion_ship_point` / `ranking_date` も返さない。
 - 2026-07-29 (第4版): **プレイヤーIDの検証を全廃**。実在確認・所有権確認(アバターチャレンジ)をどちらも行わず、利用者の自己申告として受け入れる方針に転換(D3'/D5')。あわせて `player_id` の重複登録を許容する(D1')。外部サイトへのリクエストは本機能から完全に無くなった。
 - 2026-07-29 (第3版): 実在確認・所有権確認の責務を core-apiserver から webapp(BFF) へ移動。
@@ -139,13 +140,19 @@ CREATE INDEX idx_users_players_player_id ON users_players (player_id) WHERE dele
 | --- | --- | --- |
 | GET | `/usersplayers` | 紐付けを返す |
 | POST | `/usersplayers` | 紐付けを保存する |
+| GET | `/usersplayers/cityleague_results` | 連携したプレイヤーIDの、シティリーグ入賞一覧を返す(第6版で追加) |
 
-`GET` が返すのは紐付けそのもの(`id` / `created_at` / `user_id` / `player_id` / `locked_until`)のみ。ランキング関連のフィールドは返さない(D10)。
+`GET /usersplayers` が返すのは紐付けそのもの(`id` / `created_at` / `user_id` / `player_id` / `locked_until`)のみ。ランキング関連のフィールドは返さない(D10)。
+
+`GET /usersplayers/cityleague_results` は `season` クエリ(省略時は今シーズン)の入賞を `season` / `count` / `results` で返す。**パスにプレイヤーIDを取らない**のは、他人のIDを指定する余地を作らないため。連携が無いとき・`championship_series` に無いシーズンを指定されたときは 404、連携済みで入賞0件は 200(`count=0`)。
+
+返す内容は、公開情報である `cityleague_results`(+ 大会名・店舗・環境)の範囲に限る。紐付けは所有権を検証していない(D3')ので、ここから記録や他ユーザーの情報へ広げないこと。
 
 ### 2.2 ドメイン層
 
 - `entity.UserPlayer{ID, CreatedAt, UserId, PlayerId}` + `LockedUntil()`(= `CreatedAt.AddDate(0, 1, 0)`)
-- `repository.UserPlayerInterface`: `FindByUserId` / `Save` / `Delete`(soft delete)
+- `entity.PlayerCityleagueResult` — 入賞1件(大会・順位・ポイント・デッキコード・店舗・環境)。第6版で追加
+- `repository.UserPlayerInterface`: `FindByUserId` / `Save` / `Delete`(soft delete) / `DeleteByUserId`(退会時)
 - `apperror.ErrLocked` — 1ヶ月ロック中 (409)
 
 ### 2.3 ユースケース層 (`internal/usecase/user_player.go`)
@@ -161,9 +168,11 @@ CREATE INDEX idx_users_players_player_id ON users_players (player_id) WHERE dele
 
 実在確認・所有権確認・重複チェックはいずれも行わない。
 
+`FindCityleagueResultsByUserId`(第6版で追加)は、`FindByUserId` で引いた紐付けの `player_id` と、シーズンの期間(`seasonRange`)で `cityleague_results` を引く。
+
 ### 2.4 DI登録
 
-[main.go:289-297](core-apiserver/cmd/core-apiserver/main.go#L289-L297) で `usecase.NewUserPlayer` に `UserPlayer` リポジトリと `TransactionManager` を渡し、第4引数にキルスイッチの評価結果を渡す。
+[main.go](../cmd/core-apiserver/main.go) の `controller.NewUserPlayer(...)` で組み立てる。`usecase.NewUserPlayer` には `UserPlayer` / `CityleagueResult` / `ChampionshipSeries` の各リポジトリと `TransactionManager` を渡し、キルスイッチの評価結果(`USERS_PLAYERS_LINKING_ENABLED != "false"`)は `controller.NewUserPlayer` の最後の引数に渡す。行番号は変更のたびにずれるので書かない。
 
 ---
 
@@ -175,6 +184,7 @@ CREATE INDEX idx_users_players_player_id ON users_players (player_id) WHERE dele
 | --- | --- | --- |
 | GET | `/api/usersplayers` | core-apiserver へ中継(404は未紐付けとして透過) |
 | POST | `/api/usersplayers` | core-apiserver へ中継 |
+| GET | `/api/usersplayers/cityleague_results` | core-apiserver へ中継(404は入賞0件の200として返す) |
 
 ### 3.2 ステータスと画面の対応
 
@@ -191,16 +201,18 @@ CREATE INDEX idx_users_players_player_id ON users_players (player_id) WHERE dele
 - `User/PlayerLinkCard.tsx` — 紐付け状態を表示。未紐付け/ロック中(解除日を表示しボタン非活性)/変更可能の3状態。`?link_player=1` 付きで遷移してきた場合はモーダルを自動で開く。
 - `User/UserProfileCard.tsx` — 連携済みなら「プレイヤーズクラブ連携済み」とだけ表示し、未連携なら連携導線を出す。チャンピオンシップポイントは第5版で表示をやめた(D10)。
 - `Designation/DesignationPanel.tsx` — 称号判定に連携が必要なため、連携状態を参照する。
+- `Cityleague/PlayerCityleagueResults.tsx` — 称号パネルの中に、連携したプレイヤーIDのシティリーグ入賞を並べる(第6版で追加)。
 
 ---
 
 ## 4. 連携後に有効になるもの
 
-- **称号(デジグネーション)判定** — `cityleague_results.player_id = users_players.player_id` で結合し、シティリーグの公式結果とユーザーの記録を突き合わせる([designation_stats.go](core-apiserver/internal/infrastructure/designation_stats.go))。
+- **称号(デジグネーション)判定** — `cityleague_results.player_id = users_players.player_id` で結合し、シティリーグの公式結果とユーザーの記録を突き合わせる([designation_stats.go](../internal/infrastructure/designation_stats.go))。
+- **シティリーグの入賞一覧** — 連携した `player_id` の入賞を称号パネルに並べる(`GET /usersplayers/cityleague_results`。第6版で追加)。
 
-これは**入力された `player_id` を正しいものとして扱う**。第4版以降、この前提は保証されない(後述)。
+どちらも**入力された `player_id` を正しいものとして扱う**。第4版以降、この前提は保証されない(後述)。入賞一覧は公開情報をそのまま並べるだけで、本人にしか見せないため、他人のIDを登録しても得られるのは誰でも見られる結果に留まる。
 
-チャンピオンシップポイント表示は第2版で追加したが、同じ理由により第5版で廃止した(D10)。**現時点で `player_id` を実際に使っているのは称号判定のみ**である。
+チャンピオンシップポイント表示は第2版で追加したが、同じ理由により第5版で廃止した(D10)。**現時点で `player_id` を実際に使っているのは、称号判定と入賞一覧の2つ**である。
 
 ---
 
@@ -229,13 +241,13 @@ CREATE INDEX idx_users_players_player_id ON users_players (player_id) WHERE dele
 - **称号(デジグネーション)判定で他人のシティリーグ成績が自分のものとして計上される。** `player_id` の重複を許容したため、同じIDを登録した複数のユーザーが同時に同じ成績で判定される。**第5版時点で未対応の唯一の実害**であり、CSP表示(D10)と違って単純に消せない(称号機能そのものが公式結果との突き合わせで成立しているため)。
 - **実在しないプレイヤーIDも登録できる。** 公式結果と一致する行が無いだけで、エラーにはならない。
 - 誤登録に気づいても1ヶ月は自力で直せず、運用者の手動対応に頼ることになる(D2/D9)。
-- CSP表示を失った(D10)。連携して得られる利点が称号判定だけになり、**利用者から見た連携の動機が薄くなった**。
+- CSP表示を失った(D10)。連携して得られる利点が称号判定と入賞一覧(第6版)だけになり、**利用者から見た連携の動機が薄くなった**。
 
 **未決事項**
 
 - 称号判定における成績の誤計上をどこまで許容するか。公式結果との突き合わせを外す、表示側で「自己申告」であることを明示する、といった緩和策は未検討。
-- プレイヤーズクラブのブロックが解消した場合に検証を復活させるか。復活させる場合、`player_id` のユニーク制約とCSP表示(D10)も戻すかを併せて判断する必要がある。CSP表示を戻すには、第6版で削除した `player_rankings` 表と `import-player-ranking-job`(日次取込)の作り直しが前提になる(判断だけでは戻せない)。
-- 連携の動機が称号判定のみになったことを踏まえ、機能自体を維持するか。
+- プレイヤーズクラブのブロックが解消した場合に検証を復活させるか。復活させる場合、`player_id` のユニーク制約とCSP表示(D10)も戻すかを併せて判断する必要がある。CSP表示を戻すには、第7版で削除した `player_rankings` 表と `import-player-ranking-job`(日次取込)の作り直しが前提になる(判断だけでは戻せない)。
+- 連携の動機が称号判定と入賞一覧だけになったことを踏まえ、機能自体を維持するか。
 
 ---
 
@@ -245,7 +257,7 @@ CREATE INDEX idx_users_players_player_id ON users_players (player_id) WHERE dele
 
 - `cmd/sync-pokemon-avatars` — アバター一覧の同期。本機能からは未使用のため実害は無い。
 
-同じく同ホストを利用していた `import-player-ranking-job`(ランキングの日次取込)は停止ではなく**削除済み**で、ブロックが解消しても再開の対象にはならない。第5版でCSP表示を廃止した(D10)ため `player_rankings` の内容が古くなっても表示に影響しなくなり、2026-11-28 にジョブ・リポジトリ・表とも削除した(第6版)。
+同じく同ホストを利用していた `import-player-ranking-job`(ランキングの日次取込)は停止ではなく**削除済み**で、ブロックが解消しても再開の対象にはならない。第5版でCSP表示を廃止した(D10)ため `player_rankings` の内容が古くなっても表示に影響しなくなり、2026-11-28 にジョブ・リポジトリ・表とも削除した(第7版)。
 
 `www.pokemon-card.com`(デッキコード確認・デッキ画像)は正常であり、影響は `players.pokemon-card.com` に限られる。
 

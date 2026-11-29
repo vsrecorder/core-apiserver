@@ -1,4 +1,4 @@
-// backfill-badges は、オンボーディング系バッジ(はじめの一歩: signup/first_deck/
+// backfill-user-badges は、オンボーディング系バッジ(はじめの一歩: signup/first_deck/
 // first_record/first_match)の機能導入前から既に達成条件を満たしていたユーザーに対し、
 // user_badges へ遡ってバッジを付与するための一回限りの初期投入バッチ。
 //
@@ -27,13 +27,13 @@
 // 使い方:
 //
 //	# 変更内容を書き込まずに確認するだけ(デフォルト)
-//	go run ./cmd/backfill-badges
+//	go run ./cmd/backfill-user-badges
 //
 //	# 実際に user_badges へ反映する
-//	go run ./cmd/backfill-badges -dry-run=false
+//	go run ./cmd/backfill-user-badges -dry-run=false
 //
 //	# 特定ユーザーのみ対象にする(調査・検証用)
-//	go run ./cmd/backfill-badges -user-id=xxxxx -dry-run=false
+//	go run ./cmd/backfill-user-badges -user-id=xxxxx -dry-run=false
 package main
 
 import (

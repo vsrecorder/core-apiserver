@@ -48,6 +48,7 @@ internal/
   testutil/            # テストユーティリティ
 
 db/schema.sql          # データベーススキーマ
+db/official_event_environments.sql  # 公式イベントの環境の例外（official_events の取り込み後に流す）
 adr/                   # アーキテクチャ・デシジョン・レコード
 ```
 
@@ -173,7 +174,7 @@ make image
 make up
 make down
 
-# デプロイ（pull して更新）
+# デプロイ（バッチをビルドし、latest を pull してコンテナを作り直す）
 make deploy
 
 # ログ確認

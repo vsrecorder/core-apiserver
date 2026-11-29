@@ -192,10 +192,18 @@ image:
 	docker build . -t vsrecorder/core-apiserver:local
 	docker push       vsrecorder/core-apiserver:local
 
+# deploy は本番ホストで実行する(AGENTS.md の「デプロイ」)。
+#
+# 最後の prune は、pull で置き換わって名前の無くなった古いイメージを消す。消さないと
+# デプロイのたびに残り、2026-11-29 には(ホスト上の他のサービスのぶんも含めて)52個・
+# 約 1.2GB 溜まっていた。作られて7日以内のものは残すので、名前を付け忘れても直近の
+# 版へは切り戻せる。名前の付いたイメージ(rollback-* など)は消えない。
+# ホスト全体が対象なので、webapp など他のサービスの古いイメージも同じ条件で消える。
 .PHONY: deploy
 deploy: build
 	docker compose pull
 	docker compose up -d --no-deps --wait core-apiserver
+	docker image prune -f --filter "until=168h"
 
 .PHONY: restart
 restart:

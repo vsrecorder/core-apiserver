@@ -2,7 +2,6 @@ package validation
 
 import (
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"testing"
 
@@ -24,7 +23,7 @@ func TestDeckCodeFormatValidation(t *testing.T) {
 
 				ctx, w := newValidationJSONContext(t, string(b))
 
-				DeckCodeCreateMiddleware(slog.Default())(ctx)
+				DeckCodeCreateMiddleware()(ctx)
 
 				require.Equal(t, http.StatusBadRequest, w.Code)
 			})
@@ -39,7 +38,7 @@ func TestDeckCodeFormatValidation(t *testing.T) {
 
 				ctx, w := newValidationJSONContext(t, string(b))
 
-				DeckCreateMiddleware(slog.Default())(ctx)
+				DeckCreateMiddleware()(ctx)
 
 				require.Equal(t, http.StatusBadRequest, w.Code)
 			})
@@ -51,7 +50,7 @@ func TestDeckCodeFormatValidation(t *testing.T) {
 
 			ctx, w := newValidationJSONContext(t, string(b))
 
-			DeckCreateMiddleware(slog.Default())(ctx)
+			DeckCreateMiddleware()(ctx)
 
 			require.Equal(t, http.StatusOK, w.Code)
 		})

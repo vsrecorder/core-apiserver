@@ -3,7 +3,6 @@ package validation
 import (
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -174,7 +173,7 @@ func test_DeckCreateMiddleware(t *testing.T) {
 
 		ginContext.Request = req
 
-		middleware := DeckCreateMiddleware(slog.Default())
+		middleware := DeckCreateMiddleware()
 		middleware(ginContext)
 
 		actual := helper.GetDeckCreateRequest(ginContext)
@@ -204,7 +203,7 @@ func test_DeckCreateMiddleware(t *testing.T) {
 
 		ginContext.Request = req
 
-		middleware := DeckCreateMiddleware(slog.Default())
+		middleware := DeckCreateMiddleware()
 		middleware(ginContext)
 
 		actual := helper.GetDeckCreateRequest(ginContext)
@@ -222,7 +221,7 @@ func test_DeckCreateMiddleware(t *testing.T) {
 
 		ginContext.Request = req
 
-		middleware := DeckCreateMiddleware(slog.Default())
+		middleware := DeckCreateMiddleware()
 		middleware(ginContext)
 
 		require.Equal(t, http.StatusBadRequest, w.Code)
@@ -250,7 +249,7 @@ func test_DeckCreateMiddleware(t *testing.T) {
 
 		ginContext.Request = req
 
-		middleware := DeckCreateMiddleware(slog.Default())
+		middleware := DeckCreateMiddleware()
 		middleware(ginContext)
 
 		require.Equal(t, http.StatusBadRequest, w.Code)
@@ -282,7 +281,7 @@ func test_DeckCreateMiddleware(t *testing.T) {
 
 			ginContext.Request = req
 
-			middleware := DeckCreateMiddleware(slog.Default())
+			middleware := DeckCreateMiddleware()
 			middleware(ginContext)
 
 			require.Equal(t, http.StatusBadRequest, w.Code)

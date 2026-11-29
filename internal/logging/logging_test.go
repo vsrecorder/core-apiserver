@@ -75,8 +75,11 @@ func TestContextHandler(t *testing.T) {
 	})
 
 	t.Run("正常系_nilのcontextでも取得関数が空文字を返す", func(t *testing.T) {
-		//nolint:staticcheck // nil を渡しても落ちないことの確認
+		// nil を渡しても落ちないことの確認なので、nil の context を渡すなという検査は外す。
+		// (以前の nolint は golangci-lint の書式で、staticcheck には効いていなかった)
+		//lint:ignore SA1012 nil を渡しても落ちないことの確認
 		require.Equal(t, "", RequestIDFromContext(nil))
+		//lint:ignore SA1012 nil を渡しても落ちないことの確認
 		require.Equal(t, "", UIDFromContext(nil))
 	})
 }

@@ -1,0 +1,31 @@
+# /var/log/vsrecorder/ に溜まるバッチのログ(config/crontab の >> の書き出し先)のローテーション定義。
+#
+# ■■ このファイルは「反映用の雛形」であって、本番の実体ではない(config/crontab と同じ扱い) ■■
+#   自動では反映されない。本番では /etc/logrotate.d/vsrecorder に置く(root で実行):
+#
+#     sudo install -m 644 -o root -g root config/logrotate-vsrecorder /etc/logrotate.d/vsrecorder
+#     sudo logrotate -d /etc/logrotate.d/vsrecorder   # 書き換えずに動作だけ確認する
+#
+#   内容を変えたら置き直し、サーバ側だけ変えたときはこのファイルも追従させる。
+#
+# ■ なぜ要るか
+#   cron の >> はファイルを追記し続けるだけで、誰も消さない。10分ごとに動く
+#   auto-like-deck-code-posts は2か月半で約 8MB になっていた(2026-11-29 時点)。
+#   ディスクにはまだ余裕があるが、上限が無いものは放っておくと気づいたときに困る。
+#
+# ■ 設定の理由
+#   - copytruncate: cron のジョブは実行のたびにファイルを開き直すが、ローテーションの
+#     最中に動いていたジョブの書き込みを取りこぼさないよう、移動ではなく複製して空にする。
+#     複製と空にする間の一瞬に書かれた行は失われうるが、バッチのログでは許容する。
+#   - 週1回・8世代: 週次の通知バッチ(notify-weekly-report など)の結果を、2か月ほど遡って
+#     見比べられるようにする。
+#   - delaycompress: 直前の世代は圧縮しないで残し、先週のログを zcat 無しで grep できるようにする。
+/var/log/vsrecorder/*.log {
+    weekly
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    copytruncate
+}

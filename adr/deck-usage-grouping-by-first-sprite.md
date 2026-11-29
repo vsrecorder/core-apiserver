@@ -39,7 +39,7 @@
 (3体目以降を指紋に含めない既存の判断と同じ理由)。
 
 表示用の `position` は 1 に揃える。webapp は position で表示スロットを決めるため
-([spriteSlot.ts](webapp/src/app/utils/spriteSlot.ts))、元の枠のまま返すと
+([spriteSlot.ts](../../webapp/src/app/utils/spriteSlot.ts))、元の枠のまま返すと
 2枠目に描かれてしまう。
 
 ### D3. 先頭のスプライトを「1体目」とする(position==1 ではない)
@@ -55,7 +55,7 @@
 未知・空の値を `exact` として扱う(バッチなど HTTP を経由しない呼び出しのため)。
 
 webapp の proxy も受け付ける値へ正規化してから core-api へ渡す
-([deckUsageGrouping.ts](webapp/src/app/utils/deckUsageGrouping.ts))。
+([deckUsageGrouping.ts](../../webapp/src/app/utils/deckUsageGrouping.ts))。
 URL を手で書き換えられてもページがエラーにならないようにするため。
 
 ### D5. 週次レポートの通知は `exact` のまま
@@ -86,7 +86,7 @@ URL を手で書き換えられてもページがエラーにならないよう�
 
 webapp 側は、`first_sprite` で自分のデッキの立ち位置を引き当てるとき、自分の1体目で行が
 見つからなければ行の内訳(組み合わせ単位の指紋)から親行を探す
-([EnvironmentWindowCard.tsx](webapp/src/app/components/organisms/Dashboard/EnvironmentWindowCard.tsx))。
+([EnvironmentWindowCard.tsx](../../webapp/src/app/components/organisms/Dashboard/EnvironmentWindowCard.tsx))。
 少数派の並びで登録しているデッキが「圏外」と表示されるのを防ぐため。
 
 ## Consequences

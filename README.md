@@ -75,7 +75,7 @@ adr/                   # アーキテクチャ・デシジョン・レコード
 | `/deck_usage`, `/opponent_deck_usage`, `/weekly_usage` | デッキ使用率統計 |
 | `/kizuna`                | デッキごとのきずなLv.      |
 | `/badges`, `/environment_badges` | バッジ / 環境バッジ |
-| `/streak`                | 連勝記録                   |
+| `/streak`                | 記録ストリーク（記録を続けた週数とフリーズ枠） |
 | `/designations`          | 称号                       |
 | `/notifications`         | 通知                       |
 | `/usersplayers`          | プレイヤーズクラブID連携   |
@@ -85,19 +85,37 @@ adr/                   # アーキテクチャ・デシジョン・レコード
 
 ## バッチ処理 (cmd)
 
-`cmd/` 以下には、APIサーバ本体 (`core-apiserver`) とは別に、運用・データ整備のために単体で実行するコマンドラインプログラムを配置しています。用途に応じて次の3種類に分かれます。
+`cmd/` 以下には、APIサーバ本体 (`core-apiserver`) とは別に、運用・データ整備のために単体で実行するコマンドラインプログラムを配置しています。用途に応じて次の5種類に分かれます。
 
 各バッチの詳細な仕様・判定基準・冪等性は、それぞれの `main.go` 冒頭のパッケージコメントに記載しています。
 
 ### 初期投入バッチ（一回限り）
 
-機能導入前から既に達成条件を満たしていた既存ユーザーに対し、データを遡って補完するためのバッチです。導入時に一度だけ実行することを想定しています。いずれも `-dry-run`（デフォルト `true`。書き込みせず差分のみ確認）と `-user-id`（特定ユーザーのみ対象）フラグを持ちます。
+機能導入前から既に達成条件を満たしていた既存ユーザーに対し、データを遡って補完するためのバッチです。導入時に一度だけ実行することを想定しています。いずれも `-dry-run`（デフォルト `true`。書き込みせず差分のみ確認）を持ち、利用者ごとのデータを扱うものは `-user-id`（特定ユーザーのみ対象）も持ちます。
 
 | コマンド | 説明 |
 | -------- | ---- |
 | [`backfill-user-badges`](cmd/backfill-user-badges/) | オンボーディング系バッジ（はじめの一歩: signup / first_deck / first_record / first_match）を、実際の達成日時を計算して `user_badges` へ遡って付与します。API処理内でリアルタイム付与される仕様のため、導入前の既存ユーザーには付与されていない欠落分を補完します。通知は作成しません。 |
 | [`backfill-user-environment-badges`](cmd/backfill-user-environment-badges/) | 環境バッジ（対戦環境ごとの初回対戦バッジ）を、対戦の基準日時から環境を判定し `user_environment_badges` へ遡って付与します。判定基準の変更後に再実行して達成日時を更新し直せるよう、既存行は上書きします。通知は作成しません。 |
 | [`backfill-notifications`](cmd/backfill-notifications/) | 通知機能の導入前から達成済みだったバッジ・称号・ランク・環境バッジの実績を、「既読済みの通知履歴」として `notifications` へ遡って作成します。永続化済みの実績は実際の達成日時を、ライブ集計する実績は日付を遡って走査した到達日を通知日時に使います。誤って複数回実行しても通知が重複しないよう冪等性を持たせています。 |
+| [`backfill-acespec-tags`](cmd/backfill-acespec-tags/) | `cards` テーブルの ACE SPEC カード名から、全ユーザー共通のプリセットタグを `tags` へ投入します。新しい ACE SPEC カードが `cards` に増えたら再実行すると、差分だけ追加されます。`-regulation-mark` で対象のレギュレーションマークを指定します。 |
+| [`backfill-tonamel-events`](cmd/backfill-tonamel-events/) | 既存の記録が参照している Tonamel の大会情報を、tonamel.com から取得して `tonamel_events` へまとめて投入します。記録作成時に保存する方式へ変える前の記録のぶんを埋めるためのものです。保存済みの大会は取得しません（`-force` で取り直して上書き）。 |
+
+### 定期実行バッチ（cron）
+
+ホストOSの cron から定期実行しているバッチです。実行時刻は [config/crontab](config/crontab)（JST）が正で、本番の実体は本番ホストの crontab です。通知系はいずれも `-dry-run`（デフォルト `true`）・`-user-id`・`-notify-slack`（1人でも失敗したら Slack へ知らせて非0で終了）を持ち、同じ週・同じ日の二重送信はバッチ側で防いでいます。
+
+| コマンド | 実行時刻 | 説明 |
+| -------- | -------- | ---- |
+| [`notify-weekly-report`](cmd/notify-weekly-report/) | 毎週月曜 8:00 | 先週1戦以上記録した人へ、先週のバトルレポートへの通知を作ります（push 購読者には push も送ります）。先週0戦の push 購読者には、先週の環境ニュース（使用率1位・いちばん伸びたデッキ）を送ります。 |
+| [`notify-period-report`](cmd/notify-period-report/) | 毎日 12:00 | 月の初日に先月の、新しい環境の初日に終わった環境のバトルレポートができたことを、その期間に1戦以上記録した人へ知らせます。該当しない日は何もしません。 |
+| [`notify-weekend-reminder`](cmd/notify-weekend-reminder/) | 毎週金曜 20:00 | 今週まだ記録が無い push 購読者へ、週末の記録を思い出してもらう通知（アプリ内通知 + push）を作ります。 |
+| [`notify-streak-nudge`](cmd/notify-streak-nudge/) | 毎週日曜 20:00 | 今週記録しないとストリークが途切れる瀬戸際のユーザーへ、途切れ防止のアプリ内通知を作ります。フリーズでまだ救える人は対象にしません。 |
+| [`notify-deck-code-post-likes`](cmd/notify-deck-code-post-likes/) | 毎日 21:00 | みんなの公開デッキの投稿へ前日に付いたいいねを、投稿ごとに1通にまとめて投稿者へ知らせます。運営の公式アカウントのいいねは数えません。 |
+| [`auto-like-deck-code-posts`](cmd/auto-like-deck-code-posts/) | 10分ごと | みんなの公開デッキへの新しい投稿に、運営の公式アカウント（`.env` の `OFFICIAL_USER_ID`）でいいねを付けます。`-since` / `-limit` で対象を絞れます。 |
+| [`generate-deck-name-aliases`](cmd/generate-deck-name-aliases/) | 毎週月曜 6:00 | 「デッキ名とスプライトを両方登録している記録」から代表構成を求め、週次デッキ使用率でスプライト未設定の票を救済するためのデッキ名エイリアス辞書（`deck_name_aliases`）を作ります。候補の一覧は標準出力に表で出します。 |
+
+`check-firebase-users`（30分ごと）と `check-push-health`（毎日 22:00）も cron で動いています。この2つは読み取り専用なので、下の「調査・確認ツール」に載せています。
 
 ### 運用バッチ
 
@@ -105,7 +123,7 @@ adr/                   # アーキテクチャ・デシジョン・レコード
 
 | コマンド | 説明 |
 | -------- | ---- |
-| [`sync-pokemon-avatars`](cmd/sync-pokemon-avatars/) | 公式サイト（プレイヤーズクラブ）のアバター一覧API から `avatarList` を取得し、`pokemon_avatars` テーブルへ upsert します。新規アバターの追加やタイトル・画像URLの変更に追随するため、定期実行を想定しています。 |
+| [`sync-pokemon-avatars`](cmd/sync-pokemon-avatars/) | 公式サイト（プレイヤーズクラブ）のアバター一覧API から `avatarList` を取得し、`pokemon_avatars` テーブルへ upsert します。既定は `-dry-run=true`（取得件数と新規・既存の内訳の確認のみ）です。2026-11 時点では取得先が当方サーバからの通信を遮断しているため、実行しても取得で失敗します（cron にも載せていません）。 |
 | [`repair-streaks`](cmd/repair-streaks/) | 何らかの理由で `user_streaks` が現存の `records` と食い違った場合に、`records` の日付からゼロから週次ストリーク状態を再計算し、行ごと上書きして復旧します。`-dry-run` / `-user-id` フラグを持ちます。 |
 | [`purge-deleted-user-data`](cmd/purge-deleted-user-data/) | 退会したユーザー (`deleted_at IS NOT NULL`) に紐づくデータを、論理削除済みかどうかを問わず**物理削除**します。対象は `-user-id` で指定した1ユーザーのみで、退会済みでなければ何もしません。`users` の行は残したまま `purged_at` へ実行日時を記録し（`list-deleted-users` の一覧から外れます）、他ユーザーの対戦記録に残る `opponents_user_id` も書き換えません。既定は `-dry-run=true`（件数の確認のみ）で、削除は1トランザクション + 実行前の確認 + 削除後の検算つきです。 |
 | [`hide-deck-code-post`](cmd/hide-deck-code-post/) | みんなの公開デッキの投稿を運営が非表示にする / 解除します。対象は `-post-id` または `-user-id` で指定し、既定は `-dry-run=true`(対象の確認のみ)。非表示にした投稿は一覧・個別ページ・いいね・取り込みの対象から外れ、投稿者には「運営により非表示」と表示されます。そのデッキコードは取り下げた後も公開し直せません(`-unhide` で解除)。 |
@@ -119,7 +137,18 @@ adr/                   # アーキテクチャ・デシジョン・レコード
 | -------- | ---- |
 | [`check-firebase-users`](cmd/check-firebase-users/) | Firebase Authentication 上のユーザーと、DB (`users`) の有効なユーザー (`deleted_at IS NULL`) を突合し、差異（Firebaseのみ存在＝退会済み／登録未完了、DBのみ存在）を検出します。読み取り専用で一切書き込みません。`-notify-slack` を指定すると差異があったときだけ `SLACK_WEBHOOK_URL` へ通知します（30分ごとに定期実行。[config/crontab](config/crontab) 参照）。 |
 | [`check-deleted-users-data`](cmd/check-deleted-users-data/) | 退会したユーザー (`deleted_at IS NOT NULL`) が作成したデータが残っていないかを検算し、削除漏れ (NG) / 未対応 (WARN) / 参照 (INFO) に分類して表示します。既定は確認のみで、`-delete` を指定したときに限り退会処理と揃えた方法で削除します。 |
+| [`check-push-health`](cmd/check-push-health/) | Web Push が届いているかを、`push_deliveries` からプッシュサービス（Apple / FCM など）別に点検します。設定の誤りは「Android には届くのに iOS だけ届かない」という形で静かに起きるため、毎日見ています。`-days` で点検する日数を、`-notify-slack` で異常時の Slack 通知を指定します（毎日 22:00 に定期実行）。 |
 | [`list-deleted-users`](cmd/list-deleted-users/) | 退会したユーザー (`deleted_at IS NOT NULL`) の情報を、登録日・退会日・利用日数とあわせて退会日の新しい順に一覧表示します。`-user-id` / `-since` / `-until` / `-limit` フラグで絞り込めます。`purge-deleted-user-data` でデータを物理削除済みのユーザー (`purged_at IS NOT NULL`) は既定で一覧から除外し、`-include-purged` で表示できます。読み取り専用で一切書き込みません。 |
+
+### Web Push の鍵・配信の確認ツール
+
+Web Push（VAPID）の鍵の用意と、届かないときの切り分けに使うツールです。DB には書き込みません。
+
+| コマンド | 説明 |
+| -------- | ---- |
+| [`generate-vapid-keys`](cmd/generate-vapid-keys/) | VAPID の鍵ペアを1組生成して標準出力に表示するだけのツールです。DB にも外部にも接続しません。**鍵は一度決めたら変えません**（秘密鍵を変えると既存の購読がすべて無効になり、全員に許諾を取り直すことになります）。 |
+| [`verify-vapid-keys`](cmd/verify-vapid-keys/) | `.env` の VAPID 設定（公開鍵と秘密鍵の対応・subject・JWT の中身）に矛盾が無いかを確かめます。設定が壊れていても FCM は 201 を返すため、送ってみるだけでは気づけない誤りを見つけるためのものです。 |
+| [`send-test-push`](cmd/send-test-push/) | `-user-id` で指定したユーザーの有効な購読へ、送信条件を通さずテストの push を1通ずつ送り、プッシュサービスの応答（403 の理由など）を表示します。`-endpoint`（`-user-id` と排他）を使うと、失効済みの購読も含めてその1件にだけ送ります。実際に通知が届くので、送る相手に注意してください。 |
 
 ## セットアップ
 

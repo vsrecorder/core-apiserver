@@ -26,7 +26,7 @@
 
 ### 既存コードベースの前提(踏襲する規約)
 
-- **認証はwebappがトークン発行者。** Firebase Auth の ID トークンを next-auth の Credentials プロバイダが検証([webapp/src/app/auth.ts](webapp/src/app/auth.ts))、以降 BFF(`src/app/api/*/route.ts`)が **HS256 の短命JWT `{iss: "vsrecorder-webapp", uid}`(10s)** を発行し、core-apiserver の `RequiredAuthenticationMiddleware` が検証して `helper.SetUID(ctx, uid)` する([authentication.go](core-apiserver/internal/controller/auth/authentication/authentication.go))。**JWT のクレームを拡張すれば、委任情報をバックエンドまで運べる。**
+- **認証はwebappがトークン発行者。** Firebase Auth の ID トークンを next-auth の Credentials プロバイダが検証([webapp/src/app/auth.ts](../../webapp/src/app/auth.ts))、以降 BFF(`src/app/api/*/route.ts`)が **HS256 の短命JWT `{iss: "vsrecorder-webapp", uid}`(10s)** を発行し、core-apiserver の `RequiredAuthenticationMiddleware` が検証して `helper.SetUID(ctx, uid)` する([authentication.go](../internal/controller/auth/authentication/authentication.go))。**JWT のクレームを拡張すれば、委任情報をバックエンドまで運べる。**
 - **`users.id` は Firebase UID(`VARCHAR(32)`)。** 全ドメインテーブルが `user_id VARCHAR(32)` で所有者を持つ(`decks` / `deck_codes` / `records` / `matches` / `games` / `unofficial_events` / `user_badges` / `user_streaks` / `user_environment_badges` / `notifications` / `users_players`)。
 - **認可は「`helper.GetUID(ctx)` と対象エンティティの `UserId` の一致」で行う**(`internal/controller/auth/authorization/*.go` の全ミドルウェア)。
 - **Firebase ユーザー作成の失敗時ロールバックは既に webapp が行う規約。** `auth.ts` の新規登録フローは「core-apiserver への登録が失敗したら `firebaseAdmin.auth().deleteUser()` で巻き戻す」を実装済み。子アカウント作成もこの形を踏襲する。
@@ -63,8 +63,8 @@
 
 以下の理由で採用しない。
 
-- **既存スキーマの主キーを壊す。** `user_streaks` は `user_id` が **PRIMARY KEY**、`user_environment_badges` は `(user_id, environment_id)` が **PRIMARY KEY**([schema.sql:550-635](core-apiserver/db/schema.sql#L550-L635))。プロフィール単位で連続記録・環境バッジを持つには主キーの変更が必要で、破壊的なデータ移行になる。
-- **公式プレイヤーIDが紐付けられない。** `users_players` は `user_id` / `player_id` の**双方に一意制約**([schema.sql:268-269](core-apiserver/db/schema.sql#L268-L269))。親子はそれぞれ別の公式プレイヤーIDを持つが、1つの `users` 行には1つの `player_id` しか紐付けられない。結果として**子のシティリーグ結果(`cityleague_results` は `player_id` がキー)を取り込めない**。これは R3 を満たせないことを意味し、単独で却下理由になる。
+- **既存スキーマの主キーを壊す。** `user_streaks` は `user_id` が **PRIMARY KEY**、`user_environment_badges` は `(user_id, environment_id)` が **PRIMARY KEY**([schema.sql](../db/schema.sql))。プロフィール単位で連続記録・環境バッジを持つには主キーの変更が必要で、破壊的なデータ移行になる。
+- **公式プレイヤーIDが紐付けられない。** `users_players` は `user_id` / `player_id` の**双方に一意制約**([schema.sql](../db/schema.sql))。(注: 2026-07-29 に `player_id` 側の一意制約は外した。`user_id` 側は今も一意で、1つの `users` 行に紐付けられる `player_id` が1つだけという点は変わらない。[players-club-id-linking.md](players-club-id-linking.md) の D1')親子はそれぞれ別の公式プレイヤーIDを持つが、1つの `users` 行には1つの `player_id` しか紐付けられない。結果として**子のシティリーグ結果(`cityleague_results` は `player_id` がキー)を取り込めない**。これは R3 を満たせないことを意味し、単独で却下理由になる。
 - **全テーブル・全クエリの書き換えになる。** 11テーブルに `profile_id` を追加し、所有者判定を行う全 usecase / repository / 認可ミドルウェアを書き換え、既存データを移行する必要がある。
 - **R4(子の独立)にデータ移行が必要。** サブプロフィール方式では、子が独立する際にプロフィール配下の全記録を新しい `users` 行へ付け替える大規模な移行処理が要る。リンクドアカウント方式なら**Firebase 側に認証手段を足してリンクを外すだけ**で、データは1行も動かない。
 
@@ -288,7 +288,7 @@ GRANT SELECT ON user_links TO grafana;
 
 ### 3.3 UI
 
-- **アカウント切替**: ヘッダーのアバター([components/organisms/Layout/Header.tsx](webapp/src/app/components/organisms/Layout/Header.tsx))のメニューにアカウント一覧と「子アカウントを追加」を置く。
+- **アカウント切替**: ヘッダーのアバター([components/organisms/Layout/Header.tsx](../../webapp/src/app/components/organisms/Layout/Header.tsx))のメニューにアカウント一覧と「子アカウントを追加」を置く。
 - **代理操作中の明示(最重要)**: 誤って子アカウントで自分の記録をつけてしまう事故を防ぐため、**切替中は常時見えるインジケータ**を出す。ヘッダーのアバター横に子アカウント名のバッジ、加えて画面上部に細い着色バー(「〇〇として操作中 / 自分に戻る」)を表示する。
 - **キャッシュ破棄**: 切替時にクライアントキャッシュ(SWR等)を全破棄し `router.refresh()` する。**アカウント別のデータ混線はこの機能で最も起こりやすいバグ**であり、データ取得フックのキャッシュキーには `session.user.id` を含める。
 - **子アカウントのプライバシー既定値**: 子アカウントで作成する記録・デッキは `private_flg` を**デフォルト非公開**にする(親が明示的に公開できる)。子どもの情報は既定で公開しない。

@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -360,6 +361,7 @@ func TestBadgeEvaluation_EvaluateOnRecordCreated(t *testing.T) {
 
 		eventDate := now.AddDate(0, 0, -3) // 実際に対戦した(=達成した)日。記録の登録日時(now)とは別
 
+		notificationRepo.EXPECT().ExistsByUserIdAndCategoryAndBody(gomock.Any(), "user-1", NotificationCategoryBadge, gomock.Any()).Return(false, nil).AnyTimes()
 		notificationRepo.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
 			func(ctx context.Context, n *entity.Notification) error {
 				require.Equal(t, "user-1", n.UserId)
@@ -433,6 +435,7 @@ func TestBadgeEvaluation_EvaluateOnRecordCreated(t *testing.T) {
 		badgeStatsRepo.EXPECT().FindRecordDatesByUserId(gomock.Any(), "user-1", gomock.Any(), gomock.Any()).Return([]time.Time{thisWeekRecord}, nil).AnyTimes()
 
 		var savedBodies []string
+		notificationRepo.EXPECT().ExistsByUserIdAndCategoryAndBody(gomock.Any(), "user-1", NotificationCategoryBadge, gomock.Any()).Return(false, nil).AnyTimes()
 		notificationRepo.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
 			func(ctx context.Context, n *entity.Notification) error {
 				// onboarding系・マイルストーン系とも通知のcreated_atはrecord.CreatedAt
@@ -458,6 +461,48 @@ func TestBadgeEvaluation_EvaluateOnRecordCreated(t *testing.T) {
 			"2026シーズンで「シーズン初記録」バッジを獲得しました！",
 		}, savedBodies)
 	})
+
+	// 閾値をまたいだかの判定は「今回の1件で件数が1増えた」前提の推定のため、シーズン外の日付の
+	// 記録を作ったときや、消して作り直したときに外れる。同じ本文の通知があれば作らない。
+	for _, tc := range []struct {
+		name      string
+		exists    bool
+		existsErr error
+	}{
+		{name: "正常系_同じシーズンの同じバッジの通知が既にあればマイルストーンの通知は作らない", exists: true},
+		{name: "異常系_重複の確認に失敗したらマイルストーンの通知は作らず記録の作成は失敗させない", existsErr: errors.New("db down")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockCtrl := gomock.NewController(t)
+			u, badgeDefinitionRepo, userBadgeRepo, userStreakRepo, badgeStatsRepo, notificationRepo, championshipSeriesRepo := newBadgeEvaluationTestUsecase(mockCtrl)
+			expectStreakRecompute(userStreakRepo, badgeStatsRepo)
+
+			recordedAt := time.Date(2026, 6, 15, 10, 0, 0, 0, time.Local)
+			definitions := []*entity.BadgeDefinition{
+				entity.NewBadgeDefinition("def-record-10", "record_count_10", "milestone", "10戦達成", "", "", BadgeCriteriaTypeRecordCount, 10, time.Time{}, time.Time{}, recordedAt, recordedAt),
+			}
+
+			badgeDefinitionRepo.EXPECT().FindAll(gomock.Any()).Return(definitions, nil).AnyTimes()
+			userBadgeRepo.EXPECT().FindByUserId(gomock.Any(), "user-1").Return(nil, nil).AnyTimes()
+
+			season := entity.NewChampionshipSeries("series_2026", "2026", time.Date(2025, 9, 1, 0, 0, 0, 0, time.Local), time.Date(2026, 8, 31, 0, 0, 0, 0, time.Local))
+			championshipSeriesRepo.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(season, nil).AnyTimes()
+
+			// シーズン内の件数は閾値ちょうど(シーズン外の日付の記録を足しても10のまま)
+			badgeStatsRepo.EXPECT().CountRecordsByUserId(gomock.Any(), "user-1", gomock.Any(), gomock.Any()).Return(10, nil).AnyTimes()
+			badgeStatsRepo.EXPECT().FindRecordDatesByUserId(gomock.Any(), "user-1", gomock.Any(), gomock.Any()).Return([]time.Time{recordedAt}, nil).AnyTimes()
+
+			notificationRepo.EXPECT().ExistsByUserIdAndCategoryAndBody(
+				gomock.Any(), "user-1", NotificationCategoryBadge, "2026シーズンで「10戦達成」バッジを獲得しました！",
+			).Return(tc.exists, tc.existsErr).Times(1)
+			notificationRepo.EXPECT().Save(gomock.Any(), gomock.Any()).Times(0)
+
+			record := entity.NewRecord("record-x", recordedAt, 0, "", "", "", "user-1", "", "", recordedAt, false, false, entity.RegulationIdStandard, "", "")
+
+			_, err := u.EvaluateOnRecordCreated(context.Background(), "user-1", record)
+			require.NoError(t, err)
+		})
+	}
 
 }
 
@@ -565,6 +610,7 @@ func TestBadgeEvaluation_EvaluateOnDeckCreated(t *testing.T) {
 		badgeStatsRepo.EXPECT().CountDecksByUserId(gomock.Any(), "user-1", gomock.Any(), gomock.Any()).Return(1, nil)
 		badgeStatsRepo.EXPECT().CountDeckCodesByUserId(gomock.Any(), "user-1", gomock.Any(), gomock.Any()).Return(1, nil)
 		userBadgeRepo.EXPECT().Save(gomock.Any(), gomock.Any()).Times(1)
+		notificationRepo.EXPECT().ExistsByUserIdAndCategoryAndBody(gomock.Any(), "user-1", NotificationCategoryBadge, gomock.Any()).Return(false, nil).AnyTimes()
 		notificationRepo.EXPECT().Save(gomock.Any(), gomock.Any()).Times(2)
 		championshipSeriesRepo.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(currentChampionshipSeries(), nil).Times(2)
 

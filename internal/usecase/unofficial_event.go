@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
 	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 	"github.com/vsrecorder/core-apiserver/internal/domain/repository"
 )
@@ -27,9 +28,13 @@ func NewUnofficialEventParam(
 }
 
 type UnofficialEventInterface interface {
+	// FindById は viewerUid(未認証なら空文字)に見せてよいイベントだけを返す。
+	// 見せてよいのは、持ち主か、公開記録から参照されているイベント。それ以外は存在しない
+	// ものと同じく apperror.ErrRecordNotFound にする(IDの存在を教えない)。
 	FindById(
 		ctx context.Context,
 		id string,
+		viewerUid string,
 	) (*entity.UnofficialEvent, error)
 
 	Create(
@@ -62,12 +67,30 @@ func NewUnofficialEvent(
 func (u *UnofficialEvent) FindById(
 	ctx context.Context,
 	id string,
+	viewerUid string,
 ) (*entity.UnofficialEvent, error) {
 	unofficialEvent, err := u.repository.FindById(ctx, id)
 
 	if err != nil {
 		logError(ctx, err)
 		return nil, err
+	}
+
+	if viewerUid != "" && unofficialEvent.UserId == viewerUid {
+		return unofficialEvent, nil
+	}
+
+	// 持ち主以外には、公開記録から参照されているときだけ見せる。以前は誰にでも返しており、
+	// 公開していた記録をあとで非公開にしても、以前に見られたIDからイベント名と日付を
+	// 読めていた(2026-11-29 に修正)。デッキIDと同じく「IDを知らなければ辿れない」を
+	// 防御にしない(AGENTS.md の不変条件)。
+	public, err := u.repository.IsReferencedByPublicRecord(ctx, id)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+	if !public {
+		return nil, apperror.ErrRecordNotFound
 	}
 
 	return unofficialEvent, nil

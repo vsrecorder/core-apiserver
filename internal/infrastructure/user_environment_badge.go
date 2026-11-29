@@ -76,6 +76,33 @@ func (i *UserEnvironmentBadge) Save(
 	return nil
 }
 
+func (i *UserEnvironmentBadge) CreateIfAbsent(
+	ctx context.Context,
+	entity *entity.UserEnvironmentBadge,
+) (bool, error) {
+	model := &model.UserEnvironmentBadge{
+		UserId:         entity.UserId,
+		EnvironmentId:  entity.EnvironmentId,
+		RecordId:       entity.RecordId,
+		NotificationId: entity.NotificationId,
+		AchievedAt:     entity.AchievedAt,
+		CreatedAt:      entity.CreatedAt,
+	}
+
+	// 並行して同じ行を入れようとした場合、後から来た側は先の側のコミットを待ってから
+	// 何もせずに終わる(RowsAffected が 0 になる)。
+	tx := dbFromContext(ctx, i.db).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "user_id"}, {Name: "environment_id"}},
+		DoNothing: true,
+	}).Create(model)
+	if tx.Error != nil {
+		logError(ctx, tx.Error)
+		return false, tx.Error
+	}
+
+	return tx.RowsAffected > 0, nil
+}
+
 // DeleteByUserId は退会時に、そのユーザの獲得環境バッジを行ごと削除する。
 // このテーブルは論理削除を持たないため、残すと参照先の無い行になる。
 func (i *UserEnvironmentBadge) DeleteByUserId(

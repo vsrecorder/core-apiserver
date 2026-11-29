@@ -72,18 +72,18 @@ func (mr *MockUnofficialEventInterfaceMockRecorder) Delete(ctx, id any) *gomock.
 }
 
 // FindById mocks base method.
-func (m *MockUnofficialEventInterface) FindById(ctx context.Context, id string) (*entity.UnofficialEvent, error) {
+func (m *MockUnofficialEventInterface) FindById(ctx context.Context, id, viewerUid string) (*entity.UnofficialEvent, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "FindById", ctx, id)
+	ret := m.ctrl.Call(m, "FindById", ctx, id, viewerUid)
 	ret0, _ := ret[0].(*entity.UnofficialEvent)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // FindById indicates an expected call of FindById.
-func (mr *MockUnofficialEventInterfaceMockRecorder) FindById(ctx, id any) *gomock.Call {
+func (mr *MockUnofficialEventInterfaceMockRecorder) FindById(ctx, id, viewerUid any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindById", reflect.TypeOf((*MockUnofficialEventInterface)(nil).FindById), ctx, id)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindById", reflect.TypeOf((*MockUnofficialEventInterface)(nil).FindById), ctx, id, viewerUid)
 }
 
 // Update mocks base method.

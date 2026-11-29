@@ -71,6 +71,21 @@ func (mr *MockNotificationInterfaceMockRecorder) DeleteByUserId(ctx, uid any) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteByUserId", reflect.TypeOf((*MockNotificationInterface)(nil).DeleteByUserId), ctx, uid)
 }
 
+// ExistsByUserIdAndCategoryAndBody mocks base method.
+func (m *MockNotificationInterface) ExistsByUserIdAndCategoryAndBody(ctx context.Context, userId, category, body string) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ExistsByUserIdAndCategoryAndBody", ctx, userId, category, body)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ExistsByUserIdAndCategoryAndBody indicates an expected call of ExistsByUserIdAndCategoryAndBody.
+func (mr *MockNotificationInterfaceMockRecorder) ExistsByUserIdAndCategoryAndBody(ctx, userId, category, body any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ExistsByUserIdAndCategoryAndBody", reflect.TypeOf((*MockNotificationInterface)(nil).ExistsByUserIdAndCategoryAndBody), ctx, userId, category, body)
+}
+
 // ExistsByUserIdAndCategoryAndLinkUrl mocks base method.
 func (m *MockNotificationInterface) ExistsByUserIdAndCategoryAndLinkUrl(ctx context.Context, userId, category, linkUrl string) (bool, error) {
 	m.ctrl.T.Helper()

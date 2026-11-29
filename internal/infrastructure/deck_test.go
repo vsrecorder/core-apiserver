@@ -511,20 +511,20 @@ func test_DeckInfrastructure_DeleteByUserId(t *testing.T) {
 
 		// デッキコードのタグは、デッキコードを論理削除する前に消す
 		mock.ExpectExec(regexp.QuoteMeta(
-			`DELETE FROM "deck_code_tags" WHERE deck_code_id IN (SELECT "id" FROM "deck_codes" WHERE deck_id IN (SELECT "id" FROM "decks" WHERE user_id = $1 AND "decks"."deleted_at" IS NULL) AND "deck_codes"."deleted_at" IS NULL)`,
+			`DELETE FROM "deck_code_tags" WHERE deck_code_id IN (SELECT "id" FROM "deck_codes" WHERE deck_id IN (SELECT "id" FROM "decks" WHERE user_id = $1))`,
 		)).WithArgs(
 			uid,
 		).WillReturnResult(sqlmock.NewResult(0, 1))
 
 		// デッキコードのスプライトも同じく、デッキコードを論理削除する前に消す
 		mock.ExpectExec(regexp.QuoteMeta(
-			`DELETE FROM "deck_code_pokemon_sprites" WHERE deck_code_id IN (SELECT "id" FROM "deck_codes" WHERE deck_id IN (SELECT "id" FROM "decks" WHERE user_id = $1 AND "decks"."deleted_at" IS NULL) AND "deck_codes"."deleted_at" IS NULL)`,
+			`DELETE FROM "deck_code_pokemon_sprites" WHERE deck_code_id IN (SELECT "id" FROM "deck_codes" WHERE deck_id IN (SELECT "id" FROM "decks" WHERE user_id = $1))`,
 		)).WithArgs(
 			uid,
 		).WillReturnResult(sqlmock.NewResult(0, 1))
 
 		mock.ExpectExec(regexp.QuoteMeta(
-			`UPDATE "deck_codes" SET "deleted_at"=$1 WHERE deck_id IN (SELECT "id" FROM "decks" WHERE user_id = $2 AND "decks"."deleted_at" IS NULL) AND "deck_codes"."deleted_at" IS NULL`,
+			`UPDATE "deck_codes" SET "deleted_at"=$1 WHERE deck_id IN (SELECT "id" FROM "decks" WHERE user_id = $2) AND "deck_codes"."deleted_at" IS NULL`,
 		)).WithArgs(
 			AnyTime{},
 			uid,
@@ -532,19 +532,19 @@ func test_DeckInfrastructure_DeleteByUserId(t *testing.T) {
 
 		// タグ・スプライト・お気に入りは論理削除ではなく実削除する
 		mock.ExpectExec(regexp.QuoteMeta(
-			`DELETE FROM "deck_tags" WHERE deck_id IN (SELECT "id" FROM "decks" WHERE user_id = $1 AND "decks"."deleted_at" IS NULL)`,
+			`DELETE FROM "deck_tags" WHERE deck_id IN (SELECT "id" FROM "decks" WHERE user_id = $1)`,
 		)).WithArgs(
 			uid,
 		).WillReturnResult(sqlmock.NewResult(0, 1))
 
 		mock.ExpectExec(regexp.QuoteMeta(
-			`DELETE FROM "deck_pokemon_sprites" WHERE deck_id IN (SELECT "id" FROM "decks" WHERE user_id = $1 AND "decks"."deleted_at" IS NULL)`,
+			`DELETE FROM "deck_pokemon_sprites" WHERE deck_id IN (SELECT "id" FROM "decks" WHERE user_id = $1)`,
 		)).WithArgs(
 			uid,
 		).WillReturnResult(sqlmock.NewResult(0, 2))
 
 		mock.ExpectExec(regexp.QuoteMeta(
-			`DELETE FROM "user_favorite_decks" WHERE deck_id IN (SELECT "id" FROM "decks" WHERE user_id = $1 AND "decks"."deleted_at" IS NULL)`,
+			`DELETE FROM "user_favorite_decks" WHERE deck_id IN (SELECT "id" FROM "decks" WHERE user_id = $1)`,
 		)).WithArgs(
 			uid,
 		).WillReturnResult(sqlmock.NewResult(0, 1))

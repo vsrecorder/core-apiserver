@@ -653,14 +653,18 @@ func (i *Deck) DeleteByUserId(
 		//
 		// 各サブクエリは毎回 tx.Model(...) から組み立てる。GORM の *gorm.DB は
 		// 条件を積んでいくため、同じインスタンスを使い回すと条件が混ざる。
+		//
+		// サブクエリは Unscoped にして、論理削除済みの親も拾う。デッキやデッキコードを1件ずつ
+		// 消したときはスプライト・タグの行が残るため、deleted_at IS NULL のままだと退会時に
+		// 消し残る(cmd/check-deleted-users-data が leak として報告する。2026-11-29 に修正)。
 		deckIds := func() *gorm.DB {
-			return tx.Model(&model.Deck{}).Select("id").Where("user_id = ?", uid)
+			return tx.Unscoped().Model(&model.Deck{}).Select("id").Where("user_id = ?", uid)
 		}
 
 		// デッキコードに紐づくタグを、デッキコードより先に消す。
 		if tx := tx.Where(
 			"deck_code_id IN (?)",
-			tx.Model(&model.DeckCode{}).Select("id").Where("deck_id IN (?)", deckIds()),
+			tx.Unscoped().Model(&model.DeckCode{}).Select("id").Where("deck_id IN (?)", deckIds()),
 		).Delete(&model.DeckCodeTag{}); tx.Error != nil {
 			logError(ctx, tx.Error)
 			return tx.Error
@@ -669,7 +673,7 @@ func (i *Deck) DeleteByUserId(
 		// デッキコードのスプライトも同様に、デッキコードより先に消す。
 		if tx := tx.Where(
 			"deck_code_id IN (?)",
-			tx.Model(&model.DeckCode{}).Select("id").Where("deck_id IN (?)", deckIds()),
+			tx.Unscoped().Model(&model.DeckCode{}).Select("id").Where("deck_id IN (?)", deckIds()),
 		).Delete(&model.DeckCodePokemonSprite{}); tx.Error != nil {
 			logError(ctx, tx.Error)
 			return tx.Error

@@ -188,6 +188,11 @@ func TestStatPeriodFor(t *testing.T) {
 	t.Run("正常系_いずれも未指定ならゼロ値を返す", func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		environmentRepo := mock_repository.NewMockEnvironmentInterface(mockCtrl)
+		// 指定する環境はどれも終了日を過ぎているので「現在の環境か」を問い合わせる。
+		// 次の環境が登録済み(=指定した環境は現在の環境ではない)として、終了日で区切らせる。
+		environmentRepo.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(
+			entity.NewEnvironment("later", "後の環境", time.Date(2099, 1, 1, 0, 0, 0, 0, time.Local), time.Date(2099, 12, 31, 0, 0, 0, 0, time.Local)), nil,
+		).AnyTimes()
 		standardRegulationRepo := mock_repository.NewMockStandardRegulationInterface(mockCtrl)
 		// 例外イベント(official_event_environments)自体の検証は environment_scope_test.go で行う。
 		// ここでは期間の組み立てだけを見たいので、環境指定時に引かれても例外なし(nil)を返す。
@@ -208,6 +213,11 @@ func TestStatPeriodFor(t *testing.T) {
 	t.Run("正常系_environmentIdのみ指定でその環境の期間を返す", func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		environmentRepo := mock_repository.NewMockEnvironmentInterface(mockCtrl)
+		// 指定する環境はどれも終了日を過ぎているので「現在の環境か」を問い合わせる。
+		// 次の環境が登録済み(=指定した環境は現在の環境ではない)として、終了日で区切らせる。
+		environmentRepo.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(
+			entity.NewEnvironment("later", "後の環境", time.Date(2099, 1, 1, 0, 0, 0, 0, time.Local), time.Date(2099, 12, 31, 0, 0, 0, 0, time.Local)), nil,
+		).AnyTimes()
 		standardRegulationRepo := mock_repository.NewMockStandardRegulationInterface(mockCtrl)
 		// 例外イベント(official_event_environments)自体の検証は environment_scope_test.go で行う。
 		// ここでは期間の組み立てだけを見たいので、環境指定時に引かれても例外なし(nil)を返す。
@@ -235,6 +245,11 @@ func TestStatPeriodFor(t *testing.T) {
 	t.Run("正常系_season指定時はseasonRangeの期間を返す", func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		environmentRepo := mock_repository.NewMockEnvironmentInterface(mockCtrl)
+		// 指定する環境はどれも終了日を過ぎているので「現在の環境か」を問い合わせる。
+		// 次の環境が登録済み(=指定した環境は現在の環境ではない)として、終了日で区切らせる。
+		environmentRepo.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(
+			entity.NewEnvironment("later", "後の環境", time.Date(2099, 1, 1, 0, 0, 0, 0, time.Local), time.Date(2099, 12, 31, 0, 0, 0, 0, time.Local)), nil,
+		).AnyTimes()
 		standardRegulationRepo := mock_repository.NewMockStandardRegulationInterface(mockCtrl)
 		// 例外イベント(official_event_environments)自体の検証は environment_scope_test.go で行う。
 		// ここでは期間の組み立てだけを見たいので、環境指定時に引かれても例外なし(nil)を返す。
@@ -262,6 +277,11 @@ func TestStatPeriodFor(t *testing.T) {
 	t.Run("正常系_season+regulationは期間の交差を取る", func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		environmentRepo := mock_repository.NewMockEnvironmentInterface(mockCtrl)
+		// 指定する環境はどれも終了日を過ぎているので「現在の環境か」を問い合わせる。
+		// 次の環境が登録済み(=指定した環境は現在の環境ではない)として、終了日で区切らせる。
+		environmentRepo.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(
+			entity.NewEnvironment("later", "後の環境", time.Date(2099, 1, 1, 0, 0, 0, 0, time.Local), time.Date(2099, 12, 31, 0, 0, 0, 0, time.Local)), nil,
+		).AnyTimes()
 		standardRegulationRepo := mock_repository.NewMockStandardRegulationInterface(mockCtrl)
 		// 例外イベント(official_event_environments)自体の検証は environment_scope_test.go で行う。
 		// ここでは期間の組み立てだけを見たいので、環境指定時に引かれても例外なし(nil)を返す。
@@ -297,6 +317,11 @@ func TestStatPeriodFor(t *testing.T) {
 	t.Run("異常系_environmentIdが見つからなければエラーを返す", func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		environmentRepo := mock_repository.NewMockEnvironmentInterface(mockCtrl)
+		// 指定する環境はどれも終了日を過ぎているので「現在の環境か」を問い合わせる。
+		// 次の環境が登録済み(=指定した環境は現在の環境ではない)として、終了日で区切らせる。
+		environmentRepo.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(
+			entity.NewEnvironment("later", "後の環境", time.Date(2099, 1, 1, 0, 0, 0, 0, time.Local), time.Date(2099, 12, 31, 0, 0, 0, 0, time.Local)), nil,
+		).AnyTimes()
 		standardRegulationRepo := mock_repository.NewMockStandardRegulationInterface(mockCtrl)
 		// 例外イベント(official_event_environments)自体の検証は environment_scope_test.go で行う。
 		// ここでは期間の組み立てだけを見たいので、環境指定時に引かれても例外なし(nil)を返す。
@@ -317,6 +342,11 @@ func TestStatPeriodFor(t *testing.T) {
 	t.Run("異常系_regulationIdが見つからなければエラーを返す", func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		environmentRepo := mock_repository.NewMockEnvironmentInterface(mockCtrl)
+		// 指定する環境はどれも終了日を過ぎているので「現在の環境か」を問い合わせる。
+		// 次の環境が登録済み(=指定した環境は現在の環境ではない)として、終了日で区切らせる。
+		environmentRepo.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(
+			entity.NewEnvironment("later", "後の環境", time.Date(2099, 1, 1, 0, 0, 0, 0, time.Local), time.Date(2099, 12, 31, 0, 0, 0, 0, time.Local)), nil,
+		).AnyTimes()
 		standardRegulationRepo := mock_repository.NewMockStandardRegulationInterface(mockCtrl)
 		// 例外イベント(official_event_environments)自体の検証は environment_scope_test.go で行う。
 		// ここでは期間の組み立てだけを見たいので、環境指定時に引かれても例外なし(nil)を返す。

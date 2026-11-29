@@ -3,10 +3,12 @@ package dto
 import "time"
 
 type MatchRequest struct {
-	RecordId             string                  `json:"record_id"`
-	DeckId               string                  `json:"deck_id"`
-	DeckCodeId           string                  `json:"deck_code_id"`
-	OpponentsUserId      string                  `json:"opponentes_user_id"`
+	RecordId   string `json:"record_id"`
+	DeckId     string `json:"deck_id"`
+	DeckCodeId string `json:"deck_code_id"`
+	// キーは応答(MatchResponse)と同じ opponents_user_id。2026-11-29 までは opponentes_user_id と
+	// 綴りを誤っていて、webapp が送る値を受け取れていなかった(常に空文字として保存されていた)。
+	OpponentsUserId      string                  `json:"opponents_user_id"`
 	BO3Flg               bool                    `json:"bo3_flg"`
 	GroupMatchFlg        bool                    `json:"group_match_flg"`
 	QualifyingRoundFlg   bool                    `json:"qualifying_round_flg"`

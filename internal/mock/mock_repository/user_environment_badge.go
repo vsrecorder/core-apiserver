@@ -41,6 +41,21 @@ func (m *MockUserEnvironmentBadgeInterface) EXPECT() *MockUserEnvironmentBadgeIn
 	return m.recorder
 }
 
+// CreateIfAbsent mocks base method.
+func (m *MockUserEnvironmentBadgeInterface) CreateIfAbsent(ctx context.Context, entity *entity.UserEnvironmentBadge) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateIfAbsent", ctx, entity)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateIfAbsent indicates an expected call of CreateIfAbsent.
+func (mr *MockUserEnvironmentBadgeInterfaceMockRecorder) CreateIfAbsent(ctx, entity any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateIfAbsent", reflect.TypeOf((*MockUserEnvironmentBadgeInterface)(nil).CreateIfAbsent), ctx, entity)
+}
+
 // DeleteByUserId mocks base method.
 func (m *MockUserEnvironmentBadgeInterface) DeleteByUserId(ctx context.Context, uid string) error {
 	m.ctrl.T.Helper()

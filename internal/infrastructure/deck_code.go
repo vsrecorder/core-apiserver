@@ -113,9 +113,11 @@ func (i *DeckCode) DeleteByUserId(
 	return dbFromContext(ctx, i.db).Transaction(func(tx *gorm.DB) error {
 		// 付与タグ(中間テーブル)を先に物理削除する。deck_codes は論理削除のため、
 		// 先に消すとサブクエリが deleted_at IS NULL で0件になり、タグの行が消し残る。
+		// サブクエリは Unscoped にして、1件ずつ論理削除済みのデッキコードに残っている
+		// タグ・スプライトも拾う(record.go の DeleteByUserId と同じ理由)。
 		if tx := tx.Where(
 			"deck_code_id IN (?)",
-			tx.Model(&model.DeckCode{}).Select("id").Where("user_id = ?", uid),
+			tx.Unscoped().Model(&model.DeckCode{}).Select("id").Where("user_id = ?", uid),
 		).Delete(&model.DeckCodeTag{}); tx.Error != nil {
 			logError(ctx, tx.Error)
 			return tx.Error
@@ -124,7 +126,7 @@ func (i *DeckCode) DeleteByUserId(
 		// スプライト(中間テーブル)もタグと同じ理由で、deck_codes より先に物理削除する。
 		if tx := tx.Where(
 			"deck_code_id IN (?)",
-			tx.Model(&model.DeckCode{}).Select("id").Where("user_id = ?", uid),
+			tx.Unscoped().Model(&model.DeckCode{}).Select("id").Where("user_id = ?", uid),
 		).Delete(&model.DeckCodePokemonSprite{}); tx.Error != nil {
 			logError(ctx, tx.Error)
 			return tx.Error

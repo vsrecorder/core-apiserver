@@ -92,7 +92,7 @@ func (u *Badge) GetByUserId(
 		return nil, err
 	}
 
-	fromDate, toDate, err := seasonRange(ctx, u.championshipSeriesRepo, season, time.Now().Local())
+	fromDate, toDate, err := seasonRange(ctx, u.championshipSeriesRepo, season, timeNow().Local())
 	if err != nil {
 		logError(ctx, err)
 		return nil, err

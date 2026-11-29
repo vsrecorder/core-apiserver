@@ -398,6 +398,11 @@ func badgeAchievedNotificationBody(def *entity.BadgeDefinition, seasonLabel stri
 // カウントがちょうど閾値をまたいだ(oldCount = newSeasonCount-1 < criteria_value <=
 // newSeasonCount)マイルストーン系定義について通知を作成する。オンボーディング系のaward()と
 // 異なりuser_badgesには永続化しない(シーズンが変わればライブに未達成へ戻る仕様のため)。
+//
+// oldCount は「今回の1件で件数が1増えた」前提の推定で、外れることがある。シーズン外の日付で
+// 記録を作ったとき(件数は変わらない)や、消して作り直したときは、閾値ちょうどの人に同じ
+// 通知がもう一度作られていた。そのため通知を作る前に、同じ本文(シーズン名とバッジ名を含む)
+// の通知が既にあるかを確かめる。確かめられなかったときは、二重に作るより作らない方を選ぶ。
 func (u *BadgeEvaluation) notifySeasonalCountMilestones(
 	ctx context.Context,
 	userId string,
@@ -414,6 +419,17 @@ func (u *BadgeEvaluation) notifySeasonalCountMilestones(
 			continue
 		}
 		if !(oldSeasonCount < def.CriteriaValue && def.CriteriaValue <= newSeasonCount) {
+			continue
+		}
+
+		exists, err := u.notificationRepo.ExistsByUserIdAndCategoryAndBody(
+			ctx, userId, NotificationCategoryBadge, badgeAchievedNotificationBody(def, seasonLabel),
+		)
+		if err != nil {
+			logError(ctx, err)
+			return err
+		}
+		if exists {
 			continue
 		}
 

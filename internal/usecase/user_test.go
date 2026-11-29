@@ -479,3 +479,55 @@ func test_UserUsecase_Delete(t *testing.T, m *userUsecaseMocks, usecase UserInte
 		require.Error(t, err)
 	})
 }
+
+// failingUserCreatedBadgeEvaluation は登録時のバッジ評価だけが失敗する BadgeEvaluation。
+type failingUserCreatedBadgeEvaluation struct {
+	stubBadgeEvaluation
+}
+
+func (failingUserCreatedBadgeEvaluation) EvaluateOnUserCreated(
+	ctx context.Context,
+	userId string,
+	createdAt time.Time,
+) ([]*entity.UserBadge, error) {
+	return nil, errors.New("badge evaluation failed")
+}
+
+// ユーザーは保存済みなので、付随するバッジ評価が失敗しても登録は成功として返す。
+// 失敗にすると、利用者の再試行が「登録済み」(409)になってしまう。
+func TestUserUsecase_Create_BadgeEvaluationFailureDoesNotFailSignup(t *testing.T) {
+	mockCtrl := gomock.NewController(t)
+	m := newUserUsecaseMocks(mockCtrl)
+	mockTransactionManager := mock_repository.NewMockTransactionManager(mockCtrl)
+	usecase := NewUser(
+		m.user,
+		m.record,
+		m.deck,
+		m.deckCode,
+		m.tag,
+		m.userFavoriteDeck,
+		m.userStreak,
+		m.userDailyActivity,
+		m.userBadge,
+		m.userEnvironmentBadge,
+		m.notification,
+		m.userPlayer,
+		m.pushSubscription,
+		m.pushDelivery,
+		m.userAcquisition,
+		m.userGym,
+		m.deckCodePost,
+		mockTransactionManager,
+		failingUserCreatedBadgeEvaluation{},
+	)
+
+	id := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+	m.user.EXPECT().FindById(context.Background(), id).Return(nil, apperror.ErrRecordNotFound)
+	m.user.EXPECT().IsWithdrawn(context.Background(), id).Return(false, nil)
+	m.user.EXPECT().Save(context.Background(), gomock.Any()).Return(nil)
+
+	ret, err := usecase.Create(context.Background(), NewUserCreateParam(id, "test", "http://example.com/image.png"))
+
+	require.NoError(t, err)
+	require.Equal(t, id, ret.ID)
+}

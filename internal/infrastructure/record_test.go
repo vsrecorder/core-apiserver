@@ -461,14 +461,14 @@ func test_RecordInfrastructure_DeleteByUserId(t *testing.T) {
 	// 対戦結果に紐づく中間テーブル。対戦結果は「自分が作ったもの」と
 	// 「自分の記録に紐づくもの」の両方をサブクエリで拾う。
 	mock.ExpectExec(regexp.QuoteMeta(
-		`DELETE FROM "match_pokemon_sprites" WHERE match_id IN (SELECT "id" FROM "matches" WHERE (user_id = $1 OR record_id IN (SELECT "id" FROM "records" WHERE user_id = $2 AND "records"."deleted_at" IS NULL)) AND "matches"."deleted_at" IS NULL)`,
+		`DELETE FROM "match_pokemon_sprites" WHERE match_id IN (SELECT "id" FROM "matches" WHERE user_id = $1 OR record_id IN (SELECT "id" FROM "records" WHERE user_id = $2))`,
 	)).WithArgs(
 		uid,
 		uid,
 	).WillReturnResult(sqlmock.NewResult(0, 2))
 
 	mock.ExpectExec(regexp.QuoteMeta(
-		`DELETE FROM "match_tags" WHERE match_id IN (SELECT "id" FROM "matches" WHERE (user_id = $1 OR record_id IN (SELECT "id" FROM "records" WHERE user_id = $2 AND "records"."deleted_at" IS NULL)) AND "matches"."deleted_at" IS NULL)`,
+		`DELETE FROM "match_tags" WHERE match_id IN (SELECT "id" FROM "matches" WHERE user_id = $1 OR record_id IN (SELECT "id" FROM "records" WHERE user_id = $2))`,
 	)).WithArgs(
 		uid,
 		uid,
@@ -476,14 +476,14 @@ func test_RecordInfrastructure_DeleteByUserId(t *testing.T) {
 
 	// 記録に紐づく中間テーブル
 	mock.ExpectExec(regexp.QuoteMeta(
-		`DELETE FROM "record_tags" WHERE record_id IN (SELECT "id" FROM "records" WHERE user_id = $1 AND "records"."deleted_at" IS NULL)`,
+		`DELETE FROM "record_tags" WHERE record_id IN (SELECT "id" FROM "records" WHERE user_id = $1)`,
 	)).WithArgs(
 		uid,
 	).WillReturnResult(sqlmock.NewResult(0, 1))
 
 	// 対局
 	mock.ExpectExec(regexp.QuoteMeta(
-		`UPDATE "games" SET "deleted_at"=$1 WHERE (user_id = $2 OR match_id IN (SELECT "id" FROM "matches" WHERE (user_id = $3 OR record_id IN (SELECT "id" FROM "records" WHERE user_id = $4 AND "records"."deleted_at" IS NULL)) AND "matches"."deleted_at" IS NULL)) AND "games"."deleted_at" IS NULL`,
+		`UPDATE "games" SET "deleted_at"=$1 WHERE (user_id = $2 OR match_id IN (SELECT "id" FROM "matches" WHERE user_id = $3 OR record_id IN (SELECT "id" FROM "records" WHERE user_id = $4))) AND "games"."deleted_at" IS NULL`,
 	)).WithArgs(
 		AnyTime{},
 		uid,
@@ -492,7 +492,7 @@ func test_RecordInfrastructure_DeleteByUserId(t *testing.T) {
 	).WillReturnResult(sqlmock.NewResult(0, 3))
 
 	mock.ExpectExec(regexp.QuoteMeta(
-		`UPDATE "matches" SET "deleted_at"=$1 WHERE (user_id = $2 OR record_id IN (SELECT "id" FROM "records" WHERE user_id = $3 AND "records"."deleted_at" IS NULL)) AND "matches"."deleted_at" IS NULL`,
+		`UPDATE "matches" SET "deleted_at"=$1 WHERE (user_id = $2 OR record_id IN (SELECT "id" FROM "records" WHERE user_id = $3)) AND "matches"."deleted_at" IS NULL`,
 	)).WithArgs(
 		AnyTime{},
 		uid,

@@ -25,6 +25,7 @@ import (
 type stubUnofficialEventUsecase struct {
 	event      *entity.UnofficialEvent
 	findErr    error
+	viewerUid  string // FindById に渡された閲覧者の uid
 	createErr  error
 	updateErr  error
 	deleteErr  error
@@ -34,7 +35,8 @@ type stubUnofficialEventUsecase struct {
 	deletedId  string
 }
 
-func (s *stubUnofficialEventUsecase) FindById(ctx context.Context, id string) (*entity.UnofficialEvent, error) {
+func (s *stubUnofficialEventUsecase) FindById(ctx context.Context, id string, viewerUid string) (*entity.UnofficialEvent, error) {
+	s.viewerUid = viewerUid
 	return s.event, s.findErr
 }
 
@@ -61,6 +63,10 @@ type stubUnofficialEventRepository struct {
 
 func (s *stubUnofficialEventRepository) FindById(ctx context.Context, id string) (*entity.UnofficialEvent, error) {
 	return s.event, s.findErr
+}
+
+func (s *stubUnofficialEventRepository) IsReferencedByPublicRecord(ctx context.Context, id string) (bool, error) {
+	return false, nil
 }
 
 func (s *stubUnofficialEventRepository) Save(ctx context.Context, e *entity.UnofficialEvent) error {
@@ -117,6 +123,31 @@ func TestUnofficialEventController(t *testing.T) {
 			require.Equal(t, http.StatusOK, w.Code)
 			require.Equal(t, id, res.ID)
 			require.Equal(t, "自主大会", res.Title)
+		})
+
+		t.Run("正常系_トークンがあれば閲覧者のuidをユースケースへ渡す", func(t *testing.T) {
+			stub := &stubUnofficialEventUsecase{event: entity.NewUnofficialEvent(id, uid, "自主大会", date)}
+			c, secretKey := setup4TestUnofficialEventController(t, stub)
+
+			w := httptest.NewRecorder()
+			req, _ := http.NewRequest("GET", UnofficialEventsPath+"/"+id, nil)
+			setJWTAuthHeader(t, req, uid, secretKey)
+			c.router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Equal(t, uid, stub.viewerUid)
+		})
+
+		t.Run("正常系_トークンが無ければ閲覧者のuidは空文字", func(t *testing.T) {
+			stub := &stubUnofficialEventUsecase{event: entity.NewUnofficialEvent(id, uid, "自主大会", date), viewerUid: "未設定"}
+			c, _ := setup4TestUnofficialEventController(t, stub)
+
+			w := httptest.NewRecorder()
+			req, _ := http.NewRequest("GET", UnofficialEventsPath+"/"+id, nil)
+			c.router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Equal(t, "", stub.viewerUid)
 		})
 
 		t.Run("異常系_存在しないIDは404を返す", func(t *testing.T) {

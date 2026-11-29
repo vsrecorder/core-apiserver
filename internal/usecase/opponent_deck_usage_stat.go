@@ -80,7 +80,7 @@ func (u *OpponentDeckUsageStat) GetOpponentDeckUsageStat(
 		toDate = fromDate.AddDate(0, 1, 0)
 	} else if season != "" {
 		var err error
-		fromDate, toDate, err = seasonRange(ctx, u.championshipSeriesRepo, season, time.Now().Local())
+		fromDate, toDate, err = seasonRange(ctx, u.championshipSeriesRepo, season, timeNow().Local())
 		if err != nil {
 			logError(ctx, err)
 			return nil, err

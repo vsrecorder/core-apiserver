@@ -323,13 +323,18 @@ func (i *Record) DeleteByUserId(
 		//
 		// 各サブクエリは毎回 tx.Model(...) から組み立てる。GORM の *gorm.DB は
 		// 条件を積んでいくため、同じインスタンスを使い回すと条件が混ざる。
+		//
+		// サブクエリは Unscoped にして、論理削除済みの親も拾う。記録や対戦を1件ずつ消したときは
+		// 親を論理削除するだけで、スプライト・タグの行は残る。deleted_at IS NULL のままだと、
+		// その後に退会したとき、論理削除済みの親にぶら下がった行が消し残る
+		// (cmd/check-deleted-users-data が leak として報告する。2026-11-29 に修正)。
 		recordIds := func() *gorm.DB {
-			return tx.Model(&model.Record{}).Select("id").Where("user_id = ?", uid)
+			return tx.Unscoped().Model(&model.Record{}).Select("id").Where("user_id = ?", uid)
 		}
 		// 対戦結果は「自分が作ったもの」と「自分の記録に紐づくもの」の両方を対象にする。
 		// 通常この2つは一致するが、片方だけの孤立行が残らないよう両側から拾う。
 		matchIds := func() *gorm.DB {
-			return tx.Model(&model.Match{}).Select("id").Where(
+			return tx.Unscoped().Model(&model.Match{}).Select("id").Where(
 				"user_id = ? OR record_id IN (?)", uid, recordIds(),
 			)
 		}

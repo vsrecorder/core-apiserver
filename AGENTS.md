@@ -91,8 +91,14 @@ authentication → authorization → validation → ハンドラ
   打ち切る。`ctx.Next()` は明示的に呼ばない実装になっている。
 - ハンドラはusecaseを呼び、`presenter.NewXxxResponse(...)` でdtoへ変換して返す。
 - `authentication.OptionalAuthenticationMiddleware` はトークン無しを許容し `uid` を空文字にする。
-  `/records` の GET のように「未認証なら公開一覧、認証済みなら自分の一覧」を返すエンドポイントは、
-  ハンドラを2つ登録して各々が `helper.GetUID(ctx)` の空/非空で自分の担当かを判定している。
+  使うのは「公開されていれば誰でも見られる個別取得」（`GET /records/:id`・`/decks/:id`・
+  `/deckcodes/:id`・`/records/:id/matches`・みんなの公開デッキ・`/unofficial_events/:id` など）。
+  公開範囲は認可ミドルウェア（`XxxGetByIdAuthorizationMiddleware`）か usecase が `private_flg` と
+  uid で決め、uid が空でも非公開のものは返さない。
+- 一覧（`GET /records`・`GET /decks`）は必須認証で、本人の一覧だけを返す。以前は未認証なら
+  公開一覧を返していたが、2026-10-31 のセキュリティ精査（M-4）で閉じた。他人のデータを一覧で
+  見せる機能を作るときは、ここを開け直さず、返す項目を絞った専用の API を別に用意する
+  （`internal/controller/record.go` の `RegisterRoute` のコメント）。
 
 ### エラーの扱い
 

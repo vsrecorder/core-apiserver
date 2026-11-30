@@ -1,0 +1,89 @@
+name: govulncheck
+
+# Go の依存と標準ライブラリの既知の脆弱性のうち、このコードから実際に呼ばれるものを調べる。
+#
+# 2026-11-30 に手元の govulncheck で golang.org/x/text の脆弱性(GO-2026-6629・GO-2026-5970)が
+# 見つかったが、Dependabot の警告には出ていなかった。GO- の番号だけの脆弱性は GitHub の
+# データベースに無く、Dependabot では拾えない。その穴を埋めるために入れた。
+#
+# 本番のイメージを作るワークフローとは分けている。新しい脆弱性が公開されただけで(コードを
+# 変えていなくても)ここは落ちるので、同じワークフローに入れると、無関係な PR やデプロイまで
+# 失敗扱いになるため。
+on:
+  workflow_dispatch:
+  pull_request:
+    branches:
+      - "main"
+  push:
+    branches:
+      - "main"
+  # コードを変えていなくても新しい脆弱性は公開されるので、週 1 回は流す
+  # (月曜 9:30 JST。Dependabot の 9:00 の提案のあと)。
+  # 公開リポジトリでは、60 日間コミットなどの動きが無いと GitHub が定期実行を止める
+  # (Actions の画面に出る。再開は手で Enable する)
+  schedule:
+    - cron: "30 0 * * 1"
+
+# GITHUB_TOKEN の権限は、リポジトリの取得(checkout)に要る読み取りだけにする。
+# このワークフローは GitHub への書き込みをしない。
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    # 普段は 1 分ほどで終わる
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Go の版は go.mod から読む。標準ライブラリの脆弱性は Go の版で決まるので、
+      # 本番のビルドと同じ版で調べる
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # govulncheck の版は固定する(@latest だと、公開直後の版をそのまま取り込む)。
+      # go install はモジュールのチェックサムを sum.golang.org で照合する。
+      # この版は Dependabot では上がらないので、手で上げる(公開から 7 日たった版にする)。
+      # 版の一覧: go list -m -versions golang.org/x/vuln
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      # 呼ばれる経路のある脆弱性があると 0 以外で終わる。依存に含まれるだけで
+      # 呼ばれないものは表示だけで、失敗にはしない。
+      # 直し方は、表示された Fixed in の版まで go get で上げて go mod tidy
+      - name: Run govulncheck
+        run: govulncheck ./...
+
+  # 失敗したときだけ Slack に知らせる(毎週の定期実行で、成功のたびに通知が来ないように)
+  notify-slack:
+    if: ${{ failure() }}
+    needs:
+      - govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      # secrets は steps の if で直接参照できないので、ジョブの env に真偽を移して使う
+      HAS_SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK_URL != '' }}
+    steps:
+      - name: Checkout Repository
+        if: env.HAS_SLACK_WEBHOOK == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Slack Notification
+        if: env.HAS_SLACK_WEBHOOK == 'true'
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          SUCCESS: "false"
+          WORKFLOW: ${{ github.workflow }}
+          SERVER_URL: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+          # pull_request では ref_name が「84/merge」になり通知のリンクが切れるので、PR のブランチと先頭のコミットを渡す
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          RUN_ID: ${{ github.run_id }}
+          ACTOR: ${{ github.actor }}
+        run: /bin/bash ./.github/scripts/notify_slack.sh

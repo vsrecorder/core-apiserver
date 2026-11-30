@@ -123,5 +123,24 @@ func (u *UserStat) GetUserStat(
 		period.BaseFrom, period.BaseTo = period.From, period.To
 	}
 
-	return u.userStatRepo.FindUserStat(ctx, userId, period, regulationId, excludeDefaultMatches)
+	stat, err := u.userStatRepo.FindUserStat(ctx, userId, period, regulationId, excludeDefaultMatches)
+	if err != nil {
+		return nil, err
+	}
+
+	// 公式イベントの種類別の内訳(バトルレポートの「大会スタンプ」で使う)。
+	// 通知バッチ(週次・期間レポート)はリポジトリの FindUserStat を直接呼ぶので、
+	// この追加の集計は画面向けのこの経路にだけ掛かる。
+	// 公式イベントに1つも出ていなければ内訳も空なので、問い合わせを省く。
+	if stat.OfficialEventCount == 0 {
+		stat.OfficialEventTypes = []*entity.OfficialEventTypeCount{}
+		return stat, nil
+	}
+	types, err := u.userStatRepo.FindOfficialEventTypeCounts(ctx, userId, period, regulationId)
+	if err != nil {
+		return nil, err
+	}
+	stat.OfficialEventTypes = types
+
+	return stat, nil
 }

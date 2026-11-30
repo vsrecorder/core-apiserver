@@ -20,4 +20,13 @@ type UserStatResponse struct {
 	Wins                  int     `json:"wins"`
 	Losses                int     `json:"losses"`
 	WinRate               float64 `json:"win_rate"`
+	// 参加した公式イベントの (種別, タイトル) ごとの内訳。合計は official_event_count と一致する。
+	// 0件でも空配列で返す(古い上流と区別できるよう、受け側は欠けていれば「内訳なし」と読む)。
+	OfficialEventTypes []OfficialEventTypeCountResponse `json:"official_event_types"`
+}
+
+type OfficialEventTypeCountResponse struct {
+	TypeId uint   `json:"type_id"`
+	Title  string `json:"title"`
+	Count  int    `json:"count"`
 }

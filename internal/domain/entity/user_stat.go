@@ -10,6 +10,19 @@ type UserStat struct {
 	Wins                 int
 	Losses               int
 	WinRate              float64
+	// OfficialEventTypes は参加した公式イベントを (種別, タイトル) ごとに数えた内訳。
+	// 合計は OfficialEventCount と一致する。種類への振り分け(ジムバトル・シティリーグ等)は
+	// タイトルの文言で決まり、その判定は表示側(webapp)が持つため、ここでは生の組で返す。
+	// 集計していないときは nil。
+	OfficialEventTypes []*OfficialEventTypeCount
+}
+
+// OfficialEventTypeCount は同じ (種別, タイトル) の公式イベントに何回参加したか。
+// 同じイベントの記録が何件あっても1回と数える。
+type OfficialEventTypeCount struct {
+	TypeId uint
+	Title  string
+	Count  int
 }
 
 func NewUserStat(

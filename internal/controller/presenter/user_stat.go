@@ -15,6 +15,16 @@ func NewUserStatResponse(
 	regulationId uint,
 	excludeDefaultMatches bool,
 ) *dto.UserStatResponse {
+	// nil(集計していない)でも JSON では空配列にする
+	types := make([]dto.OfficialEventTypeCountResponse, 0, len(stats.OfficialEventTypes))
+	for _, t := range stats.OfficialEventTypes {
+		types = append(types, dto.OfficialEventTypeCountResponse{
+			TypeId: t.TypeId,
+			Title:  t.Title,
+			Count:  t.Count,
+		})
+	}
+
 	return &dto.UserStatResponse{
 		UserId:                stats.UserId,
 		Week:                  week,
@@ -32,5 +42,6 @@ func NewUserStatResponse(
 		Wins:                  stats.Wins,
 		Losses:                stats.Losses,
 		WinRate:               stats.WinRate,
+		OfficialEventTypes:    types,
 	}
 }

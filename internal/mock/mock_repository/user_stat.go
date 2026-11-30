@@ -42,6 +42,21 @@ func (m *MockUserStatInterface) EXPECT() *MockUserStatInterfaceMockRecorder {
 	return m.recorder
 }
 
+// FindOfficialEventTypeCounts mocks base method.
+func (m *MockUserStatInterface) FindOfficialEventTypeCounts(ctx context.Context, userId string, period repository.StatPeriod, regulationId uint) ([]*entity.OfficialEventTypeCount, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindOfficialEventTypeCounts", ctx, userId, period, regulationId)
+	ret0, _ := ret[0].([]*entity.OfficialEventTypeCount)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindOfficialEventTypeCounts indicates an expected call of FindOfficialEventTypeCounts.
+func (mr *MockUserStatInterfaceMockRecorder) FindOfficialEventTypeCounts(ctx, userId, period, regulationId any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindOfficialEventTypeCounts", reflect.TypeOf((*MockUserStatInterface)(nil).FindOfficialEventTypeCounts), ctx, userId, period, regulationId)
+}
+
 // FindUserStat mocks base method.
 func (m *MockUserStatInterface) FindUserStat(ctx context.Context, userId string, period repository.StatPeriod, regulationId uint, excludeDefaultMatches bool) (*entity.UserStat, error) {
 	m.ctrl.T.Helper()

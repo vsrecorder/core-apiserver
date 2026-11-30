@@ -3,6 +3,7 @@ package infrastructure
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"testing"
 	"time"
 
@@ -100,6 +101,73 @@ func TestUserStatInfrastructure(t *testing.T) {
 		mock.ExpectQuery(`SELECT COUNT\(\*\) AS total_matches`).WillReturnError(sql.ErrConnDone)
 
 		ret, err := r.FindUserStat(context.Background(), uid, repository.StatPeriod{From: fromDate, To: toDate, BaseFrom: fromDate, BaseTo: toDate}, 0, false)
+
+		require.Error(t, err)
+		require.Nil(t, ret)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+}
+
+func TestUserStatInfrastructure_FindOfficialEventTypeCounts(t *testing.T) {
+	uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+	fromDate := time.Date(2026, 7, 1, 0, 0, 0, 0, time.Local)
+	toDate := time.Date(2026, 8, 1, 0, 0, 0, 0, time.Local)
+	period := repository.StatPeriod{From: fromDate, To: toDate, BaseFrom: fromDate, BaseTo: toDate}
+
+	// 参加した公式イベントの ID を副問い合わせで重複なく取り出し、official_events に当てて数える。
+	// 記録側の条件(本人・削除済み除外・集計除外・公式イベントあり・期間)は副問い合わせの中に付く。
+	const query = `SELECT COALESCE\(official_events\.type_id, 0\) AS type_id, official_events\.title, COUNT\(\*\) AS count FROM "official_events" ` +
+		`WHERE official_events\.id IN \(SELECT DISTINCT records\.official_event_id FROM "records" ` +
+		`WHERE \(records\.user_id = \$1 AND records\.deleted_at IS NULL AND records\.ignore_stats_flg = false AND records\.official_event_id != 0\)%s ` +
+		`AND \(records\.event_date >= \$%d AND records\.event_date < \$%d\)\) ` +
+		`GROUP BY official_events\.type_id, official_events\.title ORDER BY count DESC, type_id, official_events\.title$`
+
+	t.Run("正常系_種別とタイトルの組ごとの件数を返す", func(t *testing.T) {
+		db, mock := setupSqlmockDB(t)
+		r := NewUserStat(db)
+
+		mock.ExpectQuery(fmt.Sprintf(query, "", 2, 3)).
+			WithArgs(uid, fromDate, toDate).
+			WillReturnRows(sqlmock.NewRows([]string{"type_id", "title", "count"}).
+				AddRow(4, "ジムバトル", 3).
+				AddRow(2, "シティリーグ シーズン1", 1))
+
+		ret, err := r.FindOfficialEventTypeCounts(context.Background(), uid, period, 0)
+
+		require.NoError(t, err)
+		require.Len(t, ret, 2)
+		require.Equal(t, uint(4), ret[0].TypeId)
+		require.Equal(t, "ジムバトル", ret[0].Title)
+		require.Equal(t, 3, ret[0].Count)
+		require.Equal(t, uint(2), ret[1].TypeId)
+		require.Equal(t, 1, ret[1].Count)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("正常系_レギュレーションの絞り込みも副問い合わせの中に付く", func(t *testing.T) {
+		db, mock := setupSqlmockDB(t)
+		r := NewUserStat(db)
+
+		mock.ExpectQuery(fmt.Sprintf(query, ` AND records\.regulation_id = \$2`, 3, 4)).
+			WithArgs(uid, uint(1), fromDate, toDate).
+			WillReturnRows(sqlmock.NewRows([]string{"type_id", "title", "count"}))
+
+		ret, err := r.FindOfficialEventTypeCounts(context.Background(), uid, period, 1)
+
+		require.NoError(t, err)
+		// 0件は nil ではなく空で返す
+		require.NotNil(t, ret)
+		require.Empty(t, ret)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("異常系_集計クエリのエラーをそのまま返す", func(t *testing.T) {
+		db, mock := setupSqlmockDB(t)
+		r := NewUserStat(db)
+
+		mock.ExpectQuery(`FROM "official_events"`).WillReturnError(sql.ErrConnDone)
+
+		ret, err := r.FindOfficialEventTypeCounts(context.Background(), uid, period, 0)
 
 		require.Error(t, err)
 		require.Nil(t, ret)

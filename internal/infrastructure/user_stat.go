@@ -97,3 +97,56 @@ func (i *UserStat) FindUserStat(
 
 	return entity.NewUserStat(userId, recordResult.RecordCount, recordResult.OfficialEventCount, recordResult.TonamelEventCount, recordResult.UnofficialEventCount, matchResult.TotalMatches, matchResult.Wins, losses, winRate), nil
 }
+
+type officialEventTypeCountResult struct {
+	TypeId uint
+	Title  string
+	Count  int
+}
+
+func (i *UserStat) FindOfficialEventTypeCounts(
+	ctx context.Context,
+	userId string,
+	period repository.StatPeriod,
+	regulationId uint,
+) ([]*entity.OfficialEventTypeCount, error) {
+	// 参加した公式イベントの ID を先に重複なく取り出し、それを official_events に当てて
+	// (種別, タイトル) ごとに数える。FindUserStat の official_event_count と同じ絞り込みなので、
+	// 件数の合計はそれと一致する。records と official_events を直接 JOIN すると
+	// 同名の列(id など)の取り違えが起きやすく、期間の条件(applyStatPeriod)も
+	// records.* で書かれているため、記録側は副問い合わせに閉じ込める。
+	participated := i.db.Table("records").
+		Select("DISTINCT records.official_event_id").
+		Where("records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND records.official_event_id != 0", userId)
+
+	if regulationId != 0 {
+		participated = participated.Where("records.regulation_id = ?", regulationId)
+	}
+
+	participated = applyStatPeriod(participated, period)
+
+	var rows []officialEventTypeCountResult
+	tx := i.db.Table("official_events").
+		// type_id は NULL を許す列なので、受け側の uint に入るよう 0 に寄せる
+		Select("COALESCE(official_events.type_id, 0) AS type_id, official_events.title, COUNT(*) AS count").
+		Where("official_events.id IN (?)", participated).
+		Group("official_events.type_id, official_events.title").
+		// 並びは表示側が決め直すが、応答を安定させるため決定的にしておく
+		Order("count DESC, type_id, official_events.title").
+		Scan(&rows)
+	if tx.Error != nil {
+		logError(ctx, tx.Error)
+		return nil, tx.Error
+	}
+
+	counts := make([]*entity.OfficialEventTypeCount, 0, len(rows))
+	for _, row := range rows {
+		counts = append(counts, &entity.OfficialEventTypeCount{
+			TypeId: row.TypeId,
+			Title:  row.Title,
+			Count:  row.Count,
+		})
+	}
+
+	return counts, nil
+}

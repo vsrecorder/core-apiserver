@@ -1697,6 +1697,83 @@ func TestIntegrationStatsRegulationFilter(t *testing.T) {
 	})
 }
 
+// 公式イベントの種類別の内訳が、実DBのスキーマ(official_events.type_id は NULL 可)と噛み合い、
+// 戦績の official_event_count と同じ数え方(同じイベントの記録は1回・期間外と集計除外は数えない)
+// になっていることを確かめる。
+func TestIntegrationOfficialEventTypeCounts(t *testing.T) {
+	db := setupIntegrationDB(t, "games", "matches", "records", "decks", "official_events")
+
+	const uid = "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+	const deckId = "deck-event-types"
+
+	now := time.Now().Local().Truncate(time.Microsecond)
+	inPeriod := time.Date(2026, 7, 15, 0, 0, 0, 0, time.Local)
+	outOfPeriod := time.Date(2026, 8, 15, 0, 0, 0, 0, time.Local)
+	fromDate := time.Date(2026, 7, 1, 0, 0, 0, 0, time.Local)
+	toDate := fromDate.AddDate(0, 1, 0)
+
+	createEvent := func(id uint, title string, typeId any, date time.Time) {
+		t.Helper()
+
+		require.NoError(t, db.Exec(
+			`INSERT INTO official_events (id, title, address, date, type_id) VALUES (?, ?, ?, ?, ?)`,
+			id, title, "東京都", date, typeId,
+		).Error)
+	}
+	createEvent(101, "ジムバトル", 4, inPeriod)
+	createEvent(102, "ジムバトル", 4, inPeriod)
+	createEvent(103, "シティリーグ シーズン1", 2, inPeriod)
+	createEvent(104, "種別の無いイベント", nil, inPeriod)
+	createEvent(105, "ジムバトル", 4, outOfPeriod)
+	createEvent(106, "トレーナーズリーグ", 3, inPeriod)
+
+	require.NoError(t, db.Create(&model.Deck{
+		ID: deckId, CreatedAt: now, UpdatedAt: now, UserId: uid, Name: "テストデッキ",
+	}).Error)
+
+	createRecord := func(recordId string, officialEventId uint, eventDate time.Time, ignoreStats bool) {
+		t.Helper()
+
+		require.NoError(t, db.Create(&model.Record{
+			ID: recordId, CreatedAt: now, UpdatedAt: now, UserId: uid, DeckId: deckId,
+			OfficialEventId: officialEventId, EventDate: eventDate, IgnoreStatsFlg: ignoreStats,
+			RegulationId: entity.RegulationIdStandard,
+		}).Error)
+	}
+	// 101 は同じイベントに2件記録している(1回と数える)
+	createRecord("rec-gym-1a", 101, inPeriod, false)
+	createRecord("rec-gym-1b", 101, inPeriod, false)
+	createRecord("rec-gym-2", 102, inPeriod, false)
+	createRecord("rec-city", 103, inPeriod, false)
+	createRecord("rec-no-type", 104, inPeriod, false)
+	// 期間外・集計除外・公式イベントなしは数えない
+	createRecord("rec-gym-out", 105, outOfPeriod, false)
+	createRecord("rec-trainers-ignored", 106, inPeriod, true)
+	createRecord("rec-no-event", 0, inPeriod, false)
+
+	ctx := context.Background()
+	period := repository.StatPeriod{From: fromDate, To: toDate, BaseFrom: fromDate, BaseTo: toDate}
+
+	counts, err := NewUserStat(db).FindOfficialEventTypeCounts(ctx, uid, period, 0)
+	require.NoError(t, err)
+
+	got := make([]entity.OfficialEventTypeCount, 0, len(counts))
+	for _, c := range counts {
+		got = append(got, *c)
+	}
+	// 件数の多い順、同数なら種別の順(NULL は 0 に寄せる)
+	require.Equal(t, []entity.OfficialEventTypeCount{
+		{TypeId: 4, Title: "ジムバトル", Count: 2},
+		{TypeId: 0, Title: "種別の無いイベント", Count: 1},
+		{TypeId: 2, Title: "シティリーグ シーズン1", Count: 1},
+	}, got)
+
+	// 合計は戦績の official_event_count と一致する
+	stat, err := NewUserStat(db).FindUserStat(ctx, uid, period, 0, false)
+	require.NoError(t, err)
+	require.Equal(t, 4, stat.OfficialEventCount)
+}
+
 // 流入元は登録の瞬間に1度だけ書かれ、以後は上書きされない(初回タッチ)。
 // ON CONFLICT DO NOTHING が実スキーマの主キーに対して意図どおり効くかは
 // sqlmock では確かめられないため、実DBで見る。

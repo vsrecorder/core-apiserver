@@ -94,6 +94,44 @@ func TestUserStatController(t *testing.T) {
 			require.Contains(t, w.Body.String(), `"exclude_default_matches":false`)
 		})
 
+		t.Run("正常系_公式イベントの種類別の内訳を応答に載せる", func(t *testing.T) {
+			c, mockUsecase, _, secretKey := setup4TestUserStatController(t)
+
+			stat := entity.NewUserStat(uid, 5, 4, 1, 1, 10, 6, 4, 0.6)
+			stat.OfficialEventTypes = []*entity.OfficialEventTypeCount{
+				{TypeId: 4, Title: "ジムバトル", Count: 3},
+				{TypeId: 2, Title: "シティリーグ シーズン1", Count: 1},
+			}
+
+			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "2026-07", "", "", "", uint(0), false).Return(stat, nil)
+
+			w := httptest.NewRecorder()
+			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath+"?year_month=2026-07", nil)
+			setJWTAuthHeader(t, req, uid, secretKey)
+			c.router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Contains(t, w.Body.String(), `"official_event_types":[{"type_id":4,"title":"ジムバトル","count":3},{"type_id":2,"title":"シティリーグ シーズン1","count":1}]`)
+		})
+
+		// 内訳が無いとき(0件・集計していない)も null ではなく空配列にする。
+		// 受け側は「欠けている」を古い上流と読むため、ここで欠けさせない
+		t.Run("正常系_内訳が無くても空配列を載せる", func(t *testing.T) {
+			c, mockUsecase, _, secretKey := setup4TestUserStatController(t)
+
+			stat := entity.NewUserStat(uid, 0, 0, 0, 0, 0, 0, 0, 0)
+
+			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "2026-07", "", "", "", uint(0), false).Return(stat, nil)
+
+			w := httptest.NewRecorder()
+			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath+"?year_month=2026-07", nil)
+			setJWTAuthHeader(t, req, uid, secretKey)
+			c.router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Contains(t, w.Body.String(), `"official_event_types":[]`)
+		})
+
 		t.Run("異常系_exclude_default_matchesが真偽値でなければ400を返す", func(t *testing.T) {
 			c, _, _, secretKey := setup4TestUserStatController(t)
 

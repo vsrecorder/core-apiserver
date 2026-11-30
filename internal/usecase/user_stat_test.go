@@ -32,6 +32,10 @@ func setup4UserStatUsecase(t *testing.T) (
 	mockRegulationRepo := mock_repository.NewMockStandardRegulationInterface(mockCtrl)
 	mockSeriesRepo := mock_repository.NewMockChampionshipSeriesInterface(mockCtrl)
 
+	// 公式イベントの種類別の内訳は TestUserStatUsecase_OfficialEventTypes で見る。
+	// ここでは期間の組み立てだけを見たいので、引かれても内訳なしを返す。
+	mockUserStatRepo.EXPECT().FindOfficialEventTypeCounts(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
+
 	usecase := NewUserStat(mockUserStatRepo, mockEnvironmentRepo, mockOfficialEventEnvironmentRepo, mockRegulationRepo, mockSeriesRepo)
 
 	return mockUserStatRepo, mockEnvironmentRepo, mockRegulationRepo, mockSeriesRepo, usecase
@@ -278,5 +282,70 @@ func TestUserStatUsecase_GetUserStat(t *testing.T) {
 
 		require.Error(t, err)
 		require.Nil(t, ret)
+	})
+}
+
+func TestUserStatUsecase_OfficialEventTypes(t *testing.T) {
+	userId := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+	fromDate := time.Date(2026, 6, 1, 0, 0, 0, 0, time.Local)
+	toDate := time.Date(2026, 7, 1, 0, 0, 0, 0, time.Local)
+
+	setup := func(t *testing.T) (*mock_repository.MockUserStatInterface, UserStatInterface) {
+		mockCtrl := gomock.NewController(t)
+		mockUserStatRepo := mock_repository.NewMockUserStatInterface(mockCtrl)
+
+		usecase := NewUserStat(
+			mockUserStatRepo,
+			mock_repository.NewMockEnvironmentInterface(mockCtrl),
+			mock_repository.NewMockOfficialEventEnvironmentInterface(mockCtrl),
+			mock_repository.NewMockStandardRegulationInterface(mockCtrl),
+			mock_repository.NewMockChampionshipSeriesInterface(mockCtrl),
+		)
+
+		return mockUserStatRepo, usecase
+	}
+
+	t.Run("正常系_戦績と同じ期間・レギュレーションで内訳を数えて戦績に付ける", func(t *testing.T) {
+		mockUserStatRepo, usecase := setup(t)
+
+		types := []*entity.OfficialEventTypeCount{
+			{TypeId: 4, Title: "ジムバトル", Count: 3},
+			{TypeId: 2, Title: "シティリーグ シーズン1", Count: 1},
+		}
+
+		mockUserStatRepo.EXPECT().FindUserStat(context.Background(), userId, statPeriodOf(fromDate, toDate), uint(1), true).Return(&entity.UserStat{OfficialEventCount: 4}, nil)
+		// 不戦の除外は対戦の集計にだけ効くので、内訳には渡らない
+		mockUserStatRepo.EXPECT().FindOfficialEventTypeCounts(context.Background(), userId, statPeriodOf(fromDate, toDate), uint(1)).Return(types, nil)
+
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "2026-06", "", "", "", 1, true)
+
+		require.NoError(t, err)
+		require.Equal(t, 4, ret.OfficialEventCount)
+		require.Equal(t, types, ret.OfficialEventTypes)
+	})
+
+	t.Run("異常系_内訳の集計エラーをそのまま返す", func(t *testing.T) {
+		mockUserStatRepo, usecase := setup(t)
+
+		mockUserStatRepo.EXPECT().FindUserStat(gomock.Any(), userId, gomock.Any(), uint(0), false).Return(&entity.UserStat{OfficialEventCount: 1}, nil)
+		mockUserStatRepo.EXPECT().FindOfficialEventTypeCounts(gomock.Any(), userId, gomock.Any(), uint(0)).Return(nil, errors.New(""))
+
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "2026-06", "", "", "", 0, false)
+
+		require.Error(t, err)
+		require.Nil(t, ret)
+	})
+
+	t.Run("正常系_公式イベントが0件なら内訳を問い合わせず空で返す", func(t *testing.T) {
+		mockUserStatRepo, usecase := setup(t)
+
+		// FindOfficialEventTypeCounts の EXPECT が無いので、呼ばれれば失敗する
+		mockUserStatRepo.EXPECT().FindUserStat(gomock.Any(), userId, gomock.Any(), uint(0), false).Return(&entity.UserStat{TonamelEventCount: 2}, nil)
+
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "2026-06", "", "", "", 0, false)
+
+		require.NoError(t, err)
+		require.NotNil(t, ret.OfficialEventTypes)
+		require.Empty(t, ret.OfficialEventTypes)
 	})
 }

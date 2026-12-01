@@ -22,9 +22,35 @@ func TestCalculateKizuna(t *testing.T) {
 		// deckId → 指標ごとの獲得点
 		wantPoints map[string]map[KizunaMetricKey]int
 	}{
-		// 6戦しかないため、他指標が積み上がっても「出会ったばかり」(49)に留まる。
-		// 内訳は 49 に按分し直される（合計＝きずなLv.）。ガードが無ければ 67 だった。
-		"ジムバトルだけの初心者_9戦未満は出会ったばかりに留まる": {
+		// 6戦・1日だけ（大会1回ぶん）なので、他指標が積み上がっても「出会ったばかり」(49)に留まる
+		// （9戦に満たず、2日以上かつ3戦以上でもない）。
+		// 内訳は 49 に按分し直される（合計＝きずなLv.）。ガードが無ければ 53 だった。
+		"ジムバトルだけの初心者_9戦未満で1日だけなら出会ったばかりに留まる": {
+			aggregates: []*KizunaDeckAggregate{
+				{
+					DeckId:        "d1",
+					EventDayCount: 1,
+					StageCounts:   map[KizunaStageKind]int{KizunaStageGymBattle: 6},
+					DeckCodeCount: 1,
+					MatchCount:    6,
+					Wins:          3,
+				},
+			},
+			wantLevels: map[string]int{"d1": 49},
+			wantPoints: map[string]map[KizunaMetricKey]int{
+				"d1": {
+					KizunaMetricLoyalty:   15,
+					KizunaMetricDevotion:  22,
+					KizunaMetricCare:      0,
+					KizunaMetricDays:      6,
+					KizunaMetricTrust:     6,
+					KizunaMetricNarrative: 0,
+				},
+			},
+		},
+		// 6戦でも6日に分けて連れて行っているので、日数の道（2日以上かつ3戦以上）で
+		// 「出会ったばかり」を抜け出す。2026-12-01 までの算出では 49 に留められていた。
+		"ジムバトルだけの初心者_9戦未満でも2日以上かつ3戦以上なら抜け出す": {
 			aggregates: []*KizunaDeckAggregate{
 				{
 					DeckId:        "d1",
@@ -35,14 +61,14 @@ func TestCalculateKizuna(t *testing.T) {
 					Wins:          3,
 				},
 			},
-			wantLevels: map[string]int{"d1": 49},
+			wantLevels: map[string]int{"d1": 67},
 			wantPoints: map[string]map[KizunaMetricKey]int{
 				"d1": {
-					KizunaMetricLoyalty:   12,
-					KizunaMetricDevotion:  18,
+					KizunaMetricLoyalty:   16,
+					KizunaMetricDevotion:  24,
 					KizunaMetricCare:      0,
-					KizunaMetricDays:      15,
-					KizunaMetricTrust:     4,
+					KizunaMetricDays:      21,
+					KizunaMetricTrust:     6,
 					KizunaMetricNarrative: 0,
 				},
 			},
@@ -224,13 +250,14 @@ func TestCalculateKizunaMaxPointsSumsTo255(t *testing.T) {
 // 9戦に満たないデッキは、他指標が高くても「出会ったばかり」(49以下)に留まる。
 // 9戦に達するとガードが外れ、49を超えられる。
 func TestCalculateKizunaMinMatchesGate(t *testing.T) {
-	// 対戦数に依らない指標（同行日数・手入れ度・託し度・語り度）を高く積んだデッキ。
+	// 対戦数に依らない指標（手入れ度・託し度）を高く積んだデッキ。
 	// これだけで 49 を大きく超えるので、対戦数の閾値だけを検証できる。
+	// 記録のある日は1日にして、日数の道（2日以上かつ3戦以上）を通らないようにする。
 	build := func(matches int) []*KizunaDeckAggregate {
 		return []*KizunaDeckAggregate{
 			{
 				DeckId:        "d1",
-				EventDayCount: 30,
+				EventDayCount: 1,
 				StageCounts: map[KizunaStageKind]int{
 					KizunaStageCityLeague: 6,
 					KizunaStageGymBattle:  20,
@@ -315,10 +342,11 @@ func TestCalculateKizunaWithDefaultParams(t *testing.T) {
 
 // 調整値を変えると結果が変わること（差し替えが実際に効いていること）。
 func TestCalculateKizunaWithParams(t *testing.T) {
+	// 8戦・1日だけ：既定では「出会ったばかり」に留められる
 	aggregates := []*KizunaDeckAggregate{
 		{
 			DeckId:        "d1",
-			EventDayCount: 30,
+			EventDayCount: 1,
 			StageCounts:   map[KizunaStageKind]int{KizunaStageCityLeague: 6, KizunaStageGymBattle: 20},
 			DeckCodeCount: 13,
 			EveCodeCount:  4,
@@ -387,16 +415,22 @@ func TestCalculateKizunaEscapeByDays(t *testing.T) {
 	daysRoute.EscapeMinDays = 2
 	daysRoute.EscapeMinMatchesWithDays = 5
 
+	noDaysRoute := DefaultKizunaParams()
+	noDaysRoute.EscapeMinDays = 0
+
 	tests := map[string]struct {
 		days, matches int
 		params        *KizunaParams
 		wantGated     bool
 	}{
-		"正常系_既定では日数があっても9戦未満は留まる":    {days: 5, matches: 6, params: DefaultKizunaParams(), wantGated: true},
-		"正常系_2日以上かつ5戦以上なら抜け出す":       {days: 2, matches: 5, params: daysRoute, wantGated: false},
-		"正常系_1日だけなら対戦が多くても日数の道は使えない": {days: 1, matches: 8, params: daysRoute, wantGated: true},
-		"正常系_日数が足りても対戦が足りなければ留まる":    {days: 4, matches: 4, params: daysRoute, wantGated: true},
-		"正常系_対戦数の道は日数の道と関係なく効く":      {days: 1, matches: 9, params: daysRoute, wantGated: false},
+		"正常系_既定は2日以上かつ3戦以上で抜け出す":      {days: 2, matches: 3, params: DefaultKizunaParams(), wantGated: false},
+		"正常系_既定でも1日だけなら8戦まで留まる":       {days: 1, matches: 8, params: DefaultKizunaParams(), wantGated: true},
+		"正常系_既定でも2日あって2戦なら留まる":        {days: 2, matches: 2, params: DefaultKizunaParams(), wantGated: true},
+		"正常系_日数の道を使わない設定なら日数があっても留まる": {days: 5, matches: 6, params: noDaysRoute, wantGated: true},
+		"正常系_2日以上かつ5戦以上なら抜け出す":        {days: 2, matches: 5, params: daysRoute, wantGated: false},
+		"正常系_1日だけなら対戦が多くても日数の道は使えない":  {days: 1, matches: 8, params: daysRoute, wantGated: true},
+		"正常系_日数が足りても対戦が足りなければ留まる":     {days: 4, matches: 4, params: daysRoute, wantGated: true},
+		"正常系_対戦数の道は日数の道と関係なく効く":       {days: 1, matches: 9, params: daysRoute, wantGated: false},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

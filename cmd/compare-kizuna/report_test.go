@@ -28,10 +28,10 @@ func testExport() *kizunatool.Export {
 				MatchCount:      24,
 				Wins:            8,
 			},
-			// 8戦なので「出会ったばかり」に留められている
+			// 8戦・1日だけなので「出会ったばかり」に留められている
 			{
 				DeckId:        "d_gated",
-				EventDayCount: 30,
+				EventDayCount: 1,
 				StageCounts:   map[entity.KizunaStageKind]int{entity.KizunaStageCityLeague: 6, entity.KizunaStageGymBattle: 20},
 				DeckCodeCount: 13,
 				EveCodeCount:  4,

@@ -163,6 +163,15 @@ const (
 	kizunaMinMatchesToEscape = 9
 	// 「出会ったばかり」の上限。webapp の KIZUNA_TIERS（50 から次段）に対応する。
 	kizunaMeetingLevelMax = 49
+
+	// 「出会ったばかり」を抜け出す2つ目の道：記録のある日が2日以上、かつ対戦が3戦以上。
+	// 対戦数の境目（9戦）を下げるだけだと、1日だけ持って行ったデッキ（大会1回ぶん）が
+	// 上がってしまう。2日以上連れて行ったデッキだけを、9戦を待たずに抜け出させる。
+	// 2026-12-01 の本番の書き出し（1466デッキ）で比べて決めた。下がるデッキは無く、
+	// 「出会ったばかり」が 1085 → 993、上がる 92 デッキはすべて2日以上のデッキ
+	// （core-apiserver #80）。
+	kizunaEscapeMinDays            = 2
+	kizunaEscapeMinMatchesWithDays = 3
 )
 
 // KizunaMetricKey は指標の識別子。表示名は webapp 側が持つ（UIの文言はUIの責務）。
@@ -244,7 +253,7 @@ type KizunaParams struct {
 
 	// 「出会ったばかり」を抜け出す2つ目の道：記録のある日が EscapeMinDays 日以上、かつ
 	// 対戦が EscapeMinMatchesWithDays 戦以上（どちらかの道を満たせば抜け出せる）。
-	// EscapeMinDays が 0 なら使わない（本番の既定）。
+	// EscapeMinDays が 0 なら使わない。本番の既定は2日以上かつ3戦以上。
 	//
 	// 対戦数の境目を下げるだけだと、1日だけ持って行ったデッキ（大会1回ぶん）が上がって
 	// しまう。日数も見ることで「何日も連れて行ったデッキ」だけを早く抜け出させる案を試す。
@@ -266,21 +275,23 @@ func DefaultKizunaParams() *KizunaParams {
 	}
 
 	return &KizunaParams{
-		Weights:                weights,
-		StageScores:            stages,
-		TrustTopStageRatio:     kizunaTrustTopStageRatio,
-		TrustBaselineStage:     kizunaTrustBaselineStage,
-		TrustSeriousSaturation: kizunaTrustSeriousSaturation,
-		DaysSaturation:         kizunaDaysSaturation,
-		MemoLengthSaturation:   kizunaMemoLengthSaturation,
-		RebuildSaturation:      kizunaRebuildSaturation,
-		CareEveRatio:           kizunaCareEveRatio,
-		PersistenceSaturation:  kizunaPersistenceSaturation,
-		DeficitRange:           kizunaDeficitRange,
-		LoyaltyDeficitRatio:    kizunaLoyaltyDeficitRatio,
-		SoloDeckDevotion:       kizunaSoloDeckDevotion,
-		MinMatchesToEscape:     kizunaMinMatchesToEscape,
-		MeetingLevelMax:        kizunaMeetingLevelMax,
+		Weights:                  weights,
+		StageScores:              stages,
+		TrustTopStageRatio:       kizunaTrustTopStageRatio,
+		TrustBaselineStage:       kizunaTrustBaselineStage,
+		TrustSeriousSaturation:   kizunaTrustSeriousSaturation,
+		DaysSaturation:           kizunaDaysSaturation,
+		MemoLengthSaturation:     kizunaMemoLengthSaturation,
+		RebuildSaturation:        kizunaRebuildSaturation,
+		CareEveRatio:             kizunaCareEveRatio,
+		PersistenceSaturation:    kizunaPersistenceSaturation,
+		DeficitRange:             kizunaDeficitRange,
+		LoyaltyDeficitRatio:      kizunaLoyaltyDeficitRatio,
+		SoloDeckDevotion:         kizunaSoloDeckDevotion,
+		MinMatchesToEscape:       kizunaMinMatchesToEscape,
+		MeetingLevelMax:          kizunaMeetingLevelMax,
+		EscapeMinDays:            kizunaEscapeMinDays,
+		EscapeMinMatchesWithDays: kizunaEscapeMinMatchesWithDays,
 	}
 }
 
@@ -681,7 +692,7 @@ func calculateKizunaDeck(
 		})
 	}
 
-	// 9戦に満たないデッキは「出会ったばかり」に留める。
+	// 9戦に満たず、2日以上かつ3戦以上でもないデッキは「出会ったばかり」に留める。
 	// 内訳の「合計＝きずなLv.」を保つため、各指標の点も 49 に按分し直す。
 	if !p.escapesMeeting(a) && level > p.MeetingLevelMax {
 		level = apportionKizunaPoints(metrics, p.MeetingLevelMax)

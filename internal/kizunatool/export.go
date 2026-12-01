@@ -88,7 +88,10 @@ type Sprite struct {
 
 // Aggregate は entity.KizunaDeckAggregate から DeckId を除いたもの。
 type Aggregate struct {
-	EventDayCount   int                            `json:"event_day_count"`
+	EventDayCount int `json:"event_day_count"`
+	// MatchDayCount は対戦のある日付の種類数。形式の版 1 の途中で足した項目なので、
+	// 古いファイルには無い（0 として読むため、日数の道では抜け出さない計算になる）
+	MatchDayCount   int                            `json:"match_day_count"`
 	StageCounts     map[entity.KizunaStageKind]int `json:"stage_counts"`
 	MatchMemoCount  int                            `json:"match_memo_count"`
 	MatchMemoLength int                            `json:"match_memo_length"`
@@ -128,6 +131,7 @@ func NewAggregate(a *entity.KizunaDeckAggregate) Aggregate {
 
 	return Aggregate{
 		EventDayCount:   a.EventDayCount,
+		MatchDayCount:   a.MatchDayCount,
 		StageCounts:     stages,
 		MatchMemoCount:  a.MatchMemoCount,
 		MatchMemoLength: a.MatchMemoLength,
@@ -148,6 +152,7 @@ func (a Aggregate) Entity(deckId string) *entity.KizunaDeckAggregate {
 	return &entity.KizunaDeckAggregate{
 		DeckId:          deckId,
 		EventDayCount:   a.EventDayCount,
+		MatchDayCount:   a.MatchDayCount,
 		StageCounts:     stages,
 		MatchMemoCount:  a.MatchMemoCount,
 		MatchMemoLength: a.MatchMemoLength,

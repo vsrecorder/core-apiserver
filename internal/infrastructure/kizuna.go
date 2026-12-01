@@ -99,6 +99,7 @@ type kizunaEveResult struct {
 type kizunaMatchResult struct {
 	DeckId          string
 	MatchCount      int
+	MatchDayCount   int
 	Wins            int
 	MemoMatchCount  int
 	MemoTotalLength int
@@ -235,6 +236,9 @@ func (i *Kizuna) FindKizunaDeckAggregates(
 		Table("matches").
 		Select("records.deck_id AS deck_id, "+
 			"COUNT(matches.id) AS match_count, "+
+			// 対戦のある日付の種類数（「出会ったばかり」を日数で抜け出す道に使う）。
+			// matches と内部結合しているので、対戦の無い記録の日はここに入らない
+			"COUNT(DISTINCT records.event_date) AS match_day_count, "+
 			"COUNT(CASE WHEN matches.victory_flg THEN 1 END) AS wins, "+
 			"COUNT(CASE WHEN COALESCE(TRIM(matches.memo), '') != '' THEN 1 END) AS memo_match_count, "+
 			"COALESCE(SUM(CHAR_LENGTH(COALESCE(TRIM(matches.memo), ''))), 0) AS memo_total_length").
@@ -249,6 +253,7 @@ func (i *Kizuna) FindKizunaDeckAggregates(
 	for _, r := range matchResults {
 		if a, ok := aggregates[r.DeckId]; ok {
 			a.MatchCount = r.MatchCount
+			a.MatchDayCount = r.MatchDayCount
 			a.Wins = r.Wins
 			a.MatchMemoCount = r.MemoMatchCount
 			a.MatchMemoLength = r.MemoTotalLength

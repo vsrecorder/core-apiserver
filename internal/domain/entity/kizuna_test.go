@@ -366,6 +366,50 @@ func TestCalculateKizunaWithParams(t *testing.T) {
 	})
 }
 
+// 日数の道：記録のある日と対戦数の両方を満たせば、9戦未満でも「出会ったばかり」を抜け出せる。
+func TestCalculateKizunaEscapeByDays(t *testing.T) {
+	// 対戦数に依らない指標を高く積んだ、6戦のデッキ（既定では 49 に留められる）
+	build := func(days, matches int) []*KizunaDeckAggregate {
+		return []*KizunaDeckAggregate{
+			{
+				DeckId:        "d1",
+				EventDayCount: days,
+				StageCounts:   map[KizunaStageKind]int{KizunaStageCityLeague: 1, KizunaStageGymBattle: days},
+				DeckCodeCount: 6,
+				EveCodeCount:  2,
+				MatchCount:    matches,
+				Wins:          matches / 2,
+			},
+		}
+	}
+
+	daysRoute := DefaultKizunaParams()
+	daysRoute.EscapeMinDays = 2
+	daysRoute.EscapeMinMatchesWithDays = 5
+
+	tests := map[string]struct {
+		days, matches int
+		params        *KizunaParams
+		wantGated     bool
+	}{
+		"正常系_既定では日数があっても9戦未満は留まる":    {days: 5, matches: 6, params: DefaultKizunaParams(), wantGated: true},
+		"正常系_2日以上かつ5戦以上なら抜け出す":       {days: 2, matches: 5, params: daysRoute, wantGated: false},
+		"正常系_1日だけなら対戦が多くても日数の道は使えない": {days: 1, matches: 8, params: daysRoute, wantGated: true},
+		"正常系_日数が足りても対戦が足りなければ留まる":    {days: 4, matches: 4, params: daysRoute, wantGated: true},
+		"正常系_対戦数の道は日数の道と関係なく効く":      {days: 1, matches: 9, params: daysRoute, wantGated: false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			level := CalculateKizunaWithParams(build(tt.days, tt.matches), tt.params)[0].Level
+			if tt.wantGated {
+				require.Equal(t, kizunaMeetingLevelMax, level)
+			} else {
+				require.Greater(t, level, kizunaMeetingLevelMax)
+			}
+		})
+	}
+}
+
 func TestParseKizunaParams(t *testing.T) {
 	t.Run("正常系_書いた項目だけが上書きされる", func(t *testing.T) {
 		params, err := ParseKizunaParams([]byte(`{
@@ -417,6 +461,8 @@ func TestParseKizunaParams(t *testing.T) {
 		"異常系_重みの合計が0":        `{"weights": {"loyalty": 0, "devotion": 0, "care": 0, "days": 0, "trust": 0, "narrative": 0}}`,
 		"異常系_舞台の格が範囲外":       `{"stage_scores": {"gym_battle": 1.2}}`,
 		"異常系_出会ったばかりの上限が範囲外": `{"meeting_level_max": 300}`,
+		"異常系_日数の境目が負":        `{"escape_min_days": -1}`,
+		"異常系_日数の道の対戦数が負":     `{"escape_min_matches_with_days": -1}`,
 		"異常系_JSONではない":       `weights=1`,
 		"異常系_SQLが返さない分類の番号":  `{"stage_scores": {"5": 0.5}}`,
 		"異常系_JSONが2つ続く":      `{"days_saturation": 45}` + "\n" + `{"min_matches_to_escape": 5}`,

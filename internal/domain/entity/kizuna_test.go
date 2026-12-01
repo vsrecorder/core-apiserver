@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -284,4 +285,150 @@ func TestCalculateKizunaRewardsLosing(t *testing.T) {
 	winner := CalculateKizuna(base(30)) // 勝率75%
 
 	require.Greater(t, loser[0].Level, winner[0].Level, "勝てないほうがきずなLv.は高くなる")
+}
+
+// 調整値を差し替えられるようにしても、既定値での結果は CalculateKizuna と同じであること。
+// 本番の算出（CalculateKizuna）と調整用ツール（CalculateKizunaWithParams）の結果がずれると、
+// ツールで試した結果が本番に出したときの結果と一致しなくなる。
+func TestCalculateKizunaWithDefaultParams(t *testing.T) {
+	aggregates := []*KizunaDeckAggregate{
+		{
+			DeckId:          "d1",
+			EventDayCount:   18,
+			StageCounts:     map[KizunaStageKind]int{KizunaStageGymBattle: 20, KizunaStageCityLeague: 4},
+			MatchMemoCount:  14,
+			MatchMemoLength: 560,
+			DeckCodeCount:   13,
+			EveCodeCount:    4,
+			MatchCount:      24,
+			Wins:            8,
+		},
+		{DeckId: "d2", EventDayCount: 3, StageCounts: map[KizunaStageKind]int{KizunaStageFreeform: 3}, DeckCodeCount: 1, MatchCount: 5, Wins: 4},
+		{DeckId: "d3"},
+	}
+
+	params := DefaultKizunaParams()
+	require.NoError(t, params.Validate())
+	require.Equal(t, KizunaMaxLevel, params.MaxPointsTotal())
+	require.Equal(t, CalculateKizuna(aggregates), CalculateKizunaWithParams(aggregates, params))
+}
+
+// 調整値を変えると結果が変わること（差し替えが実際に効いていること）。
+func TestCalculateKizunaWithParams(t *testing.T) {
+	aggregates := []*KizunaDeckAggregate{
+		{
+			DeckId:        "d1",
+			EventDayCount: 30,
+			StageCounts:   map[KizunaStageKind]int{KizunaStageCityLeague: 6, KizunaStageGymBattle: 20},
+			DeckCodeCount: 13,
+			EveCodeCount:  4,
+			MatchCount:    8,
+			Wins:          4,
+		},
+	}
+
+	t.Run("正常系_最低対戦数を0にすると出会ったばかりの上限が外れる", func(t *testing.T) {
+		params := DefaultKizunaParams()
+		params.MinMatchesToEscape = 0
+
+		require.Equal(t, kizunaMeetingLevelMax, CalculateKizuna(aggregates)[0].Level)
+		require.Greater(t, CalculateKizunaWithParams(aggregates, params)[0].Level, kizunaMeetingLevelMax)
+	})
+
+	t.Run("正常系_舞台の格を下げると託し度が下がる", func(t *testing.T) {
+		params := DefaultKizunaParams()
+		params.MinMatchesToEscape = 0
+		params.StageScores[KizunaStageCityLeague] = 0.3
+
+		base := DefaultKizunaParams()
+		base.MinMatchesToEscape = 0
+
+		trustOf := func(deck *KizunaDeck) float64 {
+			for _, m := range deck.Metrics {
+				if m.Key == KizunaMetricTrust {
+					return m.Value
+				}
+			}
+			return -1
+		}
+		require.Less(t,
+			trustOf(CalculateKizunaWithParams(aggregates, params)[0]),
+			trustOf(CalculateKizunaWithParams(aggregates, base)[0]))
+	})
+
+	t.Run("正常系_DefaultKizunaParamsは呼ぶたびに別のマップを返す", func(t *testing.T) {
+		params := DefaultKizunaParams()
+		params.Weights[KizunaMetricLoyalty] = 99
+		params.StageScores[KizunaStageCityLeague] = 0
+
+		require.Equal(t, 20, DefaultKizunaParams().Weights[KizunaMetricLoyalty])
+		require.Equal(t, 0.85, KizunaStageScore(KizunaStageCityLeague))
+	})
+}
+
+func TestParseKizunaParams(t *testing.T) {
+	t.Run("正常系_書いた項目だけが上書きされる", func(t *testing.T) {
+		params, err := ParseKizunaParams([]byte(`{
+			"weights": {"loyalty": 25},
+			"stage_scores": {"city_league": 0.9, "2": 0.8},
+			"days_saturation": 45,
+			"min_matches_to_escape": 5
+		}`))
+		require.NoError(t, err)
+
+		want := DefaultKizunaParams()
+		want.Weights[KizunaMetricLoyalty] = 25
+		// 名前と数値は同じ分類を指す。後に書いたほうが残る
+		want.StageScores[KizunaStageCityLeague] = 0.8
+		want.DaysSaturation = 45
+		want.MinMatchesToEscape = 5
+		require.Equal(t, want, params)
+	})
+
+	t.Run("正常系_空のJSONは既定値", func(t *testing.T) {
+		params, err := ParseKizunaParams([]byte(`{}`))
+		require.NoError(t, err)
+		require.Equal(t, DefaultKizunaParams(), params)
+	})
+
+	t.Run("正常系_既定値をJSONにして読み直すと元に戻る", func(t *testing.T) {
+		data, err := json.Marshal(DefaultKizunaParams())
+		require.NoError(t, err)
+		require.Contains(t, string(data), `"city_league":0.85`)
+
+		params, err := ParseKizunaParams(data)
+		require.NoError(t, err)
+		require.Equal(t, DefaultKizunaParams(), params)
+	})
+
+	errorCases := map[string]string{
+		"異常系_知らない項目":         `{"days_saturaton": 45}`,
+		"異常系_知らない指標":         `{"weights": {"love": 10}}`,
+		"異常系_知らない舞台":         `{"stage_scores": {"world_championship": 1}}`,
+		"異常系_飽和値が0":          `{"days_saturation": 0}`,
+		"異常系_割合が1を超える":       `{"care_eve_ratio": 1.5}`,
+		"異常系_重みが負":           `{"weights": {"loyalty": -1}}`,
+		"異常系_重みの合計が0":        `{"weights": {"loyalty": 0, "devotion": 0, "care": 0, "days": 0, "trust": 0, "narrative": 0}}`,
+		"異常系_舞台の格が範囲外":       `{"stage_scores": {"gym_battle": 1.2}}`,
+		"異常系_出会ったばかりの上限が範囲外": `{"meeting_level_max": 300}`,
+		"異常系_JSONではない":       `weights=1`,
+	}
+	for name, input := range errorCases {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseKizunaParams([]byte(input))
+			require.Error(t, err)
+		})
+	}
+}
+
+func TestKizunaStageKindText(t *testing.T) {
+	require.Equal(t, "city_league", KizunaStageCityLeague.String())
+	require.Equal(t, "5", KizunaStageKind(5).String())
+
+	var k KizunaStageKind
+	require.NoError(t, k.UnmarshalText([]byte("tonamel")))
+	require.Equal(t, KizunaStageTonamel, k)
+	require.NoError(t, k.UnmarshalText([]byte("5")))
+	require.Equal(t, KizunaStageKind(5), k)
+	require.Error(t, k.UnmarshalText([]byte("worlds")))
 }

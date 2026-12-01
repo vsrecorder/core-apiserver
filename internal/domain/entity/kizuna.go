@@ -1,8 +1,12 @@
 package entity
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
 	"math"
 	"sort"
+	"strconv"
 )
 
 /*
@@ -63,12 +67,65 @@ var kizunaStageScores = map[KizunaStageKind]float64{
 	KizunaStageFreeform:        0.15,
 }
 
-// KizunaStageScore は舞台の格の点数を返す。未知の分類は自由形式と同じ扱いにする。
+// KizunaStageScore は既定の調整値での舞台の格の点数を返す。未知の分類は自由形式と同じ扱いにする。
 func KizunaStageScore(kind KizunaStageKind) float64 {
-	if score, ok := kizunaStageScores[kind]; ok {
+	return kizunaStageScoreOf(kizunaStageScores, kind)
+}
+
+func kizunaStageScoreOf(scores map[KizunaStageKind]float64, kind KizunaStageKind) float64 {
+	if score, ok := scores[kind]; ok {
 		return score
 	}
-	return kizunaStageScores[KizunaStageFreeform]
+	return scores[KizunaStageFreeform]
+}
+
+/*
+ * 舞台の分類の名前。調整値の JSON（KizunaParams.StageScores のキー）と、
+ * 調整用ツール（cmd/export-kizuna など）の出力に使う。数値のままだと
+ * 「2 がシティリーグ」を毎回引き直すことになるため、名前で読み書きできるようにする。
+ */
+var kizunaStageKindNames = map[KizunaStageKind]string{
+	KizunaStageFreeform:           "freeform",
+	KizunaStageOfficialLarge:      "official_large",
+	KizunaStageCityLeague:         "city_league",
+	KizunaStageTrainersLeague:     "trainers_league",
+	KizunaStageGymBattle:          "gym_battle",
+	KizunaStageOfficialSelfHosted: "official_self_hosted",
+	KizunaStageClassroom:          "classroom",
+	KizunaStageOfficialUnknown:    "official_unknown",
+	KizunaStageTonamel:            "tonamel",
+	KizunaStageUnofficial:         "unofficial",
+}
+
+// String は分類の名前を返す。名前の無い分類は数値をそのまま返す。
+func (k KizunaStageKind) String() string {
+	if name, ok := kizunaStageKindNames[k]; ok {
+		return name
+	}
+	return strconv.Itoa(int(k))
+}
+
+// MarshalText は JSON のマップのキーを名前にするためのもの。
+func (k KizunaStageKind) MarshalText() ([]byte, error) {
+	return []byte(k.String()), nil
+}
+
+// UnmarshalText は名前と数値の両方を受け付ける。どちらでもなければエラーにする
+// （調整値の JSON の打ち間違いを、黙って無視しないため）。
+func (k *KizunaStageKind) UnmarshalText(text []byte) error {
+	s := string(text)
+	for kind, name := range kizunaStageKindNames {
+		if name == s {
+			*k = kind
+			return nil
+		}
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return fmt.Errorf("unknown kizuna stage kind: %q", s)
+	}
+	*k = KizunaStageKind(n)
+	return nil
 }
 
 const (
@@ -78,6 +135,8 @@ const (
 	kizunaTrustBaselineStage = 0.3
 	// 超えた分の合計がこれに達すると積み上げの項は満点（シティリーグ7回ぶん相当）
 	kizunaTrustSeriousSaturation = 4.0
+	// 託し度のうち最高到達点が占める割合（残りが積み上げ）
+	kizunaTrustTopStageRatio = 0.6
 
 	kizunaDaysSaturation        = 30.0  // 同行日数
 	kizunaMemoLengthSaturation  = 120.0 // 語り度：メモの平均文字数
@@ -86,6 +145,10 @@ const (
 
 	// 逆境の判定幅。基準勝率をこれだけ下回ると deficit が最大になる。
 	kizunaDeficitRange = 0.2
+	// 逆境ロイヤルティのうち、逆境（deficit）で増減する割合
+	kizunaLoyaltyDeficitRatio = 0.5
+	// 手入れ度のうち、大会前の調整の割合で増減する割合
+	kizunaCareEveRatio = 0.4
 	// デッキが1つしかない人には比較対象がない。0にするのは酷だが、満点にもしない。
 	kizunaSoloDeckDevotion = 0.5
 
@@ -112,17 +175,224 @@ const (
 	KizunaMetricNarrative KizunaMetricKey = "narrative" // 語り度
 )
 
+// KizunaMetricKeys は指標の並び順。API の応答・内訳の表示はこの順になる。
+var KizunaMetricKeys = []KizunaMetricKey{
+	KizunaMetricLoyalty,
+	KizunaMetricDevotion,
+	KizunaMetricCare,
+	KizunaMetricDays,
+	KizunaMetricTrust,
+	KizunaMetricNarrative,
+}
+
 // 重みは企画書の配分をそのまま使う。合計82%を255点に配り直す。
-var kizunaMetricWeights = []struct {
-	Key    KizunaMetricKey
-	Weight int
-}{
-	{KizunaMetricLoyalty, 20},
-	{KizunaMetricDevotion, 15},
-	{KizunaMetricCare, 15},
-	{KizunaMetricDays, 12},
-	{KizunaMetricTrust, 10},
-	{KizunaMetricNarrative, 10},
+var kizunaMetricWeights = map[KizunaMetricKey]int{
+	KizunaMetricLoyalty:   20,
+	KizunaMetricDevotion:  15,
+	KizunaMetricCare:      15,
+	KizunaMetricDays:      12,
+	KizunaMetricTrust:     10,
+	KizunaMetricNarrative: 10,
+}
+
+/*
+ * KizunaParams は、きずなLv.の算出に使う調整値の一式。
+ *
+ * 本番の算出は常に DefaultKizunaParams を使う（CalculateKizuna）。値を差し替えて
+ * 計算できるようにしてあるのは、算出アルゴリズムの調整を本番のデータで試すため
+ * （cmd/compare-kizuna・cmd/list-kizuna）。ここを変えても本番の数値は変わらない。
+ * 本番の数値を変えるときは既定値の側（上の定数・表）を直し、webapp の
+ * utils/kizuna.ts も同時に直すこと。
+ *
+ * JSON で一部の項目だけを上書きできる（ParseKizunaParams）。
+ */
+type KizunaParams struct {
+	// 指標ごとの重み。満点は重みの比で255点を配った値になる
+	Weights map[KizunaMetricKey]int `json:"weights"`
+	// 舞台の格（0〜1）。キーは分類の名前（"city_league" など）
+	StageScores map[KizunaStageKind]float64 `json:"stage_scores"`
+
+	// 託し度：最高到達点の比率（残りが積み上げ）、積み上げに数える段、積み上げの飽和値
+	TrustTopStageRatio     float64 `json:"trust_top_stage_ratio"`
+	TrustBaselineStage     float64 `json:"trust_baseline_stage"`
+	TrustSeriousSaturation float64 `json:"trust_serious_saturation"`
+
+	// 同行日数の飽和値
+	DaysSaturation float64 `json:"days_saturation"`
+	// 語り度：メモの平均文字数の飽和値
+	MemoLengthSaturation float64 `json:"memo_length_saturation"`
+
+	// 手入れ度：組み直し回数の飽和値と、大会前の調整の比率に掛ける割合
+	// （達成度 = 組み直し × ((1 - CareEveRatio) + CareEveRatio × 大会前の割合)）
+	RebuildSaturation float64 `json:"rebuild_saturation"`
+	CareEveRatio      float64 `json:"care_eve_ratio"`
+
+	// 逆境ロイヤルティ：継続した対戦数の飽和値、逆境の判定幅、逆境に掛ける割合
+	// （達成度 = 継続 × ((1 - LoyaltyDeficitRatio) + LoyaltyDeficitRatio × 逆境)）
+	PersistenceSaturation float64 `json:"persistence_saturation"`
+	DeficitRange          float64 `json:"deficit_range"`
+	LoyaltyDeficitRatio   float64 `json:"loyalty_deficit_ratio"`
+
+	// 一途度：デッキが1つしかない人の達成度
+	SoloDeckDevotion float64 `json:"solo_deck_devotion"`
+
+	// 「出会ったばかり」を抜け出すのに必要な最低対戦数と、その間の上限
+	MinMatchesToEscape int `json:"min_matches_to_escape"`
+	MeetingLevelMax    int `json:"meeting_level_max"`
+}
+
+// DefaultKizunaParams は本番で使っている調整値を返す。呼ぶたびに新しいマップを作る。
+func DefaultKizunaParams() *KizunaParams {
+	weights := make(map[KizunaMetricKey]int, len(kizunaMetricWeights))
+	for k, v := range kizunaMetricWeights {
+		weights[k] = v
+	}
+	stages := make(map[KizunaStageKind]float64, len(kizunaStageScores))
+	for k, v := range kizunaStageScores {
+		stages[k] = v
+	}
+
+	return &KizunaParams{
+		Weights:                weights,
+		StageScores:            stages,
+		TrustTopStageRatio:     kizunaTrustTopStageRatio,
+		TrustBaselineStage:     kizunaTrustBaselineStage,
+		TrustSeriousSaturation: kizunaTrustSeriousSaturation,
+		DaysSaturation:         kizunaDaysSaturation,
+		MemoLengthSaturation:   kizunaMemoLengthSaturation,
+		RebuildSaturation:      kizunaRebuildSaturation,
+		CareEveRatio:           kizunaCareEveRatio,
+		PersistenceSaturation:  kizunaPersistenceSaturation,
+		DeficitRange:           kizunaDeficitRange,
+		LoyaltyDeficitRatio:    kizunaLoyaltyDeficitRatio,
+		SoloDeckDevotion:       kizunaSoloDeckDevotion,
+		MinMatchesToEscape:     kizunaMinMatchesToEscape,
+		MeetingLevelMax:        kizunaMeetingLevelMax,
+	}
+}
+
+// Validate は調整値が計算できる範囲にあるかを確かめる。
+// 飽和値が0以下だと対数の正規化が0除算になり、NaN がそのまま点数に流れ込む。
+func (p *KizunaParams) Validate() error {
+	totalWeight := 0
+	for k, w := range p.Weights {
+		if !isKizunaMetricKey(k) {
+			return fmt.Errorf("weights: unknown metric %q", k)
+		}
+		if w < 0 {
+			return fmt.Errorf("weights.%s must be >= 0: %d", k, w)
+		}
+		totalWeight += w
+	}
+	for _, k := range KizunaMetricKeys {
+		if _, ok := p.Weights[k]; !ok {
+			return fmt.Errorf("weights.%s is missing", k)
+		}
+	}
+	if totalWeight <= 0 {
+		return fmt.Errorf("weights must sum to > 0")
+	}
+
+	if _, ok := p.StageScores[KizunaStageFreeform]; !ok {
+		return fmt.Errorf("stage_scores.%s is missing (used for unknown stages)", KizunaStageFreeform)
+	}
+	for k, v := range p.StageScores {
+		if v < 0 || v > 1 {
+			return fmt.Errorf("stage_scores.%s must be in [0, 1]: %v", k, v)
+		}
+	}
+
+	positives := map[string]float64{
+		"trust_serious_saturation": p.TrustSeriousSaturation,
+		"days_saturation":          p.DaysSaturation,
+		"memo_length_saturation":   p.MemoLengthSaturation,
+		"rebuild_saturation":       p.RebuildSaturation,
+		"persistence_saturation":   p.PersistenceSaturation,
+		"deficit_range":            p.DeficitRange,
+	}
+	for name, v := range positives {
+		if !(v > 0) {
+			return fmt.Errorf("%s must be > 0: %v", name, v)
+		}
+	}
+
+	ratios := map[string]float64{
+		"trust_top_stage_ratio": p.TrustTopStageRatio,
+		"trust_baseline_stage":  p.TrustBaselineStage,
+		"care_eve_ratio":        p.CareEveRatio,
+		"loyalty_deficit_ratio": p.LoyaltyDeficitRatio,
+		"solo_deck_devotion":    p.SoloDeckDevotion,
+	}
+	for name, v := range ratios {
+		if v < 0 || v > 1 {
+			return fmt.Errorf("%s must be in [0, 1]: %v", name, v)
+		}
+	}
+
+	if p.MinMatchesToEscape < 0 {
+		return fmt.Errorf("min_matches_to_escape must be >= 0: %d", p.MinMatchesToEscape)
+	}
+	if p.MeetingLevelMax < 0 || p.MeetingLevelMax > KizunaMaxLevel {
+		return fmt.Errorf("meeting_level_max must be in [0, %d]: %d", KizunaMaxLevel, p.MeetingLevelMax)
+	}
+
+	return nil
+}
+
+/*
+ * ParseKizunaParams は JSON の調整値を既定値に上書きして返す。
+ *
+ * 書いた項目だけが変わる（weights・stage_scores もキー単位で上書きされ、書かなかった
+ * キーは既定値のまま残る）。知らない項目はエラーにする。打ち間違えた項目が黙って
+ * 無視されると、既定値のまま「変えたのに何も変わらない」比較をすることになるため。
+ */
+func ParseKizunaParams(data []byte) (*KizunaParams, error) {
+	p := DefaultKizunaParams()
+
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(p); err != nil {
+		return nil, fmt.Errorf("parse kizuna params: %w", err)
+	}
+
+	if err := p.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid kizuna params: %w", err)
+	}
+
+	return p, nil
+}
+
+func isKizunaMetricKey(k KizunaMetricKey) bool {
+	for _, key := range KizunaMetricKeys {
+		if key == k {
+			return true
+		}
+	}
+	return false
+}
+
+// MaxPointsTotal は指標ごとの満点の合計。重みの比によっては丸めで255からずれる
+// （ずれると「最高の相棒」に届かない、または255を超える）。
+func (p *KizunaParams) MaxPointsTotal() int {
+	sum := 0
+	for _, max := range p.maxPoints() {
+		sum += max
+	}
+	return sum
+}
+
+// maxPoints は重みを255点に配った、指標ごとの満点。
+func (p *KizunaParams) maxPoints() map[KizunaMetricKey]int {
+	totalWeight := 0
+	for _, k := range KizunaMetricKeys {
+		totalWeight += p.Weights[k]
+	}
+
+	ret := make(map[KizunaMetricKey]int, len(KizunaMetricKeys))
+	for _, k := range KizunaMetricKeys {
+		ret[k] = int(math.Round(float64(p.Weights[k]) / float64(totalWeight) * KizunaMaxLevel))
+	}
+	return ret
 }
 
 /*
@@ -211,6 +481,12 @@ type kizunaTotals struct {
 }
 
 func CalculateKizuna(aggregates []*KizunaDeckAggregate) []*KizunaDeck {
+	return CalculateKizunaWithParams(aggregates, DefaultKizunaParams())
+}
+
+// CalculateKizunaWithParams は調整値を指定して計算する。params は Validate 済みであること。
+// 本番の算出には使わない（KizunaParams のコメントを参照）。
+func CalculateKizunaWithParams(aggregates []*KizunaDeckAggregate, params *KizunaParams) []*KizunaDeck {
 	// 一途度・逆境ロイヤルティの基準になる、使用されたデッキ全体の状況。
 	// 先に合計を1度だけ取っておく。デッキごとに他デッキを走査すると O(デッキ数^2) になる。
 	totals := kizunaTotals{}
@@ -224,7 +500,7 @@ func CalculateKizuna(aggregates []*KizunaDeckAggregate) []*KizunaDeck {
 
 	decks := make([]*KizunaDeck, 0, len(aggregates))
 	for _, a := range aggregates {
-		decks = append(decks, calculateKizunaDeck(a, totals))
+		decks = append(decks, calculateKizunaDeck(a, totals, params))
 	}
 
 	return decks
@@ -233,9 +509,10 @@ func CalculateKizuna(aggregates []*KizunaDeckAggregate) []*KizunaDeck {
 func calculateKizunaDeck(
 	a *KizunaDeckAggregate,
 	totals kizunaTotals,
+	p *KizunaParams,
 ) *KizunaDeck {
 	// ── 同行日数：実際に会場へ連れて行った日数
-	daysValue := kizunaLogScale(float64(a.EventDayCount), kizunaDaysSaturation)
+	daysValue := kizunaLogScale(float64(a.EventDayCount), p.DaysSaturation)
 
 	// ── 託し度：どの格の舞台に連れて行ったか
 	//
@@ -245,20 +522,32 @@ func calculateKizunaDeck(
 	// 従を「平均」にしてはいけない。平均は記録が増えるほど下がるため、
 	// ジムバトルの記録を足すたびに託し度が下がる、シティ1回だけの人が
 	// シティ3回＋ジム27回の人を上回る、といった倒錯が起きる。
+	//
+	// 分類の番号順に足す。map をそのまま回すと足す順番が毎回変わり、浮動小数点の
+	// 丸めで達成度の最下位桁が実行のたびに揺れる（点に丸めたあとまで響くことは
+	// まずないが、調整用ツールの比較で「何も変えていないのに差が出る」原因になる）。
+	kinds := make([]KizunaStageKind, 0, len(a.StageCounts))
+	for kind := range a.StageCounts {
+		kinds = append(kinds, kind)
+	}
+	sort.Slice(kinds, func(i, j int) bool { return kinds[i] < kinds[j] })
+
 	topStageScore := 0.0
 	seriousSum := 0.0
-	for kind, count := range a.StageCounts {
+	for _, kind := range kinds {
+		count := a.StageCounts[kind]
 		if count <= 0 {
 			continue
 		}
-		score := KizunaStageScore(kind)
+		score := kizunaStageScoreOf(p.StageScores, kind)
 		if score > topStageScore {
 			topStageScore = score
 		}
-		seriousSum += math.Max(0, score-kizunaTrustBaselineStage) * float64(count)
+		seriousSum += math.Max(0, score-p.TrustBaselineStage) * float64(count)
 	}
 	trustValue := kizunaClamp01(
-		0.6*topStageScore + 0.4*kizunaLogScale(seriousSum, kizunaTrustSeriousSaturation),
+		p.TrustTopStageRatio*topStageScore +
+			(1-p.TrustTopStageRatio)*kizunaLogScale(seriousSum, p.TrustSeriousSaturation),
 	)
 
 	// ── 語り度：対戦のメモを書き残したか（記入率 × 熱量）
@@ -267,7 +556,7 @@ func calculateKizunaDeck(
 	if a.MatchCount > 0 && a.MatchMemoCount > 0 {
 		memoRate := float64(a.MatchMemoCount) / float64(a.MatchCount)
 		memoAvgLength := float64(a.MatchMemoLength) / float64(a.MatchMemoCount)
-		narrativeValue = memoRate * kizunaLogScale(memoAvgLength, kizunaMemoLengthSaturation)
+		narrativeValue = memoRate * kizunaLogScale(memoAvgLength, p.MemoLengthSaturation)
 	}
 
 	// ── 手入れ度：組み直した回数と、その時刻（大会前の調整を重く見る）
@@ -283,7 +572,7 @@ func calculateKizunaDeck(
 		eveRate = float64(a.EveCodeCount) / float64(a.DeckCodeCount)
 	}
 	careValue := kizunaClamp01(
-		kizunaLogScale(float64(rebuildCount), kizunaRebuildSaturation) * (0.6 + 0.4*eveRate),
+		kizunaLogScale(float64(rebuildCount), p.RebuildSaturation) * ((1 - p.CareEveRatio) + p.CareEveRatio*eveRate),
 	)
 
 	// ── 一途度：他に選べたのに、それでも選んだか
@@ -300,7 +589,7 @@ func calculateKizunaDeck(
 	case a.MatchCount == 0:
 		devotionValue = 0
 	case totals.usedDeckCount <= 1:
-		devotionValue = kizunaSoloDeckDevotion
+		devotionValue = p.SoloDeckDevotion
 	default:
 		evenShare := 1 / float64(totals.usedDeckCount)
 		devotionValue = kizunaClamp01((share - evenShare) / (1 - evenShare))
@@ -308,7 +597,7 @@ func calculateKizunaDeck(
 
 	// ── 逆境ロイヤルティ：勝てなくても使い続けたか
 	// この指標だけは勝率が低いほど上がる。
-	persistence := kizunaLogScale(float64(a.MatchCount), kizunaPersistenceSaturation)
+	persistence := kizunaLogScale(float64(a.MatchCount), p.PersistenceSaturation)
 
 	// 逆境の基準は「ほかのデッキでの勝率」。本人の全体勝率を基準にすると、
 	// そのデッキを主に使っている人ほど基準が自分自身に引きずられ、
@@ -324,8 +613,8 @@ func calculateKizunaDeck(
 	if otherMatches > 0 {
 		baselineWinRate = float64(otherWins) / float64(otherMatches)
 	}
-	deficit := kizunaClamp01((baselineWinRate - a.winRate()) / kizunaDeficitRange)
-	loyaltyValue := persistence * (0.5 + 0.5*deficit)
+	deficit := kizunaClamp01((baselineWinRate - a.winRate()) / p.DeficitRange)
+	loyaltyValue := persistence * ((1 - p.LoyaltyDeficitRatio) + p.LoyaltyDeficitRatio*deficit)
 
 	values := map[KizunaMetricKey]float64{
 		KizunaMetricLoyalty:   loyaltyValue,
@@ -342,30 +631,26 @@ func calculateKizunaDeck(
 	 * 「重み付き和を最後に255倍する」と結果は同じだが、内訳の足し算が合わなくなる
 	 * （表示のために丸めるため）。合計＝きずなLv.であることを式の側で保証する。
 	 */
-	totalWeight := 0
-	for _, w := range kizunaMetricWeights {
-		totalWeight += w.Weight
-	}
+	maxPoints := p.maxPoints()
 
-	metrics := make([]*KizunaMetric, 0, len(kizunaMetricWeights))
+	metrics := make([]*KizunaMetric, 0, len(KizunaMetricKeys))
 	level := 0
-	for _, w := range kizunaMetricWeights {
-		maxPoints := int(math.Round(float64(w.Weight) / float64(totalWeight) * KizunaMaxLevel))
-		points := int(math.Round(values[w.Key] * float64(maxPoints)))
+	for _, key := range KizunaMetricKeys {
+		points := int(math.Round(values[key] * float64(maxPoints[key])))
 		level += points
 		metrics = append(metrics, &KizunaMetric{
-			Key:       w.Key,
-			Weight:    w.Weight,
-			Value:     values[w.Key],
+			Key:       key,
+			Weight:    p.Weights[key],
+			Value:     values[key],
 			Points:    points,
-			MaxPoints: maxPoints,
+			MaxPoints: maxPoints[key],
 		})
 	}
 
 	// 9戦に満たないデッキは「出会ったばかり」に留める。
 	// 内訳の「合計＝きずなLv.」を保つため、各指標の点も 49 に按分し直す。
-	if a.MatchCount < kizunaMinMatchesToEscape && level > kizunaMeetingLevelMax {
-		level = apportionKizunaPoints(metrics, kizunaMeetingLevelMax)
+	if a.MatchCount < p.MinMatchesToEscape && level > p.MeetingLevelMax {
+		level = apportionKizunaPoints(metrics, p.MeetingLevelMax)
 	}
 
 	return &KizunaDeck{DeckId: a.DeckId, Level: level, Metrics: metrics}

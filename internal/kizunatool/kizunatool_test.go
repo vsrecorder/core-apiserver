@@ -48,6 +48,7 @@ func testExport(t *testing.T) *Export {
 			u.Decks = append(u.Decks, &Deck{
 				Id:        a.DeckId,
 				CreatedAt: time.Date(2026, 9, i+1, 0, 0, 0, 0, time.UTC),
+				Sprites:   []Sprite{{Id: "0006", Position: 1}},
 				Aggregate: NewAggregate(a),
 				Level:     results[i].Level,
 				Metrics:   NewMetrics(results[i].Metrics),

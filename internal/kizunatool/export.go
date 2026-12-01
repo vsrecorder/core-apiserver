@@ -13,7 +13,8 @@
  * 本番に管理者用の画面や API を設けないための作り。
  *
  * 書き出すファイルには、ユーザーID・デッキIDを鍵付きハッシュで置き換えた値だけを入れ、
- * デッキ名・メモの本文は入れない（メモは件数と文字数だけ）。
+ * デッキ名・メモの本文は入れない（メモは件数と文字数だけ）。デッキのスプライト
+ * （ポケモンの種類）は入れる。一覧で見分けるためで、誰のデッキかは辿れない。
  */
 package kizunatool
 
@@ -60,12 +61,23 @@ type Deck struct {
 	Id        string    `json:"id"`
 	CreatedAt time.Time `json:"created_at"`
 	Archived  bool      `json:"archived"`
+	// Sprites はデッキに設定したスプライト（ポケモンの種類）。未設定なら空。
+	// 形式の版 1 の途中で足した項目なので、古いファイルには無い（空として読む）
+	Sprites []Sprite `json:"sprites,omitempty"`
 
 	Aggregate Aggregate `json:"aggregate"`
 
 	// 書き出し時のきずなLv.と内訳（本番で利用者が見ている値）
 	Level   int                               `json:"level"`
 	Metrics map[entity.KizunaMetricKey]Metric `json:"metrics"`
+}
+
+// Sprite はデッキのスプライト1枠ぶん。webapp の DeckPokemonSpriteType と同じ形。
+type Sprite struct {
+	// Id は pokemon_sprites.id（"0006" や "0006_mega_x" など）
+	Id string `json:"id"`
+	// Position は表示枠（1 or 2）
+	Position int `json:"position"`
 }
 
 // Aggregate は entity.KizunaDeckAggregate から DeckId を除いたもの。

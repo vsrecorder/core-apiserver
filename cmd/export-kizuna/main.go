@@ -21,7 +21,8 @@
 //   - ユーザーID・デッキIDは鍵付きハッシュ（HMAC-SHA256 の先頭48ビット）で置き換える。
 //     既定ではその場限りの鍵を使い、鍵はどこにも残さない（IDはファイルの中でしか意味を持たない）。
 //     別の日に書き出したファイル同士でデッキを突き合わせたいときは、-key-file で鍵を固定する。
-//   - デッキ名・メモの本文は含めない（メモは件数と文字数だけ）。
+//   - デッキ名・メモの本文は含めない（メモは件数と文字数だけ）。デッキのスプライト
+//     （ポケモンの種類）は含める（一覧で見分けるため。誰のデッキかは辿れない）。
 //   - 持ち主だけが読める権限（0600）で作る。拡張子を .gz にすると gzip で圧縮する。
 //   - 形式は internal/kizunatool の Export。
 //
@@ -136,6 +137,10 @@ func main() {
 		slog.Error("failed to list decks", logging.Err(err))
 		os.Exit(ExitCodeNG)
 	}
+	if err := attachSprites(ctx, db, decks, *targetUserId); err != nil {
+		slog.Error("failed to list deck sprites", logging.Err(err))
+		os.Exit(ExitCodeNG)
+	}
 
 	slog.Info("exporting kizuna", slog.Int("target_decks", len(decks)), slog.String("out", *out))
 
@@ -168,6 +173,7 @@ type deckRow struct {
 	UserId     string
 	CreatedAt  time.Time
 	ArchivedAt sql.NullTime
+	Sprites    []kizunatool.Sprite `gorm:"-"`
 }
 
 // findDecks は書き出し対象の全デッキを、ユーザーID順・登録順で返す。
@@ -187,6 +193,42 @@ func findDecks(ctx context.Context, db *gorm.DB, userId string) ([]deckRow, erro
 		return nil, err
 	}
 	return rows, nil
+}
+
+type deckSpriteRow struct {
+	DeckId          string
+	Position        int
+	PokemonSpriteId string
+}
+
+// attachSprites は書き出し対象のデッキにスプライトを付ける。findDecks と同じ条件で
+// 1本のクエリにまとめて引く（デッキごとに引き直さない）。
+func attachSprites(ctx context.Context, db *gorm.DB, decks []deckRow, userId string) error {
+	q := db.WithContext(ctx).
+		Table("deck_pokemon_sprites").
+		Select("deck_pokemon_sprites.deck_id, deck_pokemon_sprites.position, deck_pokemon_sprites.pokemon_sprite_id").
+		Joins("JOIN decks ON decks.id = deck_pokemon_sprites.deck_id").
+		Joins("JOIN users ON users.id = decks.user_id").
+		Where("decks.deleted_at IS NULL AND users.deleted_at IS NULL")
+	if userId != "" {
+		q = q.Where("decks.user_id = ?", userId)
+	}
+
+	var rows []deckSpriteRow
+	if err := q.Order("deck_pokemon_sprites.deck_id, deck_pokemon_sprites.position").Scan(&rows).Error; err != nil {
+		return err
+	}
+
+	index := make(map[string]int, len(decks))
+	for i, d := range decks {
+		index[d.Id] = i
+	}
+	for _, r := range rows {
+		if i, ok := index[r.DeckId]; ok {
+			decks[i].Sprites = append(decks[i].Sprites, kizunatool.Sprite{Id: r.PokemonSpriteId, Position: r.Position})
+		}
+	}
+	return nil
 }
 
 // buildExport は、ユーザーごとに API と同じ集計・算出を行って書き出す中身を作る。
@@ -252,6 +294,7 @@ func buildExport(
 			if row, ok := u.decks[a.DeckId]; ok {
 				deck.CreatedAt = row.CreatedAt
 				deck.Archived = row.ArchivedAt.Valid
+				deck.Sprites = row.Sprites
 			}
 			user.Decks = append(user.Decks, deck)
 		}

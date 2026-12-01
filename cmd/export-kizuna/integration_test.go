@@ -12,6 +12,7 @@ import (
 	"gorm.io/gorm/logger"
 
 	"github.com/vsrecorder/core-apiserver/internal/infrastructure"
+	"github.com/vsrecorder/core-apiserver/internal/kizunatool"
 )
 
 // findDecks の SQL は単体テストでは確かめられないため、実スキーマに流して
@@ -28,7 +29,7 @@ func TestIntegrationExportKizuna(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	for _, table := range []string{"games", "matches", "records", "deck_codes", "decks", "users"} {
+	for _, table := range []string{"deck_pokemon_sprites", "games", "matches", "records", "deck_codes", "decks", "users"} {
 		require.NoError(t, db.Exec("TRUNCATE TABLE "+table+" CASCADE").Error)
 	}
 
@@ -74,6 +75,25 @@ func TestIntegrationExportKizuna(t *testing.T) {
 			d.id, base.Add(d.offset), base, deletedAt, archivedAt, d.userId, "テストデッキ").Error)
 	}
 
+	// pokemon_sprites は他の統合テストと共用の参照データなので、無ければ足すだけにする
+	for _, id := range []string{"0006", "0025"} {
+		require.NoError(t, db.Exec(
+			"INSERT INTO pokemon_sprites (id, name) VALUES (?, ?) ON CONFLICT (id) DO NOTHING", id, "テスト"+id).Error)
+	}
+	for _, s := range []struct {
+		deckId   string
+		position int
+		spriteId string
+	}{
+		{"deck-a1", 2, "0025"},
+		{"deck-a1", 1, "0006"},
+		{"deck-withdrawn", 1, "0006"},
+	} {
+		require.NoError(t, db.Exec(
+			"INSERT INTO deck_pokemon_sprites (deck_id, position, pokemon_sprite_id) VALUES (?, ?, ?)",
+			s.deckId, s.position, s.spriteId).Error)
+	}
+
 	ctx := context.Background()
 
 	t.Run("正常系_退会者と削除済みのデッキを除いてユーザー順・登録順で返す", func(t *testing.T) {
@@ -96,14 +116,31 @@ func TestIntegrationExportKizuna(t *testing.T) {
 		require.Equal(t, "deck-b1", rows[0].Id)
 	})
 
+	t.Run("正常系_スプライトを枠の順に付ける", func(t *testing.T) {
+		rows, err := findDecks(ctx, db, "")
+		require.NoError(t, err)
+		require.NoError(t, attachSprites(ctx, db, rows, ""))
+
+		require.Equal(t, "deck-a1", rows[0].Id)
+		require.Equal(t, []kizunatool.Sprite{{Id: "0006", Position: 1}, {Id: "0025", Position: 2}}, rows[0].Sprites)
+		require.Empty(t, rows[1].Sprites)
+
+		one, err := findDecks(ctx, db, "user-b")
+		require.NoError(t, err)
+		require.NoError(t, attachSprites(ctx, db, one, "user-b"))
+		require.Empty(t, one[0].Sprites)
+	})
+
 	t.Run("正常系_実際の集計と組み合わせて書き出せる", func(t *testing.T) {
 		rows, err := findDecks(ctx, db, "")
 		require.NoError(t, err)
+		require.NoError(t, attachSprites(ctx, db, rows, ""))
 
 		export := buildExport(ctx, infrastructure.NewKizuna(db), rows, testPseudonymizer(t), 0)
 		require.Equal(t, 0, export.FailedUsers)
 		require.Len(t, export.Users, 2)
 		require.Equal(t, 3, export.DeckCount())
 		require.True(t, export.Users[0].Decks[1].Archived)
+		require.Len(t, export.Users[0].Decks[0].Sprites, 2)
 	})
 }

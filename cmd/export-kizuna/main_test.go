@@ -25,7 +25,7 @@ func testPseudonymizer(t *testing.T) *kizunatool.Pseudonymizer {
 func TestBuildExport(t *testing.T) {
 	createdAt := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	decks := []deckRow{
-		{Id: "deck-a1", UserId: "user-a", CreatedAt: createdAt},
+		{Id: "deck-a1", UserId: "user-a", CreatedAt: createdAt, Sprites: []kizunatool.Sprite{{Id: "0006", Position: 1}, {Id: "0025", Position: 2}}},
 		{Id: "deck-a2", UserId: "user-a", CreatedAt: createdAt.Add(time.Hour), ArchivedAt: sql.NullTime{Time: createdAt, Valid: true}},
 		{Id: "deck-b1", UserId: "user-b", CreatedAt: createdAt},
 		{Id: "deck-c1", UserId: "user-c", CreatedAt: createdAt},
@@ -74,6 +74,8 @@ func TestBuildExport(t *testing.T) {
 			require.Equal(t, kizunatool.NewAggregate(aggregatesA[i]), d.Aggregate)
 		}
 
+		require.Equal(t, []kizunatool.Sprite{{Id: "0006", Position: 1}, {Id: "0025", Position: 2}}, u.Decks[0].Sprites)
+		require.Empty(t, u.Decks[1].Sprites, "スプライト未設定のデッキは空")
 		require.Equal(t, createdAt, u.Decks[0].CreatedAt)
 		require.False(t, u.Decks[0].Archived)
 		require.True(t, u.Decks[1].Archived)

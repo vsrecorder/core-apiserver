@@ -48,6 +48,7 @@ func testExport(t *testing.T) *Export {
 			u.Decks = append(u.Decks, &Deck{
 				Id:        a.DeckId,
 				CreatedAt: time.Date(2026, 9, i+1, 0, 0, 0, 0, time.UTC),
+				Sprites:   []Sprite{{Id: "0006", Position: 1}},
 				Aggregate: NewAggregate(a),
 				Level:     results[i].Level,
 				Metrics:   NewMetrics(results[i].Metrics),
@@ -133,6 +134,14 @@ func TestCalculateGroupsByUser(t *testing.T) {
 
 	solo := entity.CalculateKizuna([]*entity.KizunaDeckAggregate{e.Users[0].Decks[0].Aggregate.Entity("d_1")})
 	require.NotEqual(t, solo[0].Level, results[0].Kizuna.Level)
+}
+
+func TestTruncateToDate(t *testing.T) {
+	// UTC の 16:30 は JST の翌日 1:30。利用者の暦日（JST）で丸める
+	got := TruncateToDate(time.Date(2026, 9, 1, 16, 30, 15, 123, time.UTC))
+	require.Equal(t, "2026-09-02T00:00:00+09:00", got.Format(time.RFC3339Nano))
+
+	require.True(t, TruncateToDate(time.Time{}).IsZero(), "ゼロ値はゼロ値のまま")
 }
 
 func TestAggregate(t *testing.T) {

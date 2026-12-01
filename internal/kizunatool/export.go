@@ -13,7 +13,12 @@
  * 本番に管理者用の画面や API を設けないための作り。
  *
  * 書き出すファイルには、ユーザーID・デッキIDを鍵付きハッシュで置き換えた値だけを入れ、
- * デッキ名・メモの本文は入れない（メモは件数と文字数だけ）。
+ * デッキ名・メモの本文は入れない（メモは件数と文字数だけ）。デッキのスプライト
+ * （ポケモンの種類）は一覧で見分けるために入れる。
+ *
+ * ただし、スプライトの組み合わせと登録日は公開デッキの画面でも見えるため、照らし合わせれば
+ * 元のデッキと持ち主を推定できる余地は残る（IDの置き換えは、それだけで匿名になるものではない）。
+ * 手がかりを減らすため登録日は日付に丸めて書き出すが、ファイルは作業機の外へ出さないこと。
  */
 package kizunatool
 
@@ -57,15 +62,28 @@ type User struct {
 // Deck はデッキ1つぶん。
 type Deck struct {
 	// Id は鍵付きハッシュで置き換えたデッキID（"d_" で始まる）
-	Id        string    `json:"id"`
+	Id string `json:"id"`
+	// CreatedAt は登録日（その日の0時、Asia/Tokyo）。時刻まで書くと公開デッキと突き合わせる
+	// 手がかりになるため、日付に丸めている
 	CreatedAt time.Time `json:"created_at"`
 	Archived  bool      `json:"archived"`
+	// Sprites はデッキに設定したスプライト（ポケモンの種類）。未設定なら空。
+	// 形式の版 1 の途中で足した項目なので、古いファイルには無い（空として読む）
+	Sprites []Sprite `json:"sprites,omitempty"`
 
 	Aggregate Aggregate `json:"aggregate"`
 
 	// 書き出し時のきずなLv.と内訳（本番で利用者が見ている値）
 	Level   int                               `json:"level"`
 	Metrics map[entity.KizunaMetricKey]Metric `json:"metrics"`
+}
+
+// Sprite はデッキのスプライト1枠ぶん。webapp の DeckPokemonSpriteType と同じ形。
+type Sprite struct {
+	// Id は pokemon_sprites.id（"0006" や "0006_mega_x" など）
+	Id string `json:"id"`
+	// Position は表示枠（1 or 2）
+	Position int `json:"position"`
 }
 
 // Aggregate は entity.KizunaDeckAggregate から DeckId を除いたもの。
@@ -85,6 +103,18 @@ type Metric struct {
 	Value     float64 `json:"value"`
 	Points    int     `json:"points"`
 	MaxPoints int     `json:"max_points"`
+}
+
+// jst は登録日を丸めるときのタイムゾーン（利用者の暦日）
+var jst = time.FixedZone("Asia/Tokyo", 9*60*60)
+
+// TruncateToDate は登録日時を、その日（Asia/Tokyo）の0時に丸める。ゼロ値はゼロ値のまま返す。
+func TruncateToDate(t time.Time) time.Time {
+	if t.IsZero() {
+		return t
+	}
+	local := t.In(jst)
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, jst)
 }
 
 // NewAggregate は entity の集計値を書き出し用に詰め替える。

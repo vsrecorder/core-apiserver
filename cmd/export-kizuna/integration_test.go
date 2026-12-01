@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -88,6 +89,7 @@ func TestIntegrationExportKizuna(t *testing.T) {
 		{"deck-a1", 2, "0025"},
 		{"deck-a1", 1, "0006"},
 		{"deck-withdrawn", 1, "0006"},
+		{"deck-a-deleted", 1, "0025"},
 	} {
 		require.NoError(t, db.Exec(
 			"INSERT INTO deck_pokemon_sprites (deck_id, position, pokemon_sprite_id) VALUES (?, ?, ?)",
@@ -114,6 +116,22 @@ func TestIntegrationExportKizuna(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, rows, 1)
 		require.Equal(t, "deck-b1", rows[0].Id)
+	})
+
+	t.Run("正常系_退会者と削除済みのデッキのスプライトは引かない", func(t *testing.T) {
+		// attachSprites は findDecks の結果に無いデッキを捨てるので、SQL の条件はここで直接確かめる
+		rows, err := findDeckSprites(ctx, db, "")
+		require.NoError(t, err)
+
+		got := make([]string, 0, len(rows))
+		for _, r := range rows {
+			got = append(got, fmt.Sprintf("%s/%d/%s", r.DeckId, r.Position, r.PokemonSpriteId))
+		}
+		require.Equal(t, []string{"deck-a1/1/0006", "deck-a1/2/0025"}, got)
+
+		one, err := findDeckSprites(ctx, db, "user-b")
+		require.NoError(t, err)
+		require.Empty(t, one)
 	})
 
 	t.Run("正常系_スプライトを枠の順に付ける", func(t *testing.T) {

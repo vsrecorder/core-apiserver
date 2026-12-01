@@ -22,7 +22,9 @@
 //     既定ではその場限りの鍵を使い、鍵はどこにも残さない（IDはファイルの中でしか意味を持たない）。
 //     別の日に書き出したファイル同士でデッキを突き合わせたいときは、-key-file で鍵を固定する。
 //   - デッキ名・メモの本文は含めない（メモは件数と文字数だけ）。デッキのスプライト
-//     （ポケモンの種類）は含める（一覧で見分けるため。誰のデッキかは辿れない）。
+//     （ポケモンの種類）は一覧で見分けるために含める。スプライトの組み合わせと登録日は
+//     公開デッキの画面でも見えるので、照らし合わせれば元のデッキを推定できる余地は残る。
+//     登録日は日付に丸めて手がかりを減らしているが、ファイルは作業機の外へ出さないこと。
 //   - 持ち主だけが読める権限（0600）で作る。拡張子を .gz にすると gzip で圧縮する。
 //   - 形式は internal/kizunatool の Export。
 //
@@ -201,21 +203,10 @@ type deckSpriteRow struct {
 	PokemonSpriteId string
 }
 
-// attachSprites は書き出し対象のデッキにスプライトを付ける。findDecks と同じ条件で
-// 1本のクエリにまとめて引く（デッキごとに引き直さない）。
+// attachSprites は書き出し対象のデッキにスプライトを付ける。
 func attachSprites(ctx context.Context, db *gorm.DB, decks []deckRow, userId string) error {
-	q := db.WithContext(ctx).
-		Table("deck_pokemon_sprites").
-		Select("deck_pokemon_sprites.deck_id, deck_pokemon_sprites.position, deck_pokemon_sprites.pokemon_sprite_id").
-		Joins("JOIN decks ON decks.id = deck_pokemon_sprites.deck_id").
-		Joins("JOIN users ON users.id = decks.user_id").
-		Where("decks.deleted_at IS NULL AND users.deleted_at IS NULL")
-	if userId != "" {
-		q = q.Where("decks.user_id = ?", userId)
-	}
-
-	var rows []deckSpriteRow
-	if err := q.Order("deck_pokemon_sprites.deck_id, deck_pokemon_sprites.position").Scan(&rows).Error; err != nil {
+	rows, err := findDeckSprites(ctx, db, userId)
+	if err != nil {
 		return err
 	}
 
@@ -229,6 +220,27 @@ func attachSprites(ctx context.Context, db *gorm.DB, decks []deckRow, userId str
 		}
 	}
 	return nil
+}
+
+// findDeckSprites は書き出し対象のデッキのスプライトを、デッキ・枠の順に返す。
+// findDecks と同じ条件（退会者・削除済みのデッキを除く）で、1本のクエリにまとめて引く
+// （デッキごとに引き直さない）。
+func findDeckSprites(ctx context.Context, db *gorm.DB, userId string) ([]deckSpriteRow, error) {
+	q := db.WithContext(ctx).
+		Table("deck_pokemon_sprites").
+		Select("deck_pokemon_sprites.deck_id, deck_pokemon_sprites.position, deck_pokemon_sprites.pokemon_sprite_id").
+		Joins("JOIN decks ON decks.id = deck_pokemon_sprites.deck_id").
+		Joins("JOIN users ON users.id = decks.user_id").
+		Where("decks.deleted_at IS NULL AND users.deleted_at IS NULL")
+	if userId != "" {
+		q = q.Where("decks.user_id = ?", userId)
+	}
+
+	var rows []deckSpriteRow
+	if err := q.Order("deck_pokemon_sprites.deck_id, deck_pokemon_sprites.position").Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
 }
 
 // buildExport は、ユーザーごとに API と同じ集計・算出を行って書き出す中身を作る。
@@ -292,7 +304,7 @@ func buildExport(
 				Metrics:   kizunatool.NewMetrics(results[j].Metrics),
 			}
 			if row, ok := u.decks[a.DeckId]; ok {
-				deck.CreatedAt = row.CreatedAt
+				deck.CreatedAt = kizunatool.TruncateToDate(row.CreatedAt)
 				deck.Archived = row.ArchivedAt.Valid
 				deck.Sprites = row.Sprites
 			}

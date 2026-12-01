@@ -76,7 +76,8 @@ func TestBuildExport(t *testing.T) {
 
 		require.Equal(t, []kizunatool.Sprite{{Id: "0006", Position: 1}, {Id: "0025", Position: 2}}, u.Decks[0].Sprites)
 		require.Empty(t, u.Decks[1].Sprites, "スプライト未設定のデッキは空")
-		require.Equal(t, createdAt, u.Decks[0].CreatedAt)
+		// 登録日は日付（JST の0時）に丸める。12:00 UTC は JST で 21:00 なので同じ日
+		require.Equal(t, "2026-09-01T00:00:00+09:00", u.Decks[0].CreatedAt.Format(time.RFC3339))
 		require.False(t, u.Decks[0].Archived)
 		require.True(t, u.Decks[1].Archived)
 		require.True(t, u.Decks[2].CreatedAt.IsZero(), "付随情報の無いデッキは登録日が空")

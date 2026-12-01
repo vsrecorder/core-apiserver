@@ -70,12 +70,27 @@ func insertKizunaFixtures(t *testing.T, db *gorm.DB, userId string) {
 
 	now := time.Date(2026, 3, 1, 10, 0, 0, 0, time.Local)
 
-	// デッキ2つ。d2 は記録が無い（登録しただけ）
+	// デッキ3つ。d2 は記録が無い（登録しただけ）。d3 は記録が2日あるが対戦は1日だけ
 	require.NoError(t, db.Exec(
 		`INSERT INTO decks (id, created_at, updated_at, user_id, name) VALUES
 		 ('deck-01', ?, ?, ?, '主力'),
-		 ('deck-02', ?, ?, ?, '未使用')`,
+		 ('deck-02', ?, ?, ?, '未使用'),
+		 ('deck-03', ?, ?, ?, '一日だけ')`,
+		now, now, userId, now, now, userId, now, now, userId).Error)
+
+	// d3：3/20 に3戦、3/21 は記録だけで対戦なし
+	require.NoError(t, db.Exec(
+		`INSERT INTO records (id, created_at, updated_at, user_id, deck_id, official_event_id, event_date, memo, ignore_stats_flg) VALUES
+		 ('rec-05', ?, ?, ?, 'deck-03', 2002, '2026-03-20', '', false),
+		 ('rec-06', ?, ?, ?, 'deck-03', 2002, '2026-03-21', '', false)`,
 		now, now, userId, now, now, userId).Error)
+	require.NoError(t, db.Exec(
+		`INSERT INTO matches (id, created_at, updated_at, user_id, record_id, deck_id,
+		                      bo3_flg, qualifying_round_flg, final_tournament_flg, victory_flg, memo) VALUES
+		 ('match-05', ?, ?, ?, 'rec-05', 'deck-03', false, true, false, true,  ''),
+		 ('match-06', ?, ?, ?, 'rec-05', 'deck-03', false, true, false, false, ''),
+		 ('match-07', ?, ?, ?, 'rec-05', 'deck-03', false, true, false, false, '')`,
+		now, now, userId, now, now, userId, now, now, userId).Error)
 
 	// 記録：同じ日に2件（同行日数は日付の種類で数えるので1日と数える）＋別日に2件
 	require.NoError(t, db.Exec(
@@ -158,6 +173,17 @@ func TestIntegrationKizunaRepository(t *testing.T) {
 		// 集計対象外の記録(rec-04)に紐づく match-04 も含めて4戦1勝
 		require.Equal(t, 4, a.MatchCount)
 		require.Equal(t, 1, a.Wins)
+		// 対戦のある日：3/1（rec-01）・3/5（rec-03）・3/9（rec-04）。rec-02 は対戦なしだが 3/1 と同じ日
+		require.Equal(t, 3, a.MatchDayCount)
+	})
+
+	t.Run("正常系_対戦のある日は記録だけの日を数えない", func(t *testing.T) {
+		a := byDeck["deck-03"]
+		require.NotNil(t, a)
+
+		require.Equal(t, 2, a.EventDayCount, "記録のある日は2日")
+		require.Equal(t, 1, a.MatchDayCount, "対戦のある日は1日")
+		require.Equal(t, 3, a.MatchCount)
 	})
 
 	t.Run("正常系_記録が無いデッキもゼロ値で返る", func(t *testing.T) {

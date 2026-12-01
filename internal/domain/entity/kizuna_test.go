@@ -30,6 +30,7 @@ func TestCalculateKizuna(t *testing.T) {
 				{
 					DeckId:        "d1",
 					EventDayCount: 1,
+					MatchDayCount: 1,
 					StageCounts:   map[KizunaStageKind]int{KizunaStageGymBattle: 6},
 					DeckCodeCount: 1,
 					MatchCount:    6,
@@ -55,6 +56,7 @@ func TestCalculateKizuna(t *testing.T) {
 				{
 					DeckId:        "d1",
 					EventDayCount: 6,
+					MatchDayCount: 6,
 					StageCounts:   map[KizunaStageKind]int{KizunaStageGymBattle: 6},
 					DeckCodeCount: 1,
 					MatchCount:    6,
@@ -247,8 +249,9 @@ func TestCalculateKizunaMaxPointsSumsTo255(t *testing.T) {
 	require.Equal(t, KizunaMaxLevel, sum)
 }
 
-// 9戦に満たないデッキは、他指標が高くても「出会ったばかり」(49以下)に留まる。
-// 9戦に達するとガードが外れ、49を超えられる。
+// 対戦のある日が1日だけで9戦に満たないデッキは、他指標が高くても「出会ったばかり」(49以下)に留まる。
+// 9戦に達すると（対戦数の道で）ガードが外れ、49を超えられる。
+// 2日以上かつ3戦以上で抜け出す日数の道は TestCalculateKizunaEscapeByDays で確かめる。
 func TestCalculateKizunaMinMatchesGate(t *testing.T) {
 	// 対戦数に依らない指標（手入れ度・託し度）を高く積んだデッキ。
 	// これだけで 49 を大きく超えるので、対戦数の閾値だけを検証できる。
@@ -402,6 +405,7 @@ func TestCalculateKizunaEscapeByDays(t *testing.T) {
 			{
 				DeckId:        "d1",
 				EventDayCount: days,
+				MatchDayCount: days,
 				StageCounts:   map[KizunaStageKind]int{KizunaStageCityLeague: 1, KizunaStageGymBattle: days},
 				DeckCodeCount: 6,
 				EveCodeCount:  2,
@@ -432,6 +436,15 @@ func TestCalculateKizunaEscapeByDays(t *testing.T) {
 		"正常系_日数が足りても対戦が足りなければ留まる":     {days: 4, matches: 4, params: daysRoute, wantGated: true},
 		"正常系_対戦数の道は日数の道と関係なく効く":       {days: 1, matches: 9, params: daysRoute, wantGated: false},
 	}
+	t.Run("正常系_記録が2日あっても対戦のある日が1日なら日数の道は使えない", func(t *testing.T) {
+		aggregates := build(2, 3)
+		aggregates[0].MatchDayCount = 1
+		require.Equal(t, kizunaMeetingLevelMax, CalculateKizuna(aggregates)[0].Level)
+
+		aggregates[0].MatchDayCount = 2
+		require.Greater(t, CalculateKizuna(aggregates)[0].Level, kizunaMeetingLevelMax)
+	})
+
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			level := CalculateKizunaWithParams(build(tt.days, tt.matches), tt.params)[0].Level
@@ -486,21 +499,22 @@ func TestParseKizunaParams(t *testing.T) {
 	})
 
 	errorCases := map[string]string{
-		"異常系_知らない項目":         `{"days_saturaton": 45}`,
-		"異常系_知らない指標":         `{"weights": {"love": 10}}`,
-		"異常系_知らない舞台":         `{"stage_scores": {"world_championship": 1}}`,
-		"異常系_飽和値が0":          `{"days_saturation": 0}`,
-		"異常系_割合が1を超える":       `{"care_eve_ratio": 1.5}`,
-		"異常系_重みが負":           `{"weights": {"loyalty": -1}}`,
-		"異常系_重みの合計が0":        `{"weights": {"loyalty": 0, "devotion": 0, "care": 0, "days": 0, "trust": 0, "narrative": 0}}`,
-		"異常系_舞台の格が範囲外":       `{"stage_scores": {"gym_battle": 1.2}}`,
-		"異常系_出会ったばかりの上限が範囲外": `{"meeting_level_max": 300}`,
-		"異常系_日数の境目が負":        `{"escape_min_days": -1}`,
-		"異常系_日数の道の対戦数が負":     `{"escape_min_matches_with_days": -1}`,
-		"異常系_JSONではない":       `weights=1`,
-		"異常系_SQLが返さない分類の番号":  `{"stage_scores": {"5": 0.5}}`,
-		"異常系_JSONが2つ続く":      `{"days_saturation": 45}` + "\n" + `{"min_matches_to_escape": 5}`,
-		"異常系_後ろに余計な文字":       `{"days_saturation": 45} x`,
+		"異常系_知らない項目":            `{"days_saturaton": 45}`,
+		"異常系_知らない指標":            `{"weights": {"love": 10}}`,
+		"異常系_知らない舞台":            `{"stage_scores": {"world_championship": 1}}`,
+		"異常系_飽和値が0":             `{"days_saturation": 0}`,
+		"異常系_割合が1を超える":          `{"care_eve_ratio": 1.5}`,
+		"異常系_重みが負":              `{"weights": {"loyalty": -1}}`,
+		"異常系_重みの合計が0":           `{"weights": {"loyalty": 0, "devotion": 0, "care": 0, "days": 0, "trust": 0, "narrative": 0}}`,
+		"異常系_舞台の格が範囲外":          `{"stage_scores": {"gym_battle": 1.2}}`,
+		"異常系_出会ったばかりの上限が範囲外":    `{"meeting_level_max": 300}`,
+		"異常系_日数の境目が負":           `{"escape_min_days": -1}`,
+		"異常系_日数の道の対戦数が負":        `{"escape_min_matches_with_days": -1}`,
+		"異常系_日数の道を使うのに対戦数の条件が0": `{"escape_min_matches_with_days": 0}`,
+		"異常系_JSONではない":          `weights=1`,
+		"異常系_SQLが返さない分類の番号":     `{"stage_scores": {"5": 0.5}}`,
+		"異常系_JSONが2つ続く":         `{"days_saturation": 45}` + "\n" + `{"min_matches_to_escape": 5}`,
+		"異常系_後ろに余計な文字":          `{"days_saturation": 45} x`,
 	}
 	for name, input := range errorCases {
 		t.Run(name, func(t *testing.T) {

@@ -164,12 +164,12 @@ const (
 	// 「出会ったばかり」の上限。webapp の KIZUNA_TIERS（50 から次段）に対応する。
 	kizunaMeetingLevelMax = 49
 
-	// 「出会ったばかり」を抜け出す2つ目の道：記録のある日が2日以上、かつ対戦が3戦以上。
+	// 「出会ったばかり」を抜け出す2つ目の道：対戦のある日が2日以上、かつ対戦が3戦以上。
 	// 対戦数の境目（9戦）を下げるだけだと、1日だけ持って行ったデッキ（大会1回ぶん）が
 	// 上がってしまう。2日以上連れて行ったデッキだけを、9戦を待たずに抜け出させる。
 	// 2026-12-01 の本番の書き出し（1466デッキ）で比べて決めた。下がるデッキは無く、
-	// 「出会ったばかり」が 1085 → 993、上がる 92 デッキはすべて2日以上のデッキ
-	// （core-apiserver #80）。
+	// 「出会ったばかり」が 1085 → 999、上がる 86 デッキはすべて対戦のある日が2日以上の
+	// デッキ（core-apiserver #80）。
 	kizunaEscapeMinDays            = 2
 	kizunaEscapeMinMatchesWithDays = 3
 )
@@ -251,14 +251,15 @@ type KizunaParams struct {
 	MinMatchesToEscape int `json:"min_matches_to_escape"`
 	MeetingLevelMax    int `json:"meeting_level_max"`
 
-	// 「出会ったばかり」を抜け出す2つ目の道：記録のある日が EscapeMinDays 日以上、かつ
+	// 「出会ったばかり」を抜け出す2つ目の道：対戦のある日が EscapeMinDays 日以上、かつ
 	// 対戦が EscapeMinMatchesWithDays 戦以上（どちらかの道を満たせば抜け出せる）。
 	// EscapeMinDays が 0 なら使わない。本番の既定は2日以上かつ3戦以上。
+	// 日数は「対戦のある日」で数える（KizunaDeckAggregate.MatchDayCount）。
 	//
 	// 対戦数の境目を下げるだけだと、1日だけ持って行ったデッキ（大会1回ぶん）が上がって
 	// しまう。日数も見ることで「何日も連れて行ったデッキ」だけを早く抜け出させる案を試す。
 	// 対戦数の条件も持たせるのは、記録（日数）はあっても対戦を1つも付けていないデッキを
-	// 抜け出させないため。
+	// 抜け出させないため（EscapeMinDays を使うときは1以上が必須）。
 	EscapeMinDays            int `json:"escape_min_days"`
 	EscapeMinMatchesWithDays int `json:"escape_min_matches_with_days"`
 }
@@ -367,6 +368,10 @@ func (p *KizunaParams) Validate() error {
 	if p.EscapeMinMatchesWithDays < 0 {
 		return fmt.Errorf("escape_min_matches_with_days must be >= 0: %d", p.EscapeMinMatchesWithDays)
 	}
+	// 日数の道を使うのに対戦数の条件が0だと、対戦が1つも無いデッキまで抜け出せてしまう
+	if p.EscapeMinDays > 0 && p.EscapeMinMatchesWithDays < 1 {
+		return fmt.Errorf("escape_min_matches_with_days must be >= 1 when escape_min_days is set: %d", p.EscapeMinMatchesWithDays)
+	}
 	if p.MeetingLevelMax < 0 || p.MeetingLevelMax > KizunaMaxLevel {
 		return fmt.Errorf("meeting_level_max must be in [0, %d]: %d", KizunaMaxLevel, p.MeetingLevelMax)
 	}
@@ -449,6 +454,10 @@ type KizunaDeckAggregate struct {
 
 	// 同行日数：記録のある日付の種類数（棚に置いていた期間は数えない）
 	EventDayCount int
+	// 対戦のある日付の種類数。「出会ったばかり」を日数で抜け出す道（EscapeMinDays）に使う。
+	// EventDayCount には対戦を1つも付けていない記録の日も入るため、そのまま使うと
+	// 「ある日に3戦＋別の日に対戦なしの記録」で、大会1回ぶんなのに抜け出せてしまう。
+	MatchDayCount int
 
 	// 託し度：舞台の分類ごとの記録件数
 	StageCounts map[KizunaStageKind]int
@@ -704,12 +713,13 @@ func calculateKizunaDeck(
 // escapesMeeting は、デッキが「出会ったばかり」の上限から抜け出せるか。
 // 対戦数の道（MinMatchesToEscape）か、日数の道（EscapeMinDays・EscapeMinMatchesWithDays）の
 // どちらかを満たせばよい。日数の道は EscapeMinDays が 0 なら使わない。
+// 日数は対戦のある日で数える（記録だけで対戦の無い日は、連れて行って戦った日ではない）。
 func (p *KizunaParams) escapesMeeting(a *KizunaDeckAggregate) bool {
 	if a.MatchCount >= p.MinMatchesToEscape {
 		return true
 	}
 	return p.EscapeMinDays > 0 &&
-		a.EventDayCount >= p.EscapeMinDays &&
+		a.MatchDayCount >= p.EscapeMinDays &&
 		a.MatchCount >= p.EscapeMinMatchesWithDays
 }
 

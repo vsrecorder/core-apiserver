@@ -9,6 +9,8 @@ type Result struct {
 	User   *User
 	Deck   *Deck
 	Kizuna *entity.KizunaDeck
+	// Params は算出に使った調整値
+	Params *entity.KizunaParams
 }
 
 // Calculate は調整値 params で全デッキのきずなLv.を計算し直す。
@@ -23,7 +25,7 @@ func (e *Export) Calculate(params *entity.KizunaParams) []*Result {
 
 		decks := entity.CalculateKizunaWithParams(aggregates, params)
 		for i, d := range u.Decks {
-			ret = append(ret, &Result{User: u, Deck: d, Kizuna: decks[i]})
+			ret = append(ret, &Result{User: u, Deck: d, Kizuna: decks[i], Params: params})
 		}
 	}
 	return ret
@@ -31,19 +33,20 @@ func (e *Export) Calculate(params *entity.KizunaParams) []*Result {
 
 // Stored は書き出し時（本番）のきずなLv.をそのまま Result にする。
 func (e *Export) Stored() []*Result {
+	params := e.Params
+	if params == nil {
+		params = entity.DefaultKizunaParams()
+	}
+
 	ret := make([]*Result, 0, e.DeckCount())
 	for _, u := range e.Users {
 		for _, d := range u.Decks {
 			metrics := make([]*entity.KizunaMetric, 0, len(entity.KizunaMetricKeys))
 			for _, key := range entity.KizunaMetricKeys {
 				m := d.Metrics[key]
-				weight := 0
-				if e.Params != nil {
-					weight = e.Params.Weights[key]
-				}
 				metrics = append(metrics, &entity.KizunaMetric{
 					Key:       key,
-					Weight:    weight,
+					Weight:    params.Weights[key],
 					Value:     m.Value,
 					Points:    m.Points,
 					MaxPoints: m.MaxPoints,
@@ -53,10 +56,16 @@ func (e *Export) Stored() []*Result {
 				User:   u,
 				Deck:   d,
 				Kizuna: &entity.KizunaDeck{DeckId: d.Id, Level: d.Level, Metrics: metrics},
+				Params: params,
 			})
 		}
 	}
 	return ret
+}
+
+// TopStage は算出に使った調整値でいちばん格の高い舞台。
+func (r *Result) TopStage() (entity.KizunaStageKind, bool) {
+	return r.Deck.Aggregate.TopStage(r.Params)
 }
 
 // Metric は指定した指標の結果を返す。無ければ nil。

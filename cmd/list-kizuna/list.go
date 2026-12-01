@@ -14,8 +14,9 @@ import (
 
 type filter struct {
 	// tier は kizunatool.Tiers の添字。-1 なら絞らない
-	tier            int
-	minLevel        int
+	tier     int
+	minLevel int
+	// maxLevel が負なら上限なし
 	maxLevel        int
 	minMatches      int
 	includeArchived bool
@@ -28,7 +29,7 @@ func (f filter) apply(results []*kizunatool.Result) []*kizunatool.Result {
 		level := r.Kizuna.Level
 		switch {
 		case f.tier >= 0 && kizunatool.TierIndex(level) != f.tier:
-		case level < f.minLevel || level > f.maxLevel:
+		case level < f.minLevel || (f.maxLevel >= 0 && level > f.maxLevel):
 		case r.Deck.Aggregate.MatchCount < f.minMatches:
 		case !f.includeArchived && r.Deck.Archived:
 		case f.user != "" && r.User.Id != f.user:
@@ -153,7 +154,7 @@ func columns() []column {
 			return pct(r.Deck.Aggregate.MemoRate(), r.Deck.Aggregate.MatchCount)
 		}},
 		{"最高の舞台", 10, false, func(r *kizunatool.Result) string {
-			if kind, ok := r.Deck.Aggregate.TopStage(); ok {
+			if kind, ok := r.TopStage(); ok {
 				return kizunatool.StageName(kind)
 			}
 			return "-"
@@ -311,10 +312,17 @@ func writeDeckDetail(w io.Writer, results []*kizunatool.Result, deckId string, s
 			fmt.Fprintf(w, "  %s %d", kizunatool.StageName(kind), n)
 		}
 	}
+	// 名前の無い分類（SQL に後から足した type_id など）も番号順に出す
+	known := entity.DefaultKizunaParams().StageScores
+	var unknown []entity.KizunaStageKind
 	for kind, n := range a.StageCounts {
-		if _, known := entity.DefaultKizunaParams().StageScores[kind]; !known && n > 0 {
-			fmt.Fprintf(w, "  %s %d", kizunatool.StageName(kind), n)
+		if _, ok := known[kind]; !ok && n > 0 {
+			unknown = append(unknown, kind)
 		}
+	}
+	sort.Slice(unknown, func(i, j int) bool { return unknown[i] < unknown[j] })
+	for _, kind := range unknown {
+		fmt.Fprintf(w, "  %s %d", kizunatool.StageName(kind), a.StageCounts[kind])
 	}
 	fmt.Fprint(w, "\n\n")
 

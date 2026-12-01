@@ -144,14 +144,15 @@ func (a Aggregate) MemoRate() float64 {
 	return float64(a.MatchMemoCount) / float64(a.MatchCount)
 }
 
-// TopStage はいちばん格の高い舞台（既定の調整値での格）。記録が無ければ ok=false。
-func (a Aggregate) TopStage() (kind entity.KizunaStageKind, ok bool) {
+// TopStage は調整値 params でいちばん格の高い舞台。記録が無ければ ok=false。
+// 託し度の最高到達点と同じ格で選ぶ（格を変えた案では、選ばれる舞台も変わりうる）。
+func (a Aggregate) TopStage(params *entity.KizunaParams) (kind entity.KizunaStageKind, ok bool) {
 	best := -1.0
 	for k, v := range a.StageCounts {
 		if v <= 0 {
 			continue
 		}
-		score := entity.KizunaStageScore(k)
+		score := params.StageScore(k)
 		// 同じ格どうしは番号の小さいほうに揃える（map の順番で表示が揺れないように）
 		if score > best || (score == best && k < kind) {
 			best = score

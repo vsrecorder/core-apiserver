@@ -115,6 +115,10 @@ func TestCalculateMatchesStored(t *testing.T) {
 	require.Len(t, calculated, 3)
 	require.Equal(t, stored, calculated)
 
+	// 書き出し時の調整値が入っていない場合は既定値を使う
+	e.Params = nil
+	require.Equal(t, entity.DefaultKizunaParams(), e.Stored()[0].Params)
+
 	// 並びはファイルの並びのまま
 	require.Equal(t, "d_1", calculated[0].Deck.Id)
 	require.Equal(t, "d_3", calculated[2].Deck.Id)
@@ -150,23 +154,32 @@ func TestAggregate(t *testing.T) {
 }
 
 func TestTopStage(t *testing.T) {
-	_, ok := Aggregate{}.TopStage()
+	defaults := entity.DefaultKizunaParams()
+
+	_, ok := Aggregate{}.TopStage(defaults)
 	require.False(t, ok)
 
-	kind, ok := Aggregate{StageCounts: map[entity.KizunaStageKind]int{
+	a := Aggregate{StageCounts: map[entity.KizunaStageKind]int{
 		entity.KizunaStageGymBattle:  10,
 		entity.KizunaStageCityLeague: 1,
 		entity.KizunaStageTonamel:    3,
-	}}.TopStage()
+	}}
+	kind, ok := a.TopStage(defaults)
 	require.True(t, ok)
 	require.Equal(t, entity.KizunaStageCityLeague, kind)
+
+	// 格を変えた調整値では、その格で選ぶ（託し度の最高到達点と揃える）
+	swapped := entity.DefaultKizunaParams()
+	swapped.StageScores[entity.KizunaStageTonamel] = 0.9
+	kind, _ = a.TopStage(swapped)
+	require.Equal(t, entity.KizunaStageTonamel, kind)
 
 	// 同じ格（ジムバトルと種別不明の公式イベントはどちらも0.3）は番号の小さいほう
 	for i := 0; i < 20; i++ {
 		kind, _ = Aggregate{StageCounts: map[entity.KizunaStageKind]int{
 			entity.KizunaStageOfficialUnknown: 1,
 			entity.KizunaStageGymBattle:       1,
-		}}.TopStage()
+		}}.TopStage(defaults)
 		require.Equal(t, entity.KizunaStageGymBattle, kind)
 	}
 }

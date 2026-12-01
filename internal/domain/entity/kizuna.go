@@ -3,7 +3,9 @@ package entity
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"sort"
 	"strconv"
@@ -297,6 +299,11 @@ func (p *KizunaParams) Validate() error {
 		return fmt.Errorf("stage_scores.%s is missing (used for unknown stages)", KizunaStageFreeform)
 	}
 	for k, v := range p.StageScores {
+		// 数値のキー（"5" など）は UnmarshalText が受け付けるが、SQL が返さない分類に
+		// 格を付けても何も変わらない。打ち間違いとして弾く
+		if _, known := kizunaStageKindNames[k]; !known {
+			return fmt.Errorf("stage_scores: unknown stage kind %q", k)
+		}
 		if v < 0 || v > 1 {
 			return fmt.Errorf("stage_scores.%s must be in [0, 1]: %v", k, v)
 		}
@@ -354,6 +361,11 @@ func ParseKizunaParams(data []byte) (*KizunaParams, error) {
 	if err := dec.Decode(p); err != nil {
 		return nil, fmt.Errorf("parse kizuna params: %w", err)
 	}
+	// 2つ目の JSON や余計な文字が続いていたら、黙って捨てずにエラーにする
+	// （2つ貼り付けたのに1つ目しか効いていない、を防ぐ）
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("parse kizuna params: unexpected data after the JSON object")
+	}
 
 	if err := p.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid kizuna params: %w", err)
@@ -369,6 +381,11 @@ func isKizunaMetricKey(k KizunaMetricKey) bool {
 		}
 	}
 	return false
+}
+
+// StageScore はこの調整値での舞台の格。未知の分類は自由形式と同じ扱いにする。
+func (p *KizunaParams) StageScore(kind KizunaStageKind) float64 {
+	return kizunaStageScoreOf(p.StageScores, kind)
 }
 
 // MaxPointsTotal は指標ごとの満点の合計。重みの比によっては丸めで255からずれる

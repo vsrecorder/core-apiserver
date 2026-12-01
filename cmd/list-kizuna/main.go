@@ -65,7 +65,9 @@ func main() {
 	asc := flag.Bool("asc", false, "小さい順に並べる（既定は大きい順）")
 	tier := flag.String("tier", "", "この段階のデッキだけ（例: 深く信頼している）")
 	minLevel := flag.Int("min-level", 0, "きずなLv.がこれ以上のデッキだけ")
-	maxLevel := flag.Int("max-level", entity.KizunaMaxLevel, "きずなLv.がこれ以下のデッキだけ")
+	// 既定は上限なし。255 にすると、満点の合計が 255 を超える調整値（-params）で
+	// 256〜258 になったデッキが黙って一覧から消える
+	maxLevel := flag.Int("max-level", -1, "きずなLv.がこれ以下のデッキだけ（-1 で上限なし）")
 	minMatches := flag.Int("min-matches", 0, "対戦数がこれ以上のデッキだけ")
 	includeArchived := flag.Bool("include-archived", true, "アーカイブ済みのデッキも含める")
 	user := flag.String("user", "", "このユーザー（u_ で始まるID）のデッキだけ")

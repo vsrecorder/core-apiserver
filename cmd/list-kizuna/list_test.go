@@ -65,7 +65,7 @@ func ids(results []*kizunatool.Result) []string {
 }
 
 func noFilter() filter {
-	return filter{tier: -1, maxLevel: entity.KizunaMaxLevel, includeArchived: true}
+	return filter{tier: -1, maxLevel: -1, includeArchived: true}
 }
 
 func TestFilter(t *testing.T) {
@@ -82,6 +82,7 @@ func TestFilter(t *testing.T) {
 		"正常系_アーカイブを除く": {func(f *filter) { f.includeArchived = false }, []string{"d_main", "d_empty"}},
 		"正常系_ユーザー":     {func(f *filter) { f.user = "u_b" }, []string{"d_empty"}},
 		"正常系_該当なし":     {func(f *filter) { f.user = "u_none" }, []string{}},
+		"正常系_Lv.の上限":   {func(f *filter) { f.maxLevel = 0 }, []string{"d_empty"}},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -90,6 +91,18 @@ func TestFilter(t *testing.T) {
 			require.Equal(t, tt.want, ids(f.apply(results)))
 		})
 	}
+}
+
+// 満点の合計が 255 を超える調整値では Lv.が 255 を超えうる。既定ではそれも一覧に出す。
+func TestFilterOver255(t *testing.T) {
+	results := testExport().Stored()
+	results[0].Kizuna.Level = 258
+
+	require.Equal(t, []string{"d_main", "d_sub", "d_empty"}, ids(noFilter().apply(results)))
+
+	f := noFilter()
+	f.tier = kizunatool.FindTier("最高の相棒")
+	require.Equal(t, []string{"d_main"}, ids(f.apply(results)))
 }
 
 func TestSort(t *testing.T) {

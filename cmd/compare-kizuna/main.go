@@ -40,7 +40,10 @@
 //	# デッキごとの基準・候補の値を CSV にも書き出す（表計算ソフトで見る用）
 //	go run ./cmd/compare-kizuna -in kizuna-20261201.json.gz -candidate candidate.json -csv /tmp/diff.csv
 //
-// 終了コード: 0 = 正常終了、1 = エラー
+//	# 本番と手元の算出が食い違っていたら終了コード 1（スクリプトから確かめる用）
+//	go run ./cmd/compare-kizuna -in kizuna-20261201.json.gz -candidate candidate.json -exit-code
+//
+// 終了コード: 0 = 正常終了、1 = エラー（-exit-code 指定時は、書き出し時の値との食い違いありも含む）
 package main
 
 import (
@@ -65,6 +68,7 @@ func main() {
 	top := flag.Int("top", 15, "大きく上がった／下がったデッキを何件ずつ出すか")
 	csvPath := flag.String("csv", "", "指定した場合、デッキごとの基準・候補の値を CSV に書き出す")
 	printDefault := flag.Bool("print-default-params", false, "今の本番の調整値を JSON で出して終わる")
+	exitCode := flag.Bool("exit-code", false, "書き出し時の値と手元の算出が食い違うデッキがあれば終了コード 1 を返す")
 	flag.Parse()
 
 	if *printDefault {
@@ -111,6 +115,9 @@ func main() {
 		fmt.Printf("\nCSV を書き出しました: %s\n", *csvPath)
 	}
 
+	if *exitCode && cmp.storedMismatches > 0 {
+		os.Exit(ExitCodeNG)
+	}
 	os.Exit(ExitCodeOK)
 }
 

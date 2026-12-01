@@ -385,6 +385,12 @@ func TestParseKizunaParams(t *testing.T) {
 		require.Equal(t, want, params)
 	})
 
+	t.Run("正常系_後ろの空白・改行は許す", func(t *testing.T) {
+		params, err := ParseKizunaParams([]byte("{\"days_saturation\": 45}\n\n  "))
+		require.NoError(t, err)
+		require.Equal(t, 45.0, params.DaysSaturation)
+	})
+
 	t.Run("正常系_空のJSONは既定値", func(t *testing.T) {
 		params, err := ParseKizunaParams([]byte(`{}`))
 		require.NoError(t, err)
@@ -412,6 +418,9 @@ func TestParseKizunaParams(t *testing.T) {
 		"異常系_舞台の格が範囲外":       `{"stage_scores": {"gym_battle": 1.2}}`,
 		"異常系_出会ったばかりの上限が範囲外": `{"meeting_level_max": 300}`,
 		"異常系_JSONではない":       `weights=1`,
+		"異常系_SQLが返さない分類の番号":  `{"stage_scores": {"5": 0.5}}`,
+		"異常系_JSONが2つ続く":      `{"days_saturation": 45}` + "\n" + `{"min_matches_to_escape": 5}`,
+		"異常系_後ろに余計な文字":       `{"days_saturation": 45} x`,
 	}
 	for name, input := range errorCases {
 		t.Run(name, func(t *testing.T) {

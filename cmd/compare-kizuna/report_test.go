@@ -146,6 +146,19 @@ func TestComparison(t *testing.T) {
 	})
 }
 
+func TestTopStageChange(t *testing.T) {
+	// d_main はジムバトルとシティリーグ。シティの格をジムより下げると、最高の舞台が入れ替わる
+	candidate := entity.DefaultKizunaParams()
+	candidate.StageScores[entity.KizunaStageCityLeague] = 0.1
+
+	c := newComparison(testExport(), entity.DefaultKizunaParams(), candidate, 0)
+	require.Equal(t, "シティ→ジム", topStageChange(c.pairs[0]))
+
+	same := newComparison(testExport(), entity.DefaultKizunaParams(), entity.DefaultKizunaParams(), 0)
+	require.Equal(t, "シティ", topStageChange(same.pairs[0]))
+	require.Equal(t, "-", topStageChange(same.pairs[2]), "記録が無いデッキ")
+}
+
 func TestParamsDiff(t *testing.T) {
 	a := entity.DefaultKizunaParams()
 	b := entity.DefaultKizunaParams()

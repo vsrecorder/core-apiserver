@@ -470,10 +470,6 @@ func writeMoverTable(w io.Writer, pairs []pair) {
 
 	for _, p := range pairs {
 		a := p.base.Deck.Aggregate
-		stage := "-"
-		if kind, ok := a.TopStage(); ok {
-			stage = kizunatool.StageName(kind)
-		}
 		fmt.Fprintln(w, line([]string{
 			p.base.User.Id,
 			p.base.Deck.Id,
@@ -483,9 +479,25 @@ func writeMoverTable(w io.Writer, pairs []pair) {
 			strconv.Itoa(a.EventDayCount),
 			fmt.Sprintf("%d(%d)", a.DeckCodeCount, a.EveCodeCount),
 			fmt.Sprintf("%.0f%%", a.MemoRate()*100),
-			stage,
+			topStageChange(p),
 		}))
 	}
+}
+
+// topStageChange は最高の舞台を出す。舞台の格を変えた候補で選ばれる舞台が
+// 変わったときは「基準→候補」にする（託し度の最高到達点はそれぞれの格で決まるため）。
+func topStageChange(p pair) string {
+	name := func(r *kizunatool.Result) string {
+		if kind, ok := r.TopStage(); ok {
+			return kizunatool.StageName(kind)
+		}
+		return "-"
+	}
+	base, candidate := name(p.base), name(p.candidate)
+	if base == candidate {
+		return base
+	}
+	return base + "→" + candidate
 }
 
 func (c *comparison) writeCSVFile(path string) error {

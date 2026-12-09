@@ -110,6 +110,9 @@ func newTestPNG(t *testing.T) []byte {
 	return buf.Bytes()
 }
 
+// testDeckResultHTML は正常なデッキ結果ページの見本(判定に使うカード情報の部分だけを残したもの)
+const testDeckResultHTML = `<html><script>PCGDECK.searchItemName[42372]='ギラティナVSTAR(S12a 111/172)';</script></html>`
+
 func TestDeckAssetInfrastructure(t *testing.T) {
 	deckCode := "5dbFbk-uBwjqP-VVk5Vv"
 
@@ -117,13 +120,13 @@ func TestDeckAssetInfrastructure(t *testing.T) {
 		t.Run("正常系_取得したHTMLをS3へアップロードする", func(t *testing.T) {
 			d, fakeS3 := setup4DeckAssetInfrastructure(t, func(w http.ResponseWriter, req *http.Request) {
 				require.Equal(t, "/deck/result.html/deckID/"+deckCode, req.URL.Path)
-				fmt.Fprint(w, "<html>deck result</html>")
+				fmt.Fprint(w, testDeckResultHTML)
 			})
 
 			require.NoError(t, d.UploadDeckResultHTML(context.Background(), deckCode))
 
 			key := "deck-result_html/" + deckCode
-			require.Equal(t, []byte("<html>deck result</html>"), fakeS3.objects[key])
+			require.Equal(t, []byte(testDeckResultHTML), fakeS3.objects[key])
 			// メタデータを付けないとCDNがapplication/octet-streamのまま配信してしまう
 			require.Equal(t, deckResultHTMLContentType, fakeS3.contentTypes[key])
 			require.Equal(t, deckResultHTMLCacheControl, fakeS3.cacheControls[key])
@@ -160,6 +163,31 @@ func TestDeckAssetInfrastructure(t *testing.T) {
 			err := d.UploadDeckResultHTML(context.Background(), deckCode)
 
 			require.ErrorIs(t, err, apperror.ErrDeckCodeInvalid)
+			require.Empty(t, fakeS3.objects)
+		})
+
+		t.Run("異常系_今の公式サイトの存在しないデッキコードのページはErrDeckCodeInvalidを返しアップロードしない", func(t *testing.T) {
+			d, fakeS3 := setup4DeckAssetInfrastructure(t, func(w http.ResponseWriter, req *http.Request) {
+				fmt.Fprint(w, `<html><h2>デッキコードエラー</h2><ul><li>入力されたデッキコード[aaaaaa-aaaaaa-aaaaaa]は見つかりません</li></ul></html>`)
+			})
+
+			err := d.UploadDeckResultHTML(context.Background(), deckCode)
+
+			require.ErrorIs(t, err, apperror.ErrDeckCodeInvalid)
+			require.Empty(t, fakeS3.objects)
+		})
+
+		// 2026-11-25 に保存されてしまった混雑時のページ(HTTP 200 で返る)。
+		// 保存すると取り直されず、deckcard-api のデッキ詳細が 500 を返し続ける
+		t.Run("異常系_混雑時のページはカード情報が無いのでErrUnderMaintenanceを返しアップロードしない", func(t *testing.T) {
+			d, fakeS3 := setup4DeckAssetInfrastructure(t, func(w http.ResponseWriter, req *http.Request) {
+				fmt.Fprint(w, `<html><head><title>ただいま、アクセスが集中しております。 | ポケモンカードゲーム公式ホームページ</title></head><body><h1>ERROR</h1></body></html>`)
+			})
+
+			err := d.UploadDeckResultHTML(context.Background(), deckCode)
+
+			require.ErrorIs(t, err, apperror.ErrUnderMaintenance)
+			require.ErrorContains(t, err, "ただいま、アクセスが集中しております。")
 			require.Empty(t, fakeS3.objects)
 		})
 

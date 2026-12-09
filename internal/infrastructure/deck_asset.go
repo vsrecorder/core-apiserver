@@ -18,7 +18,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 
-	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
 	"github.com/vsrecorder/core-apiserver/internal/domain/repository"
 	"github.com/vsrecorder/core-apiserver/internal/httpclient"
 )
@@ -190,14 +189,17 @@ func (i *DeckAsset) UploadDeckResultHTML(
 		return err
 	}
 
-	// メンテナンス中のときはアップロードしない
-	if bytes.Contains(bodyBytes, []byte("現在メンテナンスをしております")) {
-		return apperror.ErrUnderMaintenance
-	}
+	// メンテナンス中・存在しないデッキコード・混雑時など、カード情報を含まないページはアップロードしない
+	if err := validateDeckResultHTML(bodyBytes); err != nil {
+		i.logger.WarnContext(
+			ctx,
+			"deck result HTML page is not storable",
+			slog.String("deck_code", deckCode),
+			slog.String("request_url", requestURL),
+			slog.String("error_message", err.Error()),
+		)
 
-	// デッキコードエラーのときはアップロードしない
-	if bytes.Contains(bodyBytes, []byte("デッキコードが正しくありません")) {
-		return apperror.ErrDeckCodeInvalid
+		return err
 	}
 
 	return putObject(ctx, s3client, key, bodyBytes, deckResultHTMLContentType, deckResultHTMLCacheControl)

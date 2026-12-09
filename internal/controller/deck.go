@@ -218,9 +218,16 @@ func (c *Deck) Create(ctx *gin.Context) {
 
 	deck, err := c.usecase.Create(ctx.Request.Context(), param)
 	if err != nil {
-		// デッキコード取得元(ポケモンカード公式サイト)がメンテナンス中の場合は 503 を返す
+		// デッキコード取得元(ポケモンカード公式サイト)がメンテナンス中・混雑中で、
+		// デッキ結果ページを取得できなかった場合は 503 を返す(少し待てば登録できる)
 		if errors.Is(err, apperror.ErrUnderMaintenance) {
 			apierror.ErrServiceUnavailable.JSON(ctx, err)
+			return
+		}
+
+		// 公式サイトに存在しないデッキコード(クライアント起因)。
+		if errors.Is(err, apperror.ErrDeckCodeInvalid) {
+			apierror.ErrBadRequest.JSON(ctx, err)
 			return
 		}
 

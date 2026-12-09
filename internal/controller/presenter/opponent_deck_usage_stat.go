@@ -14,6 +14,8 @@ func NewOpponentDeckUsageStatResponse(
 	standardRegulationId string,
 	regulationId uint,
 	deckId string,
+	// 対戦ごとの勝敗(match_results)を含めるか
+	withMatchResults bool,
 ) *dto.OpponentDeckUsageStatResponse {
 	decks := []*dto.OpponentDeckUsageItemResponse{}
 	for _, deck := range stat.Decks {
@@ -25,6 +27,17 @@ func NewOpponentDeckUsageStatResponse(
 			})
 		}
 
+		var matchResults []*dto.OpponentDeckMatchResultResponse
+		if withMatchResults {
+			matchResults = make([]*dto.OpponentDeckMatchResultResponse, 0, len(deck.MatchResults))
+			for _, r := range deck.MatchResults {
+				matchResults = append(matchResults, &dto.OpponentDeckMatchResultResponse{
+					Seq:    r.Seq,
+					Result: r.Result,
+				})
+			}
+		}
+
 		decks = append(decks, &dto.OpponentDeckUsageItemResponse{
 			DeckInfo:       deck.DeckInfo,
 			Count:          deck.Count,
@@ -33,6 +46,7 @@ func NewOpponentDeckUsageStatResponse(
 			Losses:         deck.Losses,
 			WinRate:        deck.WinRate,
 			PokemonSprites: pokemonSprites,
+			MatchResults:   matchResults,
 		})
 	}
 

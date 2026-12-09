@@ -50,5 +50,13 @@ func OpponentDeckUsageStatGetMiddleware() gin.HandlerFunc {
 			return
 		}
 		helper.SetExcludeDefaultMatches(ctx, excludeDefaultMatches)
+
+		// 対戦ごとの勝敗(match_results)を含めるかどうか
+		withMatchResults, err := helper.ParseQueryWithMatchResults(ctx)
+		if err != nil {
+			apierror.ErrBadRequest.JSON(ctx, err)
+			return
+		}
+		helper.SetWithMatchResults(ctx, withMatchResults)
 	}
 }

@@ -36,6 +36,8 @@ type opponentDeckGroup struct {
 	count   int
 	wins    int
 	draws   int
+	// 古い順の勝敗。Seq は rows 全体での通し番号
+	results []*entity.OpponentDeckMatchResult
 }
 
 func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStat(
@@ -81,7 +83,9 @@ func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStat(
 		query = query.Where("records.deck_id = ?", deckId)
 	}
 
-	query = query.Order("records.event_date ASC")
+	// 対戦の順番を確定させる(連勝の数え上げなどで使う MatchResults の Seq がこの並び)。
+	// 開催日が同じ記録は作成順、記録の中は対戦の並び(position)→作成順。
+	query = query.Order("records.event_date ASC, records.created_at ASC, matches.position ASC, matches.created_at ASC")
 
 	if tx := query.Scan(&rows); tx.Error != nil {
 		logError(ctx, tx.Error)
@@ -115,7 +119,7 @@ func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStat(
 	order := make([]string, 0, len(rows))
 	totalMatches := 0
 
-	for _, r := range rows {
+	for seq, r := range rows {
 		sprites := spritesByMatch[r.MatchId]
 		// グループキーは position ASC 順のスプライトID列で作る(順序=構成の違いを区別する)
 		spriteIds := make([]string, len(sprites))
@@ -132,12 +136,16 @@ func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStat(
 		}
 
 		g.count++
+		result := entity.OpponentDeckMatchResultLoss
 		if r.VictoryFlg {
 			g.wins++
+			result = entity.OpponentDeckMatchResultWin
 		}
 		if r.DrawFlg {
 			g.draws++
+			result = entity.OpponentDeckMatchResultDraw
 		}
+		g.results = append(g.results, &entity.OpponentDeckMatchResult{Seq: seq, Result: result})
 		totalMatches++
 	}
 
@@ -167,7 +175,9 @@ func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStat(
 			pokemonSprites = append(pokemonSprites, entity.NewPokemonSpriteWithPosition(s.PokemonSpriteId, s.Position))
 		}
 
-		decks = append(decks, entity.NewOpponentDeckUsage(g.deckInfo, g.count, usageRate, g.wins, losses, winRate, pokemonSprites))
+		deck := entity.NewOpponentDeckUsage(g.deckInfo, g.count, usageRate, g.wins, losses, winRate, pokemonSprites)
+		deck.MatchResults = g.results
+		decks = append(decks, deck)
 	}
 
 	return entity.NewOpponentDeckUsageStat(userId, totalMatches, decks), nil

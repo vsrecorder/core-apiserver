@@ -79,6 +79,53 @@ func TestOpponentDeckUsageStatController_GetByUserId(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, w.Code)
 	})
 
+	// 対戦ごとの勝敗は with_match_results=true のときだけ返す(既定は省いてレスポンスを小さく保つ)
+	t.Run("正常系_with_match_resultsの有無で対戦ごとの勝敗を出し分ける", func(t *testing.T) {
+		stat := &entity.OpponentDeckUsageStat{
+			UserId:       uid,
+			TotalMatches: 2,
+			Decks: []*entity.OpponentDeckUsage{{
+				DeckInfo: "リザードンex",
+				Count:    2,
+				Wins:     1,
+				Losses:   1,
+				MatchResults: []*entity.OpponentDeckMatchResult{
+					{Seq: 0, Result: entity.OpponentDeckMatchResultLoss},
+					{Seq: 1, Result: entity.OpponentDeckMatchResultWin},
+				},
+			}},
+		}
+
+		for query, want := range map[string]bool{"": false, "?with_match_results=false": false, "?with_match_results=true": true} {
+			c, mockUsecase, secretKey := setup4TestOpponentDeckUsageStatController(t)
+			mockUsecase.EXPECT().GetOpponentDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", uint(0), "", false).
+				Return(stat, nil)
+
+			w := httptest.NewRecorder()
+			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+OpponentDeckUsageStatsPath+query, nil)
+			setJWTAuthHeader(t, req, uid, secretKey)
+			c.router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code, query)
+			if want {
+				require.Contains(t, w.Body.String(), `"match_results":[{"seq":0,"result":"loss"},{"seq":1,"result":"win"}]`, query)
+			} else {
+				require.NotContains(t, w.Body.String(), "match_results", query)
+			}
+		}
+	})
+
+	t.Run("異常系_with_match_resultsが真偽値でなければ400を返す", func(t *testing.T) {
+		c, _, secretKey := setup4TestOpponentDeckUsageStatController(t)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest("GET", UsersPath+"/"+uid+OpponentDeckUsageStatsPath+"?with_match_results=yes", nil)
+		setJWTAuthHeader(t, req, uid, secretKey)
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
 	t.Run("異常系_未認証なら401を返す", func(t *testing.T) {
 		c, _, _ := setup4TestOpponentDeckUsageStatController(t)
 

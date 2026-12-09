@@ -408,6 +408,17 @@ func ParseQueryExcludeDefaultMatches(ctx *gin.Context) (bool, error) {
 	return ret, nil
 }
 
+// ParseQueryWithMatchResults は with_match_results を真偽値として読む。未指定は false(含めない)。
+func ParseQueryWithMatchResults(ctx *gin.Context) (bool, error) {
+	query := GetQueryWithMatchResults(ctx)
+
+	if query == "" {
+		return false, nil
+	}
+
+	return strconv.ParseBool(query)
+}
+
 func ParseQueryYearMonth(ctx *gin.Context) (string, error) {
 	query := GetQueryYearMonth(ctx)
 

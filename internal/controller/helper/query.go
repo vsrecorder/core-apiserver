@@ -76,6 +76,12 @@ func GetQueryExcludeDefaultMatches(ctx *gin.Context) string {
 	return ctx.Query("exclude_default_matches")
 }
 
+// GetQueryWithMatchResults は相手デッキ別の集計に、対戦ごとの勝敗(match_results)を含めるかどうか。
+// 連勝の数え上げなど対戦の順番が要る画面だけが付ける。
+func GetQueryWithMatchResults(ctx *gin.Context) string {
+	return ctx.Query("with_match_results")
+}
+
 func GetQueryYearMonth(ctx *gin.Context) string {
 	return ctx.Query("year_month")
 }

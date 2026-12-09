@@ -53,6 +53,7 @@ func (c *OpponentDeckUsageStat) GetByUserId(ctx *gin.Context) {
 	regulationId := helper.GetRegulationId(ctx)
 	deckId := helper.GetDeckId(ctx)
 	excludeDefaultMatches := helper.GetExcludeDefaultMatches(ctx)
+	withMatchResults := helper.GetWithMatchResults(ctx)
 
 	stat, err := c.usecase.GetOpponentDeckUsageStat(ctx.Request.Context(), uid, week, yearMonth, environmentId, season, standardRegulationId, regulationId, deckId, excludeDefaultMatches)
 	if err != nil {
@@ -65,7 +66,7 @@ func (c *OpponentDeckUsageStat) GetByUserId(ctx *gin.Context) {
 		return
 	}
 
-	res := presenter.NewOpponentDeckUsageStatResponse(stat, week, yearMonth, environmentId, season, standardRegulationId, regulationId, deckId)
+	res := presenter.NewOpponentDeckUsageStatResponse(stat, week, yearMonth, environmentId, season, standardRegulationId, regulationId, deckId, withMatchResults)
 
 	ctx.JSON(http.StatusOK, res)
 }

@@ -8,6 +8,15 @@ type OpponentDeckUsageItemResponse struct {
 	Losses         int                      `json:"losses"`
 	WinRate        float64                  `json:"win_rate"`
 	PokemonSprites []*PokemonSpriteResponse `json:"pokemon_sprites"`
+	// with_match_results=true のときだけ返す(全期間の集計では件数が多くなるため既定では省く)
+	MatchResults []*OpponentDeckMatchResultResponse `json:"match_results,omitempty"`
+}
+
+// OpponentDeckMatchResultResponse は対戦1件の勝敗。seq は集計対象の対戦を古い順に並べた通し番号で、
+// 同じレスポンスの中なら行をまたいで比べられる。result は win / loss / draw。
+type OpponentDeckMatchResultResponse struct {
+	Seq    int    `json:"seq"`
+	Result string `json:"result"`
 }
 
 type OpponentDeckUsageStatResponse struct {

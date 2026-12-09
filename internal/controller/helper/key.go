@@ -233,6 +233,18 @@ func SetExcludeDefaultMatches(ctx *gin.Context, value bool) {
 	ctx.Set("exclude_default_matches", value)
 }
 
+// 相手デッキ別の集計に、対戦ごとの勝敗(match_results)を含めるかどうか。false は含めない。
+func SetWithMatchResults(ctx *gin.Context, value bool) {
+	ctx.Set("with_match_results", value)
+}
+
+func GetWithMatchResults(ctx *gin.Context) bool {
+	value, _ := ctx.Get("with_match_results")
+	withMatchResults, _ := value.(bool)
+
+	return withMatchResults
+}
+
 func GetExcludeDefaultMatches(ctx *gin.Context) bool {
 	value, _ := ctx.Get("exclude_default_matches")
 	excludeDefaultMatches, _ := value.(bool)

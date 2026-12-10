@@ -79,6 +79,8 @@ adr/                   # アーキテクチャ・デシジョン・レコード
 | `/designations`          | 称号                       |
 | `/notifications`         | 通知                       |
 | `/usersplayers`          | プレイヤーズクラブID連携   |
+| `/users/api_tokens`      | 個人用アクセストークン（AI エージェントなど外部のサービスに預ける読み取り専用の鍵）の発行・一覧・失効 |
+| `/mcp`                   | AI エージェント向けの MCP エンドポイント（streamable HTTP）。個人用アクセストークンで認証し、持ち主本人の対戦記録・デッキ・成績を読み取り専用で返す(ツール 9 本)。設計は `adr/personal-access-token-and-mcp.md` |
 | `/championship_series`, `/cityleague_schedules`, `/cityleague_results`, `/championsleague_schedules`, `/championsleague_results`, `/standard_regulations`, `/regulations`, `/environments` | マスタ／参照系 |
 
 認証が必要なエンドポイントは `Authorization: Bearer <JWT>` ヘッダを要求します。
@@ -175,6 +177,8 @@ cp .env.sample .env
 | `AWS_REGION`                    | AWS リージョン                                            |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | AWS 認証情報 (S3用)                         |
 | `USERS_PLAYERS_LINKING_ENABLED` | プレイヤーID連携機能のキルスイッチ。`false` で機能停止（未設定または `false` 以外で有効） |
+| `VSRECORDER_MCP_ENABLED` | 個人用アクセストークンと MCP エンドポイントのスイッチ。`true` のときだけ発行と `/mcp` を受け付ける（未設定またはそれ以外で無効。無効にすると発行済みのトークンはすべて使えなくなる。無効でも一覧と失効は使える） |
+| `VSRECORDER_MCP_ALLOWED_USER_IDS` | 上のスイッチを入れたうえで、発行と MCP を許す利用者（カンマ区切りの uid。全員に許すには `*`）。公開の前に運用者が本番のデータで確かめるためのもの。**空・未設定だと、スイッチを入れても誰も使えない**。どの状態かは起動時のログ `mcp is ...` で分かる。値を変えたら `make up` でコンテナを作り直す（`docker compose restart` は `.env` を読み直さない） |
 | `SLACK_WEBHOOK_URL`             | `check-firebase-users -notify-slack` の通知先（Slack の incoming webhook） |
 
 ### 起動

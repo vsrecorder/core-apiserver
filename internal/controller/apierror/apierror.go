@@ -22,6 +22,8 @@ import (
 type Error struct {
 	status int
 	err    error
+	// intended が true なら、5xx でもサーバの異常として扱わない(ログを ERROR にしない)。
+	intended bool
 }
 
 // New は指定したステータスコードとエラーから Error を生成する。
@@ -29,6 +31,19 @@ func New(status int, err error) *Error {
 	return &Error{
 		status: status,
 		err:    err,
+	}
+}
+
+// NewIntended は、運用者が意図して作っている状態を表す Error を生成する。
+//
+// 機能を環境変数で止めている間の 503 がこれに当たる。サーバの異常ではないので、ログは WARN にする。
+// ERROR のままだと、止めている間に届く要求(AI エージェントの再試行など)の数だけ ERROR が並び、
+// 止めた原因を調べたいときに本当の異常が埋もれる。
+func NewIntended(status int, err error) *Error {
+	return &Error{
+		status:   status,
+		err:      err,
+		intended: true,
 	}
 }
 
@@ -65,7 +80,7 @@ func (e *Error) log(ctx *gin.Context, cause ...error) {
 	// 5xx はサーバ側の異常、4xx はクライアント起因の想定内の失敗であるため
 	// レベルを分け、アラート対象を 5xx に絞れるようにしている。
 	level := slog.LevelWarn
-	if e.status >= http.StatusInternalServerError {
+	if e.status >= http.StatusInternalServerError && !e.intended {
 		level = slog.LevelError
 	}
 
@@ -151,6 +166,9 @@ var (
 	// ErrTooManyUserGyms は1ユーザーのMyジム登録数が上限に達している場合(409)。
 	ErrTooManyUserGyms = New(http.StatusConflict, errors.New("too many user gyms"))
 
+	// ErrTooManyApiTokens は1ユーザーの使える個人用アクセストークンが上限に達している場合(409)。
+	ErrTooManyApiTokens = New(http.StatusConflict, errors.New("too many api tokens"))
+
 	// ErrTooManyRequests は短時間に試行が集中し、レート制限に達した場合(429)。
 	ErrTooManyRequests = New(http.StatusTooManyRequests, errors.New("too many requests"))
 
@@ -170,6 +188,12 @@ var (
 	// ErrUserPlayerLinkingDisabled はプレイヤーID連携機能が運用者によって
 	// 一時的に無効化されている場合(503)。
 	ErrUserPlayerLinkingDisabled = New(http.StatusServiceUnavailable, errors.New("player id linking is currently disabled"))
+
+	// ErrApiTokenDisabled は個人用アクセストークンの発行が運用者によって
+	// 無効化されている場合(503)。VSRECORDER_MCP_ENABLED が "true" でないときと、
+	// VSRECORDER_MCP_ALLOWED_USER_IDS でその利用者に許していないとき(controller.McpAccess)。
+	// 止めている間は MCP の経路への要求すべてに返るので、ログは WARN にする(NewIntended)。
+	ErrApiTokenDisabled = NewIntended(http.StatusServiceUnavailable, errors.New("api token is currently disabled"))
 
 	// ErrInternalServerError はサーバ内部エラー(500)。
 	ErrInternalServerError = New(http.StatusInternalServerError, errors.New("internal server error"))

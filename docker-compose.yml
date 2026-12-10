@@ -82,3 +82,10 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - USERS_PLAYERS_LINKING_ENABLED=${USERS_PLAYERS_LINKING_ENABLED}
       - DECKCARD_API_BASE_URL=${DECKCARD_API_BASE_URL}
+      # 個人用アクセストークンと MCP(adr/personal-access-token-and-mcp.md の D6)。
+      # ここに書かない変数は、.env にあってもコンテナへ渡らない。
+      # 「:-」を付けているのは、.env に行が無いとき(スイッチを入れる前)に、compose が毎回
+      # 「variable is not set」の警告を出すのを避けるため。
+      # 行が無ければ空文字が渡り、「無効」「誰にも許さない」として扱われる(全員に開く側へは倒れない)
+      - VSRECORDER_MCP_ENABLED=${VSRECORDER_MCP_ENABLED:-}
+      - VSRECORDER_MCP_ALLOWED_USER_IDS=${VSRECORDER_MCP_ALLOWED_USER_IDS:-}

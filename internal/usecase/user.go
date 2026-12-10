@@ -86,6 +86,7 @@ type User struct {
 	userAcquisitionRepository      repository.UserAcquisitionInterface
 	userGymRepository              repository.UserGymInterface
 	deckCodePostRepository         repository.DeckCodePostInterface
+	apiTokenRepository             repository.ApiTokenInterface
 	transactionManager             repository.TransactionManager
 	badgeEvaluation                BadgeEvaluationInterface
 }
@@ -108,6 +109,7 @@ func NewUser(
 	userAcquisitionRepository repository.UserAcquisitionInterface,
 	userGymRepository repository.UserGymInterface,
 	deckCodePostRepository repository.DeckCodePostInterface,
+	apiTokenRepository repository.ApiTokenInterface,
 	transactionManager repository.TransactionManager,
 	badgeEvaluation BadgeEvaluationInterface,
 ) UserInterface {
@@ -130,6 +132,7 @@ func NewUser(
 		userAcquisitionRepository:      userAcquisitionRepository,
 		userGymRepository:              userGymRepository,
 		deckCodePostRepository:         deckCodePostRepository,
+		apiTokenRepository:             apiTokenRepository,
 		transactionManager:             transactionManager,
 		badgeEvaluation:                badgeEvaluation,
 	}
@@ -247,7 +250,7 @@ func (u *User) Delete(
 	//                            user_streaks / user_daily_activities / user_badges /
 	//                            user_environment_badges / notifications / users_players /
 	//                            push_subscriptions / push_deliveries / user_acquisitions /
-	//                            user_gyms
+	//                            user_gyms / api_tokens
 	//
 	// 論理削除(deleted_at)を持つテーブルは論理削除、持たないテーブルは行ごと物理削除する
 	// (ユーザ本体 users も論理削除のため、それに揃えている)。
@@ -350,6 +353,13 @@ func (u *User) Delete(
 
 		// Myジム。参照先の shops はマスタなので消さず、登録した行だけを消す。
 		if err := u.userGymRepository.DeleteByUserId(ctx, id); err != nil {
+			logError(ctx, err)
+			return err
+		}
+
+		// 個人用アクセストークン。退会済みの uid は認証で弾かれるので残っていても使えないが、
+		// ハッシュを持ち続ける理由が無い。
+		if err := u.apiTokenRepository.DeleteByUserId(ctx, id); err != nil {
 			logError(ctx, err)
 			return err
 		}

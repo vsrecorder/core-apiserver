@@ -13,9 +13,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -572,7 +575,7 @@ func TestIntegrationDeleteByUserId(t *testing.T) {
 		"match_tags", "record_tags", "deck_code_tags", "deck_tags", "tags",
 		"user_favorite_decks", "user_streaks", "user_daily_activities",
 		"user_badges", "user_environment_badges", "notifications", "users_players",
-		"user_acquisitions", "user_gyms",
+		"user_acquisitions", "user_gyms", "api_tokens",
 		"games", "matches", "records", "deck_codes", "decks", "unofficial_events",
 		"pokemon_sprites",
 	)
@@ -691,6 +694,10 @@ func TestIntegrationDeleteByUserId(t *testing.T) {
 		require.NoError(t, db.Create(&model.UserPlayer{ID: "up-" + uid[:4], CreatedAt: now, UpdatedAt: now, UserId: uid, PlayerId: "1234567890123456"}).Error)
 		require.NoError(t, db.Create(&model.UserAcquisition{UserId: uid, Source: &source, CreatedAt: now, UpdatedAt: now}).Error)
 		require.NoError(t, db.Create(&model.UserGym{UserId: uid, ShopId: 90101, CreatedAt: now}).Error)
+		require.NoError(t, db.Create(&model.ApiToken{
+			ID: "tok-" + uid[:4], CreatedAt: now, UpdatedAt: now, UserId: uid, Name: "Muse",
+			TokenHash: entity.HashApiToken("vsr_pat_" + uid), TokenHint: "abcd", ExpiresAt: now.Add(24 * time.Hour),
+		}).Error)
 	}
 
 	// 退会処理(usecase.User.Delete)が呼ぶのと同じ順序・同じリポジトリで消す。
@@ -709,6 +716,7 @@ func TestIntegrationDeleteByUserId(t *testing.T) {
 	require.NoError(t, NewUserPlayer(db).DeleteByUserId(ctx, withdrawUid))
 	require.NoError(t, NewUserAcquisition(db).DeleteByUserId(ctx, withdrawUid))
 	require.NoError(t, NewUserGym(db).DeleteByUserId(ctx, withdrawUid))
+	require.NoError(t, NewApiToken(db).DeleteByUserId(ctx, withdrawUid))
 
 	// alive は論理削除されずに残っている行のIDを返す
 	alive := func(table string) []string {
@@ -796,6 +804,7 @@ func TestIntegrationDeleteByUserId(t *testing.T) {
 		for _, table := range []string{
 			"user_streaks", "user_daily_activities", "user_badges",
 			"user_environment_badges", "notifications", "user_acquisitions", "user_gyms",
+			"api_tokens",
 		} {
 			require.Zero(t, remaining(table, "user_id = ?", withdrawUid), "%s に退会者の行が残っている", table)
 			require.Equal(t, int64(1), remaining(table, "user_id = ?", otherUid), "%s の他人の行が巻き込まれている", table)
@@ -806,6 +815,988 @@ func TestIntegrationDeleteByUserId(t *testing.T) {
 
 		// Myジムの参照先はマスタなので、退会で店舗そのものを消してはいけない。
 		require.Equal(t, int64(1), remaining("shops", "id = ?", 90101))
+	})
+}
+
+// 個人用アクセストークンは、列の幅(token_hash は CHAR(64))・token_hash の一意制約・
+// 部分インデックスの条件(revoked_at IS NULL)がスキーマと噛み合っていることを実DBで確認する。
+func TestIntegrationApiTokenRepository(t *testing.T) {
+	db := setupIntegrationDB(t, "api_tokens")
+
+	const (
+		uid      = "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+		otherUid = "CeQ0Oa9g9uRThL11lj4l45VAg8p1"
+	)
+
+	ctx := context.Background()
+	r := NewApiToken(db)
+
+	now := time.Now().Local().Truncate(time.Microsecond)
+
+	newToken := func(id string, userId string, name string, createdAt time.Time) *entity.ApiToken {
+		plaintext, err := entity.GenerateApiToken()
+		require.NoError(t, err)
+
+		return entity.NewApiToken(
+			id, createdAt, userId, name,
+			entity.HashApiToken(plaintext), entity.ApiTokenHint(plaintext), createdAt.Add(90*24*time.Hour),
+		)
+	}
+
+	first := newToken("01HD7Y3K8D6FDHMHTZ2GT41TN1", uid, "Muse", now.Add(-time.Hour))
+	second := newToken("01HD7Y3K8D6FDHMHTZ2GT41TN2", uid, "ｱｲｳｴｵｱｲｳｴｵｱｲｳｴｵｱｲｳｴｵｱｲｳｴｵｱｲｳｴｵｱｲ", now) // 32文字ちょうど
+	others := newToken("01HD7Y3K8D6FDHMHTZ2GT41TN3", otherUid, "Muse", now)
+
+	t.Run("正常系_保存したトークンを作成順に取得できる", func(t *testing.T) {
+		require.NoError(t, r.Create(ctx, first))
+		require.NoError(t, r.Create(ctx, second))
+		require.NoError(t, r.Create(ctx, others))
+
+		got, err := r.FindByUserId(ctx, uid)
+
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		require.Equal(t, first.ID, got[0].ID)
+		require.Equal(t, second.ID, got[1].ID)
+		// CHAR(64) は足りないぶんを空白で埋めるが、SHA-256 の16進はちょうど64文字なので変わらない
+		require.Equal(t, first.TokenHash, got[0].TokenHash)
+		require.Equal(t, first.TokenHint, got[0].TokenHint)
+		require.True(t, first.ExpiresAt.Equal(got[0].ExpiresAt))
+		require.True(t, got[0].RevokedAt.IsZero())
+		require.True(t, got[0].LastUsedAt.IsZero())
+	})
+
+	t.Run("異常系_同じハッシュのトークンは保存できない", func(t *testing.T) {
+		dup := entity.NewApiToken(
+			"01HD7Y3K8D6FDHMHTZ2GT41TN4", now, otherUid, "dup",
+			first.TokenHash, first.TokenHint, now.Add(time.Hour),
+		)
+
+		require.Error(t, r.Create(ctx, dup))
+	})
+
+	t.Run("正常系_ハッシュからトークンを引ける", func(t *testing.T) {
+		got, err := r.FindByTokenHash(ctx, first.TokenHash)
+
+		require.NoError(t, err)
+		require.Equal(t, first.ID, got.ID)
+		require.Equal(t, uid, got.UserId)
+		require.True(t, got.IsUsable(now))
+
+		// 1文字でも違えば引けない(前方一致や大文字小文字の無視になっていないこと)
+		_, err = r.FindByTokenHash(ctx, first.TokenHash[:63])
+		require.ErrorIs(t, err, apperror.ErrRecordNotFound)
+		_, err = r.FindByTokenHash(ctx, strings.ToUpper(first.TokenHash))
+		require.ErrorIs(t, err, apperror.ErrRecordNotFound)
+	})
+
+	t.Run("正常系_最終利用日時は古いときだけ書き更新日時は動かさない", func(t *testing.T) {
+		read := func() model.ApiToken {
+			var m model.ApiToken
+			require.NoError(t, db.First(&m, "id = ?", first.ID).Error)
+			return m
+		}
+
+		before := read()
+		require.Nil(t, before.LastUsedAt)
+
+		// 一度も使われていなければ書く
+		usedAt := now.Add(time.Minute)
+		require.NoError(t, r.TouchLastUsedAt(ctx, first.ID, usedAt, usedAt.Add(-time.Hour)))
+		got := read()
+		require.NotNil(t, got.LastUsedAt)
+		require.True(t, usedAt.Equal(*got.LastUsedAt))
+		require.True(t, before.UpdatedAt.Equal(got.UpdatedAt))
+
+		// 直近(1時間以内)に書いてあれば書かない
+		again := usedAt.Add(30 * time.Minute)
+		require.NoError(t, r.TouchLastUsedAt(ctx, first.ID, again, again.Add(-time.Hour)))
+		require.True(t, usedAt.Equal(*read().LastUsedAt))
+
+		// 1時間を超えていれば書き直す
+		later := usedAt.Add(61 * time.Minute)
+		require.NoError(t, r.TouchLastUsedAt(ctx, first.ID, later, later.Add(-time.Hour)))
+		require.True(t, later.Equal(*read().LastUsedAt))
+
+		// 他のトークンには触れない
+		var other model.ApiToken
+		require.NoError(t, db.First(&other, "id = ?", others.ID).Error)
+		require.Nil(t, other.LastUsedAt)
+
+		// 一覧にも載る
+		tokens, err := r.FindByUserId(ctx, uid)
+		require.NoError(t, err)
+		require.True(t, later.Equal(tokens[0].LastUsedAt))
+	})
+
+	t.Run("正常系_他人のトークンのIDを指定しても失効しない", func(t *testing.T) {
+		require.NoError(t, r.RevokeByUserIdAndId(ctx, uid, others.ID, now))
+
+		got, err := r.FindByUserId(ctx, otherUid)
+
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+	})
+
+	t.Run("正常系_失効させたトークンは一覧から外れ再度の失効もエラーにならない", func(t *testing.T) {
+		require.NoError(t, r.RevokeByUserIdAndId(ctx, uid, first.ID, now))
+		require.NoError(t, r.RevokeByUserIdAndId(ctx, uid, first.ID, now.Add(time.Minute)))
+
+		got, err := r.FindByUserId(ctx, uid)
+
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		require.Equal(t, second.ID, got[0].ID)
+
+		// 2回目の失効で revoked_at を上書きしていないこと(いつ止めたかの記録を保つ)
+		var m model.ApiToken
+		require.NoError(t, db.First(&m, "id = ?", first.ID).Error)
+		require.NotNil(t, m.RevokedAt)
+		require.True(t, now.Equal(*m.RevokedAt))
+
+		// 失効させたトークンもハッシュからは引ける。使えないと判断するのは呼び出し側
+		revoked, err := r.FindByTokenHash(ctx, first.TokenHash)
+		require.NoError(t, err)
+		require.True(t, revoked.IsRevoked())
+		require.False(t, revoked.IsUsable(now.Add(time.Second)))
+	})
+
+	t.Run("正常系_同時に発行しても数えて足すあいだにロックが効き上限を超えない", func(t *testing.T) {
+		const (
+			lockUid    = "LockTestUser0000000000000001"
+			limit      = 5
+			concurrent = 12
+		)
+
+		tm := NewTransactionManager(db)
+
+		// usecase.ApiToken.Create と同じ手順(ロック → 数える → 上限未満なら足す)を同時に走らせる。
+		// ロックが無いと、全員が「0 本」と数えて全員が足してしまう。
+		var wg sync.WaitGroup
+		errs := make(chan error, concurrent)
+		for i := 0; i < concurrent; i++ {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+
+				errs <- tm.Do(ctx, func(ctx context.Context) error {
+					if err := r.LockByUserId(ctx, lockUid); err != nil {
+						return err
+					}
+
+					existing, err := r.FindByUserId(ctx, lockUid)
+					if err != nil {
+						return err
+					}
+					if len(existing) >= limit {
+						return nil
+					}
+
+					return r.Create(ctx, newToken(fmt.Sprintf("01HD7Y3K8D6FDHMHTZ2GTLCK%02d", i), lockUid, "同時", now))
+				})
+			}(i)
+		}
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			require.NoError(t, err)
+		}
+
+		got, err := r.FindByUserId(ctx, lockUid)
+		require.NoError(t, err)
+		require.Len(t, got, limit)
+
+		// 別のユーザのロックとは待ち合わない(片方のトランザクションの中から、もう片方が取れる)
+		require.NoError(t, tm.Do(ctx, func(ctx context.Context) error {
+			if err := r.LockByUserId(ctx, lockUid); err != nil {
+				return err
+			}
+
+			done := make(chan error, 1)
+			go func() {
+				done <- NewTransactionManager(db).Do(context.Background(), func(ctx context.Context) error {
+					return r.LockByUserId(ctx, otherUid)
+				})
+			}()
+
+			select {
+			case err := <-done:
+				return err
+			case <-time.After(5 * time.Second):
+				return errors.New("別のユーザのロックを待ってしまった")
+			}
+		}))
+	})
+
+	t.Run("正常系_退会時の削除は本人の行だけを失効済みも含めて消す", func(t *testing.T) {
+		require.NoError(t, r.DeleteByUserId(ctx, uid))
+
+		var n int64
+		require.NoError(t, db.Model(&model.ApiToken{}).Where("user_id = ?", uid).Count(&n).Error)
+		require.Zero(t, n)
+		require.NoError(t, db.Model(&model.ApiToken{}).Where("user_id = ?", otherUid).Count(&n).Error)
+		require.Equal(t, int64(1), n)
+	})
+}
+
+// AI エージェント向け(MCP)の対戦の検索。持ち主の絞り込み・記録の中での並び順・絞り込みの条件・
+// 続きの位置は SQL の振る舞いなので、実 DB で確かめる。
+func TestIntegrationMcpMatchRepository(t *testing.T) {
+	db := setupIntegrationDB(
+		t, "match_tags", "match_pokemon_sprites", "games", "record_tags", "matches", "records", "tags", "deck_codes", "decks",
+		"unofficial_events", "tonamel_events", "official_events",
+	)
+
+	const (
+		uid      = "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+		otherUid = "CeQ0Oa9g9uRThL11lj4l45VAg8p1"
+	)
+
+	ctx := context.Background()
+	r := NewMcpMatch(db)
+
+	now := time.Now().Local().Truncate(time.Microsecond)
+	day := func(month time.Month, d int) time.Time {
+		return time.Date(2026, month, d, 0, 0, 0, 0, time.Local)
+	}
+	deleted := gorm.DeletedAt{Time: now, Valid: true}
+
+	require.NoError(t, db.Exec(
+		`INSERT INTO official_events (id, title, address, venue, date, type_name, league_title, shop_name) VALUES
+			(9101, 'シティリーグ シーズン2', '東京都', '会場A', '2026-12-05', 'シティリーグ', 'マスター', NULL)`,
+	).Error)
+	require.NoError(t, db.Create(&model.TonamelEvent{ID: "tnx01", Title: "オンライン大会", CreatedAt: now, UpdatedAt: now}).Error)
+
+	require.NoError(t, db.Create(&model.Deck{ID: "deck-x1", CreatedAt: now, UpdatedAt: now, UserId: uid, Name: "リザードン"}).Error)
+	require.NoError(t, db.Create(&model.DeckCode{ID: "dc-x1", CreatedAt: now, UpdatedAt: now, UserId: uid, DeckId: "deck-x1", Code: "aaaaaa-bbbbbb-cccccc"}).Error)
+
+	require.NoError(t, db.Create(&model.Tag{ID: "xtag-1", CreatedAt: now, UpdatedAt: now, UserId: uid, Name: "反省あり"}).Error)
+	require.NoError(t, db.Create(&model.Tag{ID: "xtag-other", CreatedAt: now, UpdatedAt: now, UserId: otherUid, Name: "他人のタグ"}).Error)
+	require.NoError(t, db.Create(&model.Tag{ID: "xtag-preset", CreatedAt: now, UpdatedAt: now, Name: "🥇 優勝", PresetFlg: true, PresetCategory: entity.TagPresetCategoryPlacement}).Error)
+
+	require.NoError(t, db.Exec(`INSERT INTO pokemon_sprites (id, name) VALUES ('mcp-it-0887', 'ドラパルト') ON CONFLICT (id) DO NOTHING`).Error)
+
+	record := func(id string, userId string, eventDate time.Time) *model.Record {
+		return &model.Record{ID: id, CreatedAt: now, UpdatedAt: now, UserId: userId, EventDate: eventDate, RegulationId: entity.RegulationIdStandard}
+	}
+	create := func(m *model.Record) {
+		t.Helper()
+		require.NoError(t, db.Create(m).Error)
+	}
+
+	// 本人の記録。並びは「対戦した日の新しい順、同じ日は記録の ID の新しい順、日付の無いものは最後」なので
+	// 記録の順は x2, x1, x3, x7, x8, x6, x4。
+	x1 := record("rec-x1", uid, day(12, 5))
+	x1.OfficialEventId, x1.DeckId, x1.DeckCodeId = 9101, "deck-x1", "dc-x1"
+	create(x1)
+	x2 := record("rec-x2", uid, day(12, 5)) // x1 と同じ日。成績の集計から外している
+	x2.IgnoreStatsFlg = true
+	create(x2)
+	x3 := record("rec-x3", uid, day(11, 20))
+	x3.TonamelEventId, x3.DeckId = "tnx01", "deck-x1"
+	create(x3)
+	create(record("rec-x4", uid, now))       // 下で対戦した日を NULL にする
+	x5 := record("rec-x5", uid, day(11, 10)) // 消した記録
+	x5.DeletedAt = deleted
+	create(x5)
+	create(record("rec-x6", uid, now)) // 下で対戦した日を NULL にする
+	create(record("rec-x7", uid, day(11, 15)))
+	create(record("rec-x8", uid, day(11, 12)))
+	require.NoError(t, db.Exec("UPDATE records SET event_date = NULL WHERE id IN ?", []string{"rec-x4", "rec-x6"}).Error)
+
+	// 他人の記録。本人の記録より新しい日付にして、紛れ込めば先頭に出るようにする
+	create(record("rec-o1", otherUid, day(12, 6)))
+
+	// 対戦。列: id, record_id, user_id, bo3, 予選, 決勝, 不戦勝, 勝ち, 引き分け, 相手, メモ, 並び, 削除
+	require.NoError(t, db.Exec(
+		`INSERT INTO matches (id, created_at, updated_at, record_id, user_id, bo3_flg, qualifying_round_flg, final_tournament_flg,
+		                      default_victory_flg, victory_flg, draw_flg, opponents_deck_info, memo, position, deleted_at) VALUES
+			-- rec-x1: 並びは position の順。他人が足した対戦と消した対戦は数えないので、x1e は 3 戦目
+			('mat-x1a', now(), now(), 'rec-x1', ?, true,  true,  false, false, true,  false, 'ドラパルトex', '後攻でも勝てた', 1, NULL),
+			('mat-x1b', now(), now(), 'rec-x1', ?, false, false, true,  false, false, false, 'サーナイトex', '', 2, NULL),
+			('mat-x1c', now(), now(), 'rec-x1', ?, false, false, false, false, true,  false, 'ドラパルトex', '他人が書いたメモ', 3, NULL),
+			('mat-x1d', now(), now(), 'rec-x1', ?, false, false, false, false, true,  false, 'ドラパルトex', '消した対戦', 4, now()),
+			('mat-x1e', now(), now(), 'rec-x1', ?, false, false, false, false, false, false, 'ドラパルトex(ネイティオ)', 'ベンチを狙われた', 5, NULL),
+			-- rec-x2: position がどちらも 0(並び順を持たない頃の対戦)。ID の順に数える。相手の表記が NULL の不戦勝と、% と _ を含む表記
+			('mat-x2a', now(), now(), 'rec-x2', ?, false, false, false, true,  true,  false, NULL, NULL, 0, NULL),
+			('mat-x2b', now(), now(), 'rec-x2', ?, true,  false, false, false, false, true,  '勝率100%_の人', '', 0, NULL),
+			-- rec-x3: 表記が英字
+			('mat-x3a', now(), now(), 'rec-x3', ?, false, false, false, false, false, false, 'Dragapult ex', '', 1, NULL),
+			-- 対戦した日の無い記録
+			('mat-x4a', now(), now(), 'rec-x4', ?, false, false, false, false, true,  false, 'サーナイトex', '', 1, NULL),
+			('mat-x4b', now(), now(), 'rec-x4', ?, false, false, false, false, false, false, 'サーナイトex', '', 2, NULL),
+			('mat-x6a', now(), now(), 'rec-x6', ?, false, false, false, false, true,  false, 'タケルライコex', '', 1, NULL),
+			-- rec-x7: 並び順(position)が ID の順と逆。x7b が 1 戦目、x7a が 2 戦目。
+			-- x7a は引き分け(勝ちと引き分けの両方を立てた行は matches_result_chk で保存できない)。
+			-- x7b は予選と決勝の両方が立っている(決勝として扱う)
+			('mat-x7a', now(), now(), 'rec-x7', ?, true,  false, false, false, false, true,  'テラパゴスex', '', 2, NULL),
+			('mat-x7b', now(), now(), 'rec-x7', ?, false, true,  true,  false, false, false, 'テラパゴスex', '', 1, NULL),
+			-- rec-x8: position がどれも 0 で、最初のゲームを作った順が ID の順と違う。get_record と同じく
+			-- 「最初のゲームを作った順、ゲームの無い対戦(x8b、不戦勝)は最後」に数えるので、x8c → x8a → x8b
+			('mat-x8a', now(), now(), 'rec-x8', ?, false, false, false, false, false, false, 'オーガポンex', '', 0, NULL),
+			('mat-x8b', now(), now(), 'rec-x8', ?, false, false, false, true,  true,  false, NULL, NULL, 0, NULL),
+			('mat-x8c', now(), now(), 'rec-x8', ?, false, false, false, false, true,  false, 'オーガポンex', '', 0, NULL),
+			-- 消した記録の対戦
+			('mat-x5a', now(), now(), 'rec-x5', ?, false, false, false, false, true,  false, 'ドラパルトex', '消した記録', 1, NULL),
+			-- 他人の記録の対戦と、本人が他人の記録へ足した対戦(どちらも保存時の検証が入る前を想定)
+			('mat-o1a', now(), now(), 'rec-o1', ?, false, false, false, false, true,  false, 'ドラパルトex', '他人のメモ', 1, NULL),
+			('mat-o1b', now(), now(), 'rec-o1', ?, false, false, false, false, true,  false, 'ドラパルトex', '他人の記録に足した', 2, NULL)`,
+		uid, uid, otherUid, uid, uid, uid, uid, uid, uid, uid, uid, uid, uid, uid, uid, uid, uid, otherUid, uid,
+	).Error)
+
+	// ゲーム。作った順に返る。消したゲームと他人が足したゲームは返らない。先攻後攻などが NULL のゲームも読める
+	require.NoError(t, db.Exec(
+		`INSERT INTO games (id, created_at, updated_at, deleted_at, match_id, user_id, go_first, winning_flg, your_prize_cards, opponents_prize_cards, memo) VALUES
+			('gam-x1a2', '2026-12-05 10:20:00', now(), NULL,  'mat-x1a', ?, false, false, 3, 6, '事故'),
+			('gam-x1a1', '2026-12-05 10:00:00', now(), NULL,  'mat-x1a', ?, true,  true,  6, 2, NULL),
+			('gam-x1a3', '2026-12-05 10:40:00', now(), now(), 'mat-x1a', ?, true,  true,  6, 4, '消したゲーム'),
+			('gam-x1a4', '2026-12-05 10:50:00', now(), NULL,  'mat-x1a', ?, true,  true,  6, 0, '他人が足したゲーム'),
+			('gam-x1b1', '2026-12-05 11:00:00', now(), NULL,  'mat-x1b', ?, NULL,  NULL,  NULL, NULL, NULL),
+			-- rec-x8: x8c のゲームのほうが先。x8a には、もっと前に作って消したゲームがある(並び順には数えない)
+			('gam-x8a1', '2026-11-12 12:00:00', now(), NULL,  'mat-x8a', ?, true,  false, 2, 6, NULL),
+			('gam-x8a0', '2026-11-12 09:00:00', now(), now(), 'mat-x8a', ?, true,  false, 0, 6, NULL),
+			('gam-x8c1', '2026-11-12 11:00:00', now(), NULL,  'mat-x8c', ?, false, true,  6, 3, NULL)`,
+		uid, uid, uid, otherUid, uid, uid, uid, uid,
+	).Error)
+
+	require.NoError(t, db.Exec(`INSERT INTO match_pokemon_sprites (match_id, position, pokemon_sprite_id) VALUES ('mat-x1a', 1, 'mcp-it-0887')`).Error)
+	require.NoError(t, db.Exec(
+		`INSERT INTO match_tags (match_id, tag_id, position) VALUES ('mat-x1a', 'xtag-1', 1), ('mat-x1a', 'xtag-other', 2), ('mat-x1a', 'xtag-preset', 3)`,
+	).Error)
+
+	find := func(filter entity.McpMatchFilter) []*entity.McpMatchHit {
+		t.Helper()
+
+		if filter.Limit == 0 {
+			filter.Limit = 100
+		}
+
+		got, _, err := r.FindByUserId(ctx, uid, &filter)
+		require.NoError(t, err)
+
+		return got
+	}
+	ids := func(hits []*entity.McpMatchHit) []string {
+		ret := []string{}
+		for _, hit := range hits {
+			ret = append(ret, hit.Match.ID)
+		}
+
+		return ret
+	}
+
+	all := []string{
+		"mat-x2a", "mat-x2b", "mat-x1a", "mat-x1b", "mat-x1e", "mat-x3a", "mat-x7b", "mat-x7a",
+		"mat-x8c", "mat-x8a", "mat-x8b", "mat-x6a", "mat-x4a", "mat-x4b",
+	}
+
+	t.Run("FindByUserId_正常系_本人の記録の本人の対戦だけを決まった順で返し記録の中の並び順を付ける", func(t *testing.T) {
+		got := find(entity.McpMatchFilter{})
+
+		// 他人が足した対戦(x1c)・消した対戦(x1d)・消した記録の対戦(x5a)・他人の記録の対戦(o1a・o1b)は出ない
+		require.Equal(t, all, ids(got))
+
+		orders := []int{}
+		for _, hit := range got {
+			orders = append(orders, hit.Order)
+		}
+		// 並び順は記録ごとに 1 から。出さない対戦を飛ばして数える(x1e は 3 戦目)。position が同じなら ID の順(x2a → x2b)。
+		// position が違えば ID の順ではなく position の順(x7b → x7a)。
+		// position が同じでゲームがあれば、最初のゲームを作った順(x8c → x8a)で、ゲームの無い対戦は最後(x8b)
+		require.Equal(t, []int{1, 2, 1, 2, 3, 1, 1, 2, 1, 2, 3, 1, 1, 2}, orders)
+	})
+
+	t.Run("FindByUserId_正常系_記録の中の並び順は画面が対戦を並べる順と同じ", func(t *testing.T) {
+		// 画面の記録の詳細は Match.FindByRecordId の順に対戦を並べる。AI に返す「何戦目か」が、利用者が
+		// 画面で見ている順(本人の対戦だけを 1 から数えたもの)と同じであることを、同じ DB で引き比べる。
+		got := find(entity.McpMatchFilter{})
+
+		orderById := map[string]int{}
+		for _, hit := range got {
+			orderById[hit.Match.ID] = hit.Order
+		}
+
+		matchRepository := NewMatch(db)
+
+		// rec-x2 は比べない。position が同じでゲームも無い対戦どうしの順は、画面の側では決まっていない
+		for _, recordId := range []string{"rec-x1", "rec-x3", "rec-x7", "rec-x8", "rec-x6", "rec-x4"} {
+			matches, err := matchRepository.FindByRecordId(ctx, recordId)
+			require.NoError(t, err, recordId)
+
+			order := 0
+			for _, match := range matches {
+				if match.UserId != uid {
+					continue
+				}
+
+				order++
+				require.Equal(t, order, orderById[match.ID], "%s の %s", recordId, match.ID)
+			}
+			require.Positive(t, order, recordId)
+		}
+	})
+
+	t.Run("FindByUserId_正常系_対戦に記録の情報とゲームとスプライトとタグを付けて返す", func(t *testing.T) {
+		got := find(entity.McpMatchFilter{OpponentDeck: "ドラパルトex", Result: string(entity.MatchResultWin)})
+		require.Equal(t, []string{"mat-x1a"}, ids(got))
+
+		hit := got[0]
+		require.Equal(t, "rec-x1", hit.Record.ID)
+		require.Equal(t, "2026-12-05", hit.Record.EventDate)
+		require.Equal(t, "シティリーグ シーズン2", hit.Record.Event.Title)
+		require.Equal(t, "リザードン", hit.Record.DeckName)
+		require.Equal(t, "aaaaaa-bbbbbb-cccccc", hit.Record.DeckCode)
+		require.False(t, hit.Record.IgnoreStatsFlg)
+
+		match := hit.Match
+		require.Equal(t, "ドラパルトex", match.OpponentsDeckInfo)
+		require.Equal(t, "後攻でも勝てた", match.Memo)
+		require.True(t, match.BO3Flg)
+		require.True(t, match.QualifyingRoundFlg)
+		require.Equal(t, entity.MatchResultWin, match.Result())
+		// 対戦相手を指す識別子と、対戦の側のデッキは引かない
+		require.Empty(t, match.OpponentsUserId)
+		require.Empty(t, match.DeckId)
+
+		// ゲームは作った順。消したゲームと他人が足したゲームは出ない
+		require.Len(t, match.Games, 2)
+		require.Equal(t, "gam-x1a1", match.Games[0].ID)
+		require.True(t, match.Games[0].GoFirst)
+		require.Equal(t, uint(6), match.Games[0].YourPrizeCards)
+		require.Equal(t, "", match.Games[0].Memo)
+		require.Equal(t, "gam-x1a2", match.Games[1].ID)
+		require.Equal(t, "事故", match.Games[1].Memo)
+
+		require.Len(t, match.PokemonSprites, 1)
+		require.Equal(t, "mcp-it-0887", match.PokemonSprites[0].ID)
+
+		// タグは本人のものとプリセットだけ
+		tagNames := []string{}
+		for _, tag := range match.Tags {
+			tagNames = append(tagNames, tag.Name)
+		}
+		require.Equal(t, []string{"反省あり", "🥇 優勝"}, tagNames)
+	})
+
+	t.Run("FindByUserId_正常系_値がNULLの列を持つ対戦とゲームも読める", func(t *testing.T) {
+		got := find(entity.McpMatchFilter{})
+
+		x2a := got[0]
+		require.Equal(t, "mat-x2a", x2a.Match.ID)
+		require.Equal(t, "", x2a.Match.OpponentsDeckInfo)
+		require.Equal(t, "", x2a.Match.Memo)
+		require.True(t, x2a.Match.DefaultVictoryFlg)
+		require.Empty(t, x2a.Match.Games)
+		require.Empty(t, x2a.Match.Tags)
+		require.True(t, x2a.Record.IgnoreStatsFlg)
+		require.Nil(t, x2a.Record.Event)
+		require.Empty(t, x2a.Record.DeckId)
+
+		x1b := got[3]
+		require.Equal(t, "mat-x1b", x1b.Match.ID)
+		require.Len(t, x1b.Match.Games, 1)
+		require.False(t, x1b.Match.Games[0].GoFirst)
+		require.Equal(t, uint(0), x1b.Match.Games[0].YourPrizeCards)
+
+		// 対戦した日の無い記録
+		require.Equal(t, "mat-x6a", got[11].Match.ID)
+		require.Equal(t, "", got[11].Record.EventDate)
+	})
+
+	t.Run("FindByUserId_正常系_条件で絞り込める", func(t *testing.T) {
+		tests := []struct {
+			name   string
+			filter entity.McpMatchFilter
+			want   []string
+		}{
+			{"相手のデッキは部分一致", entity.McpMatchFilter{OpponentDeck: "ドラパルト"}, []string{"mat-x1a", "mat-x1e"}},
+			{"相手のデッキは大文字と小文字を区別しない", entity.McpMatchFilter{OpponentDeck: "dragapult"}, []string{"mat-x3a"}},
+			{"相手のデッキの % は文字として探す", entity.McpMatchFilter{OpponentDeck: "%"}, []string{"mat-x2b"}},
+			{"相手のデッキの _ は文字として探す", entity.McpMatchFilter{OpponentDeck: "_"}, []string{"mat-x2b"}},
+			{"相手のデッキの \\ は文字として探す", entity.McpMatchFilter{OpponentDeck: `\`}, []string{}},
+			{"どれにも当たらない", entity.McpMatchFilter{OpponentDeck: "ミライドン"}, []string{}},
+			{"勝ち(不戦勝を含む)", entity.McpMatchFilter{Result: string(entity.MatchResultWin)}, []string{"mat-x2a", "mat-x1a", "mat-x8c", "mat-x8b", "mat-x6a", "mat-x4a"}},
+			{"負け", entity.McpMatchFilter{Result: string(entity.MatchResultLose)}, []string{"mat-x1b", "mat-x1e", "mat-x3a", "mat-x7b", "mat-x8a", "mat-x4b"}},
+			{"引き分け", entity.McpMatchFilter{Result: string(entity.MatchResultDraw)}, []string{"mat-x2b", "mat-x7a"}},
+			{"使用デッキ(記録のデッキで絞る)", entity.McpMatchFilter{DeckId: "deck-x1"}, []string{"mat-x1a", "mat-x1b", "mat-x1e", "mat-x3a"}},
+			{"他人のデッキの ID では何も出ない", entity.McpMatchFilter{DeckId: "deck-none"}, []string{}},
+			{"始まりの日(日付の無い記録は出ない)", entity.McpMatchFilter{From: "2026-12-05"}, []string{"mat-x2a", "mat-x2b", "mat-x1a", "mat-x1b", "mat-x1e"}},
+			{"終わりの日(日付の無い記録は出ない)", entity.McpMatchFilter{To: "2026-12-04"}, []string{"mat-x3a", "mat-x7b", "mat-x7a", "mat-x8c", "mat-x8a", "mat-x8b"}},
+			{"同じ日を始まりと終わりに", entity.McpMatchFilter{From: "2026-11-20", To: "2026-11-20"}, []string{"mat-x3a"}},
+			{"公式イベント", entity.McpMatchFilter{EventType: entity.McpEventTypeOfficial}, []string{"mat-x1a", "mat-x1b", "mat-x1e"}},
+			{"Tonamel", entity.McpMatchFilter{EventType: entity.McpEventTypeTonamel}, []string{"mat-x3a"}},
+			{"自由形式イベント", entity.McpMatchFilter{EventType: entity.McpEventTypeUnofficial}, []string{}},
+			// 予選と決勝の両方が立っている対戦(x7b)は決勝トーナメント。予選には出ない
+			{"決勝トーナメント", entity.McpMatchFilter{Stage: entity.McpMatchStageFinal}, []string{"mat-x1b", "mat-x7b"}},
+			{"予選", entity.McpMatchFilter{Stage: entity.McpMatchStageQualifying}, []string{"mat-x1a"}},
+			{"メモのある対戦(メモが NULL・空のものは出ない)", entity.McpMatchFilter{HasMemo: true}, []string{"mat-x1a", "mat-x1e"}},
+			{"条件の組み合わせ", entity.McpMatchFilter{OpponentDeck: "ドラパルト", Result: string(entity.MatchResultLose), HasMemo: true}, []string{"mat-x1e"}},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				require.Equal(t, tt.want, ids(find(tt.filter)))
+			})
+		}
+	})
+
+	t.Run("FindByUserId_正常系_絞り込んでも記録の中の並び順は変わらない", func(t *testing.T) {
+		got := find(entity.McpMatchFilter{Result: string(entity.MatchResultLose)})
+
+		require.Equal(t, []string{"mat-x1b", "mat-x1e", "mat-x3a", "mat-x7b", "mat-x8a", "mat-x4b"}, ids(got))
+		// 当たった対戦だけで番号を振り直さない(get_record の並び順と同じ番号のまま)
+		require.Equal(t, 2, got[0].Order)
+		require.Equal(t, 3, got[1].Order)
+		require.Equal(t, 1, got[3].Order)
+		require.Equal(t, 2, got[4].Order)
+		require.Equal(t, 2, got[5].Order)
+
+		// 記録の 2 戦目だけが当たっても、2 戦目のまま
+		got = find(entity.McpMatchFilter{Result: string(entity.MatchResultDraw)})
+		require.Equal(t, []string{"mat-x2b", "mat-x7a"}, ids(got))
+		require.Equal(t, 2, got[0].Order)
+		require.Equal(t, 2, got[1].Order)
+	})
+
+	t.Run("FindByUserId_正常系_続きの位置を辿ると全件が重複も欠けもなく揃う", func(t *testing.T) {
+		// 全件は 14 件。件数がちょうど割り切れる場合(7・14)と、全件より多い場合(15)も見る
+		for _, limit := range []int{1, 2, 3, 4, 7, 13, 14, 15} {
+			collected := []string{}
+			var cursor *entity.McpMatchCursor
+			pages := 0
+
+			for {
+				got, next, err := r.FindByUserId(ctx, uid, &entity.McpMatchFilter{Limit: limit, Cursor: cursor})
+				require.NoError(t, err)
+				require.LessOrEqual(t, len(got), limit, "limit=%d", limit)
+
+				collected = append(collected, ids(got)...)
+				pages++
+
+				if next == nil {
+					break
+				}
+
+				// 続きの位置は、返した最後の対戦を指す
+				last := got[len(got)-1]
+				require.Equal(t, &entity.McpMatchCursor{EventDate: last.Record.EventDate, RecordID: last.Record.ID, Order: last.Order}, next)
+
+				cursor = next
+				require.Less(t, pages, 20, "limit=%d", limit)
+			}
+
+			require.Equal(t, all, collected, "limit=%d", limit)
+			// 最後のページで「続きあり」と答えて、空のページをもう1回引かせることは無い
+			require.Equal(t, (len(all)+limit-1)/limit, pages, "limit=%d", limit)
+		}
+	})
+
+	t.Run("FindByUserId_正常系_記録を指定するとその記録の本人の対戦を1戦目から全件返す", func(t *testing.T) {
+		// get_record が使う。件数を指定しなければ切らず、続きの位置も返らない
+		got, next, err := r.FindByUserId(ctx, uid, &entity.McpMatchFilter{RecordId: "rec-x1"})
+
+		require.NoError(t, err)
+		require.Nil(t, next)
+		// 他人が足した対戦(x1c)と消した対戦(x1d)は出ない
+		require.Equal(t, []string{"mat-x1a", "mat-x1b", "mat-x1e"}, ids(got))
+		require.Equal(t, []int{1, 2, 3}, []int{got[0].Order, got[1].Order, got[2].Order})
+		// 他人が足したゲームと消したゲームは出ない。他人のタグも出ない
+		require.Len(t, got[0].Match.Games, 2)
+		require.Len(t, got[0].Match.Tags, 2)
+
+		// 番号は、記録をまたいで引いたときと同じ
+		orderById := map[string]int{}
+		for _, hit := range find(entity.McpMatchFilter{}) {
+			orderById[hit.Match.ID] = hit.Order
+		}
+		for _, recordId := range []string{"rec-x1", "rec-x2", "rec-x3", "rec-x7", "rec-x8", "rec-x6", "rec-x4"} {
+			hits, _, err := r.FindByUserId(ctx, uid, &entity.McpMatchFilter{RecordId: recordId})
+			require.NoError(t, err)
+			require.NotEmpty(t, hits, recordId)
+
+			for index, hit := range hits {
+				require.Equal(t, recordId, hit.Record.ID)
+				// 1戦目から順に並んで返る
+				require.Equal(t, index+1, hit.Order, "%s の %s", recordId, hit.Match.ID)
+				require.Equal(t, orderById[hit.Match.ID], hit.Order, "%s の %s", recordId, hit.Match.ID)
+			}
+		}
+
+		// 他人の記録・消した記録・無い記録を指定しても、何も返らない
+		for _, recordId := range []string{"rec-o1", "rec-x5", "rec-none"} {
+			hits, next, err := r.FindByUserId(ctx, uid, &entity.McpMatchFilter{RecordId: recordId})
+			require.NoError(t, err)
+			require.Empty(t, hits, recordId)
+			require.Nil(t, next)
+		}
+	})
+
+	t.Run("FindByUserId_正常系_絞り込みと続きの位置を併せて使える", func(t *testing.T) {
+		first := find(entity.McpMatchFilter{Result: string(entity.MatchResultLose), Limit: 2})
+		require.Equal(t, []string{"mat-x1b", "mat-x1e"}, ids(first))
+
+		last := first[len(first)-1]
+		rest := find(entity.McpMatchFilter{
+			Result: string(entity.MatchResultLose), Limit: 2,
+			Cursor: &entity.McpMatchCursor{EventDate: last.Record.EventDate, RecordID: last.Record.ID, Order: last.Order},
+		})
+		require.Equal(t, []string{"mat-x3a", "mat-x7b"}, ids(rest))
+
+		// 絞り込んだ結果がちょうど件数ぶんなら、続きは無い(負けは 6 件)
+		_, next, err := r.FindByUserId(ctx, uid, &entity.McpMatchFilter{Result: string(entity.MatchResultLose), Limit: 6})
+		require.NoError(t, err)
+		require.Nil(t, next)
+		_, next, err = r.FindByUserId(ctx, uid, &entity.McpMatchFilter{Result: string(entity.MatchResultLose), Limit: 5})
+		require.NoError(t, err)
+		require.Equal(t, &entity.McpMatchCursor{EventDate: "2026-11-12", RecordID: "rec-x8", Order: 2}, next)
+	})
+
+	t.Run("FindByUserId_正常系_ほかの利用者にはその人の記録のその人の対戦だけを返す", func(t *testing.T) {
+		got, _, err := r.FindByUserId(ctx, otherUid, &entity.McpMatchFilter{Limit: 100})
+
+		require.NoError(t, err)
+		// 本人(uid)が他人の記録へ足した対戦(o1b)も、他人が本人の記録へ足した対戦(x1c)も出ない
+		require.Equal(t, []string{"mat-o1a"}, ids(got))
+		require.Equal(t, 1, got[0].Order)
+	})
+
+	t.Run("FindByUserId_正常系_対戦の無い利用者には空のスライスを返す", func(t *testing.T) {
+		got, next, err := r.FindByUserId(ctx, "nobody", &entity.McpMatchFilter{Limit: 100})
+
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		require.Empty(t, got)
+		require.Nil(t, next)
+	})
+}
+
+// AI エージェント向け(MCP)の記録読み取り。JOIN の条件(本人のものだけ繋ぐ・消したものは繋がない)と
+// 並び・続きの位置は SQL の振る舞いなので、実 DB で確かめる。
+func TestIntegrationMcpRecordRepository(t *testing.T) {
+	db := setupIntegrationDB(
+		t, "record_tags", "matches", "records", "tags", "deck_codes", "decks",
+		"unofficial_events", "tonamel_events", "official_events",
+	)
+
+	const (
+		uid      = "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+		otherUid = "CeQ0Oa9g9uRThL11lj4l45VAg8p1"
+	)
+
+	ctx := context.Background()
+	r := NewMcpRecord(db)
+
+	now := time.Now().Local().Truncate(time.Microsecond)
+	day := func(month time.Month, d int) time.Time {
+		return time.Date(2026, month, d, 0, 0, 0, 0, time.Local)
+	}
+	deleted := gorm.DeletedAt{Time: now, Valid: true}
+
+	// 公式イベント。店舗名の無いもの(シティリーグ)と、あるもの(ジムバトル)
+	require.NoError(t, db.Exec(
+		`INSERT INTO official_events (id, title, address, venue, date, type_name, league_title, shop_name) VALUES
+			(9001, 'シティリーグ シーズン1', '東京都', '会場A', '2026-12-05', 'シティリーグ', 'マスター', NULL),
+			(9002, 'ジムバトル', '大阪府', '会場B', '2026-12-05', 'ジムバトル', NULL, 'ショップB')`,
+	).Error)
+	require.NoError(t, db.Create(&model.TonamelEvent{ID: "tnm01", Title: "オンライン大会", CreatedAt: now, UpdatedAt: now}).Error)
+
+	// 自由形式イベント: 本人のもの・本人が消したもの・他人のもの
+	require.NoError(t, db.Create(&model.UnofficialEvent{ID: "ue-m1", CreatedAt: now, UpdatedAt: now, UserId: uid, Title: "自主大会", Date: day(12, 1)}).Error)
+	require.NoError(t, db.Create(&model.UnofficialEvent{ID: "ue-m-del", CreatedAt: now, UpdatedAt: now, DeletedAt: deleted, UserId: uid, Title: "消した自主大会", Date: day(10, 25)}).Error)
+	require.NoError(t, db.Create(&model.UnofficialEvent{ID: "ue-m-other", CreatedAt: now, UpdatedAt: now, UserId: otherUid, Title: "他人の自主大会", Date: day(11, 10)}).Error)
+
+	// デッキ: 本人のもの・本人が消したもの・他人のもの
+	require.NoError(t, db.Create(&model.Deck{ID: "deck-m1", CreatedAt: now, UpdatedAt: now, UserId: uid, Name: "リザードン"}).Error)
+	require.NoError(t, db.Create(&model.Deck{ID: "deck-m-del", CreatedAt: now, UpdatedAt: now, DeletedAt: deleted, UserId: uid, Name: "消したデッキ"}).Error)
+	require.NoError(t, db.Create(&model.Deck{ID: "deck-m-other", CreatedAt: now, UpdatedAt: now, UserId: otherUid, Name: "他人のデッキ"}).Error)
+
+	// デッキコード: 本人のデッキのもの・消したもの・他人のデッキのもの
+	require.NoError(t, db.Create(&model.DeckCode{ID: "dc-m1", CreatedAt: now, UpdatedAt: now, UserId: uid, DeckId: "deck-m1", Code: "aaaaaa-bbbbbb-cccccc"}).Error)
+	require.NoError(t, db.Create(&model.DeckCode{ID: "dc-m-del", CreatedAt: now, UpdatedAt: now, DeletedAt: deleted, UserId: uid, DeckId: "deck-m1", Code: "dddddd-eeeeee-ffffff"}).Error)
+	require.NoError(t, db.Create(&model.DeckCode{ID: "dc-m-other", CreatedAt: now, UpdatedAt: now, UserId: otherUid, DeckId: "deck-m-other", Code: "xxxxxx-yyyyyy-zzzzzz"}).Error)
+
+	// タグ: 本人のもの2つと、本人が消したもの
+	require.NoError(t, db.Create(&model.Tag{ID: "mtag-1", CreatedAt: now, UpdatedAt: now, UserId: uid, Name: "調整中"}).Error)
+	require.NoError(t, db.Create(&model.Tag{ID: "mtag-2", CreatedAt: now, UpdatedAt: now, UserId: uid, Name: "本番"}).Error)
+	require.NoError(t, db.Create(&model.Tag{ID: "mtag-del", CreatedAt: now, UpdatedAt: now, DeletedAt: deleted, UserId: uid, Name: "消したタグ"}).Error)
+	// 他人が作ったタグと、運営が用意したプリセットのタグ
+	require.NoError(t, db.Create(&model.Tag{ID: "mtag-other", CreatedAt: now, UpdatedAt: now, UserId: otherUid, Name: "他人のタグ"}).Error)
+	require.NoError(t, db.Create(&model.Tag{ID: "mtag-preset", CreatedAt: now, UpdatedAt: now, Name: "🥇 優勝", PresetFlg: true, PresetCategory: entity.TagPresetCategoryPlacement}).Error)
+
+	record := func(id string, userId string, eventDate time.Time) *model.Record {
+		return &model.Record{ID: id, CreatedAt: now, UpdatedAt: now, UserId: userId, EventDate: eventDate, RegulationId: entity.RegulationIdStandard}
+	}
+	create := func(m *model.Record) {
+		t.Helper()
+		require.NoError(t, db.Create(m).Error)
+	}
+
+	// 本人の記録。並びは「対戦した日の新しい順、同じ日は ID の新しい順、日付の無いものは最後」なので
+	// 期待する順は m02, m01, m03, m04, m05, m06, m10, m11, m12, m08, m07。
+	m01 := record("rec-m01", uid, day(12, 5))
+	m01.OfficialEventId, m01.DeckId, m01.DeckCodeId, m01.Memo = 9001, "deck-m1", "dc-m1", "先攻を取れた"
+	create(m01)
+	m02 := record("rec-m02", uid, day(12, 5)) // m01 と同じ日
+	m02.OfficialEventId = 9002
+	create(m02)
+	m03 := record("rec-m03", uid, day(12, 3))
+	m03.TonamelEventId = "tnm01"
+	create(m03)
+	m04 := record("rec-m04", uid, day(12, 1))
+	m04.UnofficialEventId, m04.RegulationId, m04.IgnoreStatsFlg = "ue-m1", entity.RegulationIdHallOfFame, true
+	create(m04)
+	m05 := record("rec-m05", uid, day(11, 20)) // 消したデッキを指す
+	m05.DeckId = "deck-m-del"
+	create(m05)
+	m06 := record("rec-m06", uid, day(11, 10)) // 他人の自由形式イベント・デッキ・デッキコードを指す
+	m06.UnofficialEventId, m06.DeckId, m06.DeckCodeId = "ue-m-other", "deck-m-other", "dc-m-other"
+	create(m06)
+	create(record("rec-m07", uid, now))       // 下で対戦した日を NULL にする
+	create(record("rec-m08", uid, now))       // 同上
+	m09 := record("rec-m09", uid, day(11, 5)) // 消した記録
+	m09.DeletedAt = deleted
+	create(m09)
+	m10 := record("rec-m10", uid, day(11, 1)) // 消したデッキコードを指す
+	m10.DeckId, m10.DeckCodeId = "deck-m1", "dc-m-del"
+	create(m10)
+	m11 := record("rec-m11", uid, day(10, 30)) // デッキは本人のものだが、デッキコードは他人のデッキのもの
+	m11.DeckId, m11.DeckCodeId = "deck-m1", "dc-m-other"
+	create(m11)
+	m12 := record("rec-m12", uid, day(10, 25)) // 消した自由形式イベントを指す
+	m12.UnofficialEventId = "ue-m-del"
+	create(m12)
+	require.NoError(t, db.Exec("UPDATE records SET event_date = NULL WHERE id IN ?", []string{"rec-m07", "rec-m08"}).Error)
+
+	// 他人の記録。本人の記録より新しい日付にして、紛れ込めば先頭に出るようにする
+	o01 := record("rec-o01", otherUid, day(12, 6))
+	o01.DeckId, o01.DeckCodeId, o01.Memo = "deck-m-other", "dc-m-other", "他人のメモ"
+	create(o01)
+
+	// 付与した順は mtag-2, mtag-1。消したタグは返らない。
+	// 他人のタグ(保存時の検証が入る前に付けられたものを想定)は返さず、プリセットは返す
+	require.NoError(t, db.Exec(
+		`INSERT INTO record_tags (record_id, tag_id, position) VALUES
+			('rec-m01', 'mtag-2', 1), ('rec-m01', 'mtag-1', 2), ('rec-m01', 'mtag-del', 3),
+			('rec-m01', 'mtag-other', 4), ('rec-m01', 'mtag-preset', 5), ('rec-o01', 'mtag-1', 1)`,
+	).Error)
+
+	wantOrder := []string{
+		"rec-m02", "rec-m01", "rec-m03", "rec-m04", "rec-m05", "rec-m06",
+		"rec-m10", "rec-m11", "rec-m12", "rec-m08", "rec-m07",
+	}
+
+	ids := func(records []*entity.McpRecord) []string {
+		ret := make([]string, 0, len(records))
+		for _, record := range records {
+			ret = append(ret, record.ID)
+		}
+		return ret
+	}
+	find := func(filter entity.McpRecordFilter) []*entity.McpRecord {
+		t.Helper()
+		if filter.Limit == 0 {
+			filter.Limit = 50
+		}
+		got, err := r.FindByUserId(ctx, uid, &filter)
+		require.NoError(t, err)
+		return got
+	}
+	byId := func(records []*entity.McpRecord, id string) *entity.McpRecord {
+		t.Helper()
+		for _, record := range records {
+			if record.ID == id {
+				return record
+			}
+		}
+		require.Failf(t, "記録が見つからない", "id=%s", id)
+		return nil
+	}
+
+	t.Run("正常系_本人の消していない記録だけを決まった順で返す", func(t *testing.T) {
+		got := find(entity.McpRecordFilter{})
+
+		// 他人の記録(rec-o01)と消した記録(rec-m09)は含まれない
+		require.Equal(t, wantOrder, ids(got))
+	})
+
+	t.Run("正常系_公式イベントとデッキとタグの名前が載り日付はずれない", func(t *testing.T) {
+		got := byId(find(entity.McpRecordFilter{}), "rec-m01")
+
+		// 接続のタイムゾーンは Asia/Tokyo。DATE を時刻つきで扱うと前日(12/04)になる
+		require.Equal(t, "2026-12-05", got.EventDate)
+		require.True(t, now.Equal(got.CreatedAt))
+		// 店舗名が無いので開催場所は会場
+		require.Equal(t, &entity.McpRecordEvent{
+			Type: entity.McpEventTypeOfficial, Title: "シティリーグ シーズン1", Category: "シティリーグ", League: "マスター", Place: "会場A",
+		}, got.Event)
+		require.Equal(t, "deck-m1", got.DeckId)
+		require.Equal(t, "リザードン", got.DeckName)
+		require.Equal(t, "dc-m1", got.DeckCodeId)
+		require.Equal(t, "aaaaaa-bbbbbb-cccccc", got.DeckCode)
+		require.Equal(t, "スタンダード", got.Regulation)
+		require.Equal(t, "先攻を取れた", got.Memo)
+		require.False(t, got.IgnoreStatsFlg)
+		// 付与した順。消したタグと他人のタグは出ず、プリセットは出る
+		require.Equal(t, []string{"本番", "調整中", "🥇 優勝"}, got.Tags)
+	})
+
+	t.Run("正常系_イベントの種類ごとに名前が載る", func(t *testing.T) {
+		got := find(entity.McpRecordFilter{})
+
+		// 店舗名があれば開催場所は店舗名
+		require.Equal(t, &entity.McpRecordEvent{
+			Type: entity.McpEventTypeOfficial, Title: "ジムバトル", Category: "ジムバトル", Place: "ショップB",
+		}, byId(got, "rec-m02").Event)
+		require.Equal(t, &entity.McpRecordEvent{Type: entity.McpEventTypeTonamel, Title: "オンライン大会"}, byId(got, "rec-m03").Event)
+
+		m04 := byId(got, "rec-m04")
+		require.Equal(t, &entity.McpRecordEvent{Type: entity.McpEventTypeUnofficial, Title: "自主大会"}, m04.Event)
+		require.Equal(t, "殿堂", m04.Regulation)
+		require.True(t, m04.IgnoreStatsFlg)
+
+		// イベントに紐づかない記録
+		require.Nil(t, byId(got, "rec-m05").Event)
+		// 対戦した日の無い記録
+		require.Empty(t, byId(got, "rec-m07").EventDate)
+	})
+
+	t.Run("正常系_他人のものや消したものの名前は載せない", func(t *testing.T) {
+		got := find(entity.McpRecordFilter{})
+
+		// 消したデッキ
+		m05 := byId(got, "rec-m05")
+		require.Empty(t, m05.DeckId)
+		require.Empty(t, m05.DeckName)
+
+		// 他人の自由形式イベント・デッキ・デッキコード。種類だけは記録自身の列から分かる
+		m06 := byId(got, "rec-m06")
+		require.Equal(t, &entity.McpRecordEvent{Type: entity.McpEventTypeUnofficial}, m06.Event)
+		require.Empty(t, m06.DeckId)
+		require.Empty(t, m06.DeckName)
+		require.Empty(t, m06.DeckCodeId)
+		require.Empty(t, m06.DeckCode)
+
+		// 消したデッキコード。デッキの名前は載る
+		m10 := byId(got, "rec-m10")
+		require.Equal(t, "リザードン", m10.DeckName)
+		require.Empty(t, m10.DeckCodeId)
+		require.Empty(t, m10.DeckCode)
+
+		// 本人のデッキに、他人のデッキのデッキコードが付いている記録
+		m11 := byId(got, "rec-m11")
+		require.Equal(t, "リザードン", m11.DeckName)
+		require.Empty(t, m11.DeckCodeId)
+		require.Empty(t, m11.DeckCode)
+
+		// 消した自由形式イベント
+		require.Equal(t, &entity.McpRecordEvent{Type: entity.McpEventTypeUnofficial}, byId(got, "rec-m12").Event)
+	})
+
+	t.Run("正常系_期間は両端を含み日付の無い記録は外れる", func(t *testing.T) {
+		require.Equal(t, []string{"rec-m03", "rec-m04"}, ids(find(entity.McpRecordFilter{From: "2026-12-01", To: "2026-12-03"})))
+		require.Equal(t, []string{"rec-m02", "rec-m01"}, ids(find(entity.McpRecordFilter{From: "2026-12-05"})))
+		require.Equal(t, []string{"rec-m11", "rec-m12"}, ids(find(entity.McpRecordFilter{To: "2026-10-30"})))
+		require.Empty(t, find(entity.McpRecordFilter{From: "2027-01-01"}))
+	})
+
+	t.Run("正常系_デッキとイベントの種類で絞れる", func(t *testing.T) {
+		require.Equal(t, []string{"rec-m01", "rec-m10", "rec-m11"}, ids(find(entity.McpRecordFilter{DeckId: "deck-m1"})))
+		require.Equal(t, []string{"rec-m02", "rec-m01"}, ids(find(entity.McpRecordFilter{EventType: entity.McpEventTypeOfficial})))
+		require.Equal(t, []string{"rec-m03"}, ids(find(entity.McpRecordFilter{EventType: entity.McpEventTypeTonamel})))
+		require.Equal(t, []string{"rec-m04", "rec-m06", "rec-m12"}, ids(find(entity.McpRecordFilter{EventType: entity.McpEventTypeUnofficial})))
+		require.Equal(t, []string{"rec-m01"}, ids(find(entity.McpRecordFilter{
+			DeckId: "deck-m1", EventType: entity.McpEventTypeOfficial, From: "2026-12-01", To: "2026-12-31",
+		})))
+
+		// 他人のデッキの ID で絞っても、返るのは本人の記録だけ(他人の rec-o01 は出ない)
+		require.Equal(t, []string{"rec-m06"}, ids(find(entity.McpRecordFilter{DeckId: "deck-m-other"})))
+	})
+
+	t.Run("正常系_続きの位置で1件も飛ばさず重ならずに最後まで辿れる", func(t *testing.T) {
+		// 1件ずつだと「同じ日の途中」と「日付のある記録から無い記録への境目」を必ず踏む
+		for _, limit := range []int{1, 2, 3, 4, 50} {
+			var walked []string
+			var cursor *entity.McpRecordCursor
+
+			for page := 0; page < 20; page++ {
+				got := find(entity.McpRecordFilter{Limit: limit, Cursor: cursor})
+				if len(got) == 0 {
+					break
+				}
+				require.LessOrEqual(t, len(got), limit)
+
+				walked = append(walked, ids(got)...)
+				last := got[len(got)-1]
+				cursor = &entity.McpRecordCursor{EventDate: last.EventDate, ID: last.ID}
+			}
+
+			require.Equal(t, wantOrder, walked, "limit=%d", limit)
+		}
+	})
+
+	t.Run("正常系_続きの位置は絞り込みと組み合わせても本人の記録だけを返す", func(t *testing.T) {
+		got := find(entity.McpRecordFilter{
+			EventType: entity.McpEventTypeUnofficial,
+			Cursor:    &entity.McpRecordCursor{EventDate: "2026-12-01", ID: "rec-m04"},
+		})
+		require.Equal(t, []string{"rec-m06", "rec-m12"}, ids(got))
+
+		// 他人の記録より新しい位置から辿っても、他人の記録は出ない
+		got = find(entity.McpRecordFilter{Cursor: &entity.McpRecordCursor{EventDate: "2026-12-31", ID: "zzz"}})
+		require.Equal(t, wantOrder, ids(got))
+	})
+
+	t.Run("正常系_他人として引けばその人の記録だけが返る", func(t *testing.T) {
+		got, err := r.FindByUserId(ctx, otherUid, &entity.McpRecordFilter{Limit: 50})
+
+		require.NoError(t, err)
+		require.Equal(t, []string{"rec-o01"}, ids(got))
+		require.Equal(t, "他人のデッキ", got[0].DeckName)
+		require.Equal(t, "xxxxxx-yyyyyy-zzzzzz", got[0].DeckCode)
+		// その人から見れば、uid のタグ(mtag-1)は他人のタグなので出ない
+		require.Empty(t, got[0].Tags)
+	})
+
+	t.Run("FindByIdAndUserId_正常系_本人のデッキに他人が足したバージョンのデッキコードは返さない", func(t *testing.T) {
+		// バージョンを足せるのはデッキの持ち主だけ(保存時に検証している)が、それ以前のデータへの備え。
+		// デッキの一覧・詳細(McpDeck)も同じく、持ち主が作ったバージョンだけを返す。
+		foreign := &model.DeckCode{ID: "dc-m-foreign", CreatedAt: now, UpdatedAt: now, UserId: otherUid, DeckId: "deck-m1", Code: "111111-222222-333333"}
+		require.NoError(t, db.Create(foreign).Error)
+		rec := record("rec-m99", uid, day(9, 1))
+		rec.DeckId, rec.DeckCodeId = "deck-m1", "dc-m-foreign"
+		create(rec)
+		// 他のテストと、このテストのデータの上に足す確認用のデータに影響しないよう、ここで消す
+		t.Cleanup(func() {
+			require.NoError(t, db.Unscoped().Delete(&model.Record{}, "id = ?", "rec-m99").Error)
+			require.NoError(t, db.Unscoped().Delete(&model.DeckCode{}, "id = ?", "dc-m-foreign").Error)
+		})
+
+		got, err := r.FindByIdAndUserId(ctx, "rec-m99", uid)
+
+		require.NoError(t, err)
+		require.Equal(t, "リザードン", got.DeckName)
+		require.Empty(t, got.DeckCodeId)
+		require.Empty(t, got.DeckCode)
+	})
+
+	t.Run("FindByIdAndUserId_正常系_本人の記録を名前つきで返す", func(t *testing.T) {
+		got, err := r.FindByIdAndUserId(ctx, "rec-m01", uid)
+
+		require.NoError(t, err)
+		require.Equal(t, "rec-m01", got.ID)
+		require.Equal(t, "2026-12-05", got.EventDate)
+		require.Equal(t, "シティリーグ シーズン1", got.Event.Title)
+		require.Equal(t, "リザードン", got.DeckName)
+		require.Equal(t, []string{"本番", "調整中", "🥇 優勝"}, got.Tags)
+	})
+
+	t.Run("FindByIdAndUserId_異常系_他人の記録と消した記録と無い記録は区別なく見つからない", func(t *testing.T) {
+		for _, id := range []string{"rec-o01", "rec-m09", "rec-none"} {
+			got, err := r.FindByIdAndUserId(ctx, id, uid)
+
+			require.ErrorIs(t, err, apperror.ErrRecordNotFound, id)
+			require.Nil(t, got, id)
+		}
 	})
 }
 
@@ -3351,4 +4342,212 @@ func TestIntegrationUnofficialEventIsReferencedByPublicRecord(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, got, id)
 	}
+}
+
+func TestIntegrationMcpDeckRepository(t *testing.T) {
+	db := setupIntegrationDB(
+		t, "deck_code_pokemon_sprites", "deck_pokemon_sprites", "deck_code_tags", "deck_tags",
+		"record_tags", "matches", "records", "tags", "deck_codes", "decks",
+	)
+
+	const (
+		uid      = "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+		otherUid = "CeQ0Oa9g9uRThL11lj4l45VAg8p1"
+	)
+
+	ctx := context.Background()
+	r := NewMcpDeck(db)
+
+	now := time.Now().Local().Truncate(time.Microsecond)
+	at := func(month time.Month, day int, hour int, minute int) time.Time {
+		return time.Date(2026, month, day, hour, minute, 0, 0, time.Local)
+	}
+	deleted := gorm.DeletedAt{Time: now, Valid: true}
+	archived := sql.NullTime{Time: now, Valid: true}
+
+	require.NoError(t, db.Exec(
+		`INSERT INTO pokemon_sprites (id, name) VALUES ('0006', 'リザードン'), ('0025', 'ピカチュウ'), ('0150', 'ミュウツー')
+		 ON CONFLICT (id) DO NOTHING`,
+	).Error)
+
+	// 本人のデッキ。並びは ID の降順なので、期待する順は d5, d4, d2(アーカイブ済み), d1。
+	// d1 は日本時間の 0 時台に作ったもの(UTC へ直すと前日になる)
+	require.NoError(t, db.Create(&model.Deck{ID: "deck-d1", CreatedAt: at(10, 2, 0, 30), UpdatedAt: now, UserId: uid, Name: "リザードン"}).Error)
+	require.NoError(t, db.Create(&model.Deck{ID: "deck-d2", CreatedAt: at(10, 10, 12, 0), UpdatedAt: now, ArchivedAt: archived, UserId: uid, Name: "前の環境のデッキ"}).Error)
+	require.NoError(t, db.Create(&model.Deck{ID: "deck-d3", CreatedAt: at(10, 20, 12, 0), UpdatedAt: now, DeletedAt: deleted, UserId: uid, Name: "消したデッキ"}).Error)
+	require.NoError(t, db.Create(&model.Deck{ID: "deck-d4", CreatedAt: at(11, 1, 23, 30), UpdatedAt: now, UserId: uid, Name: "コードの無いデッキ"}).Error)
+	require.NoError(t, db.Create(&model.Deck{ID: "deck-d5", CreatedAt: at(12, 1, 12, 0), UpdatedAt: now, UserId: uid, Name: "何も付いていないデッキ"}).Error)
+	// 他人のデッキ。本人のどのデッキより新しい ID にして、紛れ込めば先頭に出るようにする
+	require.NoError(t, db.Create(&model.Deck{ID: "deck-d9", CreatedAt: at(12, 5, 12, 0), UpdatedAt: now, UserId: otherUid, Name: "他人のデッキ"}).Error)
+
+	// d1 のバージョン: 古いもの・新しいもの・消したもの・他人が足したもの(保存時の検証が入る前を想定)。
+	// 消したものと他人のものは、本人の最新(dc-d1b)より新しい日時にしてある
+	require.NoError(t, db.Create(&model.DeckCode{ID: "dc-d1a", CreatedAt: at(10, 2, 0, 30), UpdatedAt: now, UserId: uid, DeckId: "deck-d1", Code: "aaaaaa-aaaaaa-aaaaaa", Memo: "最初の形"}).Error)
+	require.NoError(t, db.Create(&model.DeckCode{ID: "dc-d1b", CreatedAt: at(11, 15, 0, 10), UpdatedAt: now, UserId: uid, DeckId: "deck-d1", Code: "bbbbbb-bbbbbb-bbbbbb", Memo: "ボスの指令を3枚に"}).Error)
+	require.NoError(t, db.Create(&model.DeckCode{ID: "dc-d1c", CreatedAt: at(11, 20, 12, 0), UpdatedAt: now, DeletedAt: deleted, UserId: uid, DeckId: "deck-d1", Code: "cccccc-cccccc-cccccc", Memo: "消したバージョン"}).Error)
+	require.NoError(t, db.Create(&model.DeckCode{ID: "dc-d1x", CreatedAt: at(11, 25, 12, 0), UpdatedAt: now, UserId: otherUid, DeckId: "deck-d1", Code: "xxxxxx-xxxxxx-xxxxxx", Memo: "他人が書いたメモ"}).Error)
+	// d4 のバージョンはコードもメモも NULL
+	require.NoError(t, db.Create(&model.DeckCode{ID: "dc-d4a", CreatedAt: at(11, 1, 23, 30), UpdatedAt: now, UserId: uid, DeckId: "deck-d4"}).Error)
+	require.NoError(t, db.Exec("UPDATE deck_codes SET code = NULL, memo = NULL WHERE id = 'dc-d4a'").Error)
+	require.NoError(t, db.Create(&model.DeckCode{ID: "dc-d9a", CreatedAt: at(12, 5, 12, 0), UpdatedAt: now, UserId: otherUid, DeckId: "deck-d9", Code: "yyyyyy-yyyyyy-yyyyyy"}).Error)
+
+	require.NoError(t, db.Create(&model.Tag{ID: "dtag-1", CreatedAt: now, UpdatedAt: now, UserId: uid, Name: "大会用"}).Error)
+	require.NoError(t, db.Create(&model.Tag{ID: "dtag-2", CreatedAt: now, UpdatedAt: now, UserId: uid, Name: "調整中"}).Error)
+	require.NoError(t, db.Create(&model.Tag{ID: "dtag-del", CreatedAt: now, UpdatedAt: now, DeletedAt: deleted, UserId: uid, Name: "消したタグ"}).Error)
+	require.NoError(t, db.Create(&model.Tag{ID: "dtag-other", CreatedAt: now, UpdatedAt: now, UserId: otherUid, Name: "他人のタグ"}).Error)
+	require.NoError(t, db.Create(&model.Tag{ID: "dtag-preset", CreatedAt: now, UpdatedAt: now, Name: "ACE SPEC", PresetFlg: true, PresetCategory: entity.TagPresetCategoryAceSpec}).Error)
+
+	// 付与した順は dtag-2, dtag-1。消したタグと他人のタグは返さず、プリセットは返す
+	require.NoError(t, db.Exec(
+		`INSERT INTO deck_tags (deck_id, tag_id, position) VALUES
+			('deck-d1', 'dtag-2', 1), ('deck-d1', 'dtag-1', 2), ('deck-d1', 'dtag-del', 3),
+			('deck-d1', 'dtag-other', 4), ('deck-d1', 'dtag-preset', 5), ('deck-d9', 'dtag-1', 1)`,
+	).Error)
+	require.NoError(t, db.Exec(
+		`INSERT INTO deck_code_tags (deck_code_id, tag_id, position) VALUES
+			('dc-d1b', 'dtag-1', 1), ('dc-d1b', 'dtag-other', 2), ('dc-d1a', 'dtag-preset', 1), ('dc-d1x', 'dtag-2', 1)`,
+	).Error)
+	require.NoError(t, db.Exec(
+		`INSERT INTO deck_pokemon_sprites (deck_id, position, pokemon_sprite_id) VALUES
+			('deck-d1', 2, '0025'), ('deck-d1', 1, '0006'), ('deck-d2', 1, '0150'), ('deck-d9', 1, '0150')`,
+	).Error)
+	require.NoError(t, db.Exec(
+		`INSERT INTO deck_code_pokemon_sprites (deck_code_id, position, pokemon_sprite_id) VALUES
+			('dc-d1b', 1, '0006'), ('dc-d1b', 2, '0150'), ('dc-d1x', 1, '0025')`,
+	).Error)
+
+	ids := func(decks []*entity.McpDeck) []string {
+		ret := make([]string, 0, len(decks))
+		for _, deck := range decks {
+			ret = append(ret, deck.ID)
+		}
+		return ret
+	}
+	find := func(userId string, filter entity.McpDeckFilter) []*entity.McpDeck {
+		t.Helper()
+		decks, err := r.FindByUserId(ctx, userId, &filter)
+		require.NoError(t, err)
+		return decks
+	}
+
+	t.Run("正常系_本人のデッキだけを新しい順に返しアーカイブ済みは指定したときだけ含める", func(t *testing.T) {
+		// 消したデッキ(d3)と他人のデッキ(d9)は、どちらの指定でも出ない
+		require.Equal(t, []string{"deck-d5", "deck-d4", "deck-d1"}, ids(find(uid, entity.McpDeckFilter{Limit: 50})))
+		require.Equal(t, []string{"deck-d5", "deck-d4", "deck-d2", "deck-d1"}, ids(find(uid, entity.McpDeckFilter{IncludeArchived: true, Limit: 50})))
+		require.Equal(t, []string{"deck-d9"}, ids(find(otherUid, entity.McpDeckFilter{IncludeArchived: true, Limit: 50})))
+		require.Empty(t, find("nobody", entity.McpDeckFilter{IncludeArchived: true, Limit: 50}))
+	})
+
+	t.Run("正常系_作成日は日本時間の暦日で最新のコードとタグとスプライトが付く", func(t *testing.T) {
+		decks := find(uid, entity.McpDeckFilter{IncludeArchived: true, Limit: 50})
+
+		d5, d4, d2, d1 := decks[0], decks[1], decks[2], decks[3]
+
+		require.Equal(t, &entity.McpDeck{
+			ID: "deck-d1", Name: "リザードン",
+			// 日本時間の 10/2 0:30 に作ったデッキ。UTC へ直して 10/1 にならないこと
+			CreatedOn: "2026-10-02",
+			// 本人が作った・消していないバージョンの中でいちばん新しいもの。消したもの(dc-d1c)と
+			// 他人が足したもの(dc-d1x)のほうが新しいが、選ばない
+			LatestDeckCode:   "bbbbbb-bbbbbb-bbbbbb",
+			Tags:             []string{"調整中", "大会用", "ACE SPEC"},
+			PokemonSpriteIds: []string{"0006", "0025"},
+			PokemonNames:     []string{},
+		}, d1)
+
+		require.True(t, d2.Archived)
+		require.Equal(t, []string{"0150"}, d2.PokemonSpriteIds)
+
+		// 23:30 に作ったデッキは翌日にならない。コードが NULL のバージョンしか無ければ空文字
+		require.Equal(t, "2026-11-01", d4.CreatedOn)
+		require.Empty(t, d4.LatestDeckCode)
+
+		require.False(t, d5.Archived)
+		require.Empty(t, d5.LatestDeckCode)
+		require.Equal(t, []string{}, d5.Tags)
+		require.Equal(t, []string{}, d5.PokemonSpriteIds)
+	})
+
+	t.Run("正常系_続きの位置を辿ると全件が重複も欠けもなく同じ順で揃う", func(t *testing.T) {
+		want := []string{"deck-d5", "deck-d4", "deck-d2", "deck-d1"}
+
+		for limit := 1; limit <= 5; limit++ {
+			got := []string{}
+			cursor := ""
+
+			for page := 0; page < 10; page++ {
+				decks := find(uid, entity.McpDeckFilter{IncludeArchived: true, Limit: limit, Cursor: cursor})
+				if len(decks) == 0 {
+					break
+				}
+
+				got = append(got, ids(decks)...)
+				cursor = decks[len(decks)-1].ID
+			}
+
+			require.Equal(t, want, got, "limit=%d", limit)
+		}
+	})
+
+	t.Run("正常系_FindByIdAndUserIdは本人の消していないデッキだけを返す", func(t *testing.T) {
+		got, err := r.FindByIdAndUserId(ctx, "deck-d1", uid)
+		require.NoError(t, err)
+		require.Equal(t, "リザードン", got.Name)
+		require.Equal(t, "bbbbbb-bbbbbb-bbbbbb", got.LatestDeckCode)
+		require.Equal(t, []string{"調整中", "大会用", "ACE SPEC"}, got.Tags)
+
+		// アーカイブ済みは返す
+		got, err = r.FindByIdAndUserId(ctx, "deck-d2", uid)
+		require.NoError(t, err)
+		require.True(t, got.Archived)
+
+		for name, args := range map[string][2]string{
+			"他人のデッキ":       {"deck-d9", uid},
+			"他人から見た本人のデッキ": {"deck-d1", otherUid},
+			"消したデッキ":       {"deck-d3", uid},
+			"存在しないデッキ":     {"deck-none", uid},
+		} {
+			_, err := r.FindByIdAndUserId(ctx, args[0], args[1])
+			require.ErrorIs(t, err, apperror.ErrRecordNotFound, name)
+		}
+	})
+
+	t.Run("正常系_バージョンは本人が作った消していないものだけを新しい順に返す", func(t *testing.T) {
+		got, err := r.FindVersionsByDeckIdAndUserId(ctx, "deck-d1", uid)
+
+		require.NoError(t, err)
+		require.Equal(t, []*entity.McpDeckVersion{
+			{
+				// 日本時間の 11/15 0:10 に作ったバージョン
+				ID: "dc-d1b", CreatedOn: "2026-11-15", DeckCode: "bbbbbb-bbbbbb-bbbbbb", Memo: "ボスの指令を3枚に",
+				Tags: []string{"大会用"}, PokemonSpriteIds: []string{"0006", "0150"}, PokemonNames: []string{},
+			},
+			{
+				ID: "dc-d1a", CreatedOn: "2026-10-02", DeckCode: "aaaaaa-aaaaaa-aaaaaa", Memo: "最初の形",
+				Tags: []string{"ACE SPEC"}, PokemonSpriteIds: []string{}, PokemonNames: []string{},
+			},
+		}, got)
+
+		// コードもメモも NULL のバージョンは空文字
+		got, err = r.FindVersionsByDeckIdAndUserId(ctx, "deck-d4", uid)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		require.Empty(t, got[0].DeckCode)
+		require.Empty(t, got[0].Memo)
+
+		// バージョンの無いデッキ、他人のデッキは空
+		got, err = r.FindVersionsByDeckIdAndUserId(ctx, "deck-d5", uid)
+		require.NoError(t, err)
+		require.Empty(t, got)
+		got, err = r.FindVersionsByDeckIdAndUserId(ctx, "deck-d9", uid)
+		require.NoError(t, err)
+		require.Empty(t, got)
+	})
+
+	t.Run("正常系_デッキ名は本人の消していないデッキのぶんだけ返す", func(t *testing.T) {
+		got, err := r.FindNamesByIdsAndUserId(ctx, []string{"deck-d1", "deck-d2", "deck-d3", "deck-d9", "deck-none"}, uid)
+
+		require.NoError(t, err)
+		require.Equal(t, map[string]string{"deck-d1": "リザードン", "deck-d2": "前の環境のデッキ"}, got)
+	})
 }

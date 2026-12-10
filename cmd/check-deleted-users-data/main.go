@@ -445,6 +445,20 @@ var specs = []tableSpec{
 		note:        "退会処理が user_id で削除する。論理削除を持たないため行ごと消す",
 	},
 	{
+		name:     "api_tokens",
+		category: categoryLeak,
+		// 個人用アクセストークン。退会済みの uid は認証で弾かれるので残っていても使えないが、
+		// ハッシュを持ち続ける理由が無い。
+		query: `SELECT t.user_id, COUNT(*) FROM api_tokens t
+		        JOIN users u ON u.id = t.user_id
+		        WHERE u.deleted_at IS NOT NULL
+		        GROUP BY t.user_id`,
+		deleteQuery: `DELETE FROM api_tokens t USING users u
+		              WHERE u.id = t.user_id AND u.deleted_at IS NOT NULL`,
+		ownerColumn: "t.user_id",
+		note:        "退会処理が user_id で削除する。論理削除を持たないため行ごと消す",
+	},
+	{
 		name:     "tags",
 		category: categoryLeak,
 		// プリセット(user_id='')は全ユーザー共通で誰のものでもないため、

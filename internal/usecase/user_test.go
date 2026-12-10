@@ -35,6 +35,7 @@ type userUsecaseMocks struct {
 	userAcquisition      *mock_repository.MockUserAcquisitionInterface
 	userGym              *mock_repository.MockUserGymInterface
 	deckCodePost         *mock_repository.MockDeckCodePostInterface
+	apiToken             *mock_repository.MockApiTokenInterface
 }
 
 func newUserUsecaseMocks(ctrl *gomock.Controller) *userUsecaseMocks {
@@ -56,6 +57,7 @@ func newUserUsecaseMocks(ctrl *gomock.Controller) *userUsecaseMocks {
 		userAcquisition:      mock_repository.NewMockUserAcquisitionInterface(ctrl),
 		userGym:              mock_repository.NewMockUserGymInterface(ctrl),
 		deckCodePost:         mock_repository.NewMockDeckCodePostInterface(ctrl),
+		apiToken:             mock_repository.NewMockApiTokenInterface(ctrl),
 	}
 }
 
@@ -79,6 +81,7 @@ func (m *userUsecaseMocks) expectDeleteAllUserData(ctx context.Context, id strin
 	m.userAcquisition.EXPECT().DeleteByUserId(ctx, id).Return(nil)
 	m.userGym.EXPECT().DeleteByUserId(ctx, id).Return(nil)
 	m.deckCodePost.EXPECT().DeleteByUserId(ctx, id).Return(nil)
+	m.apiToken.EXPECT().DeleteByUserId(ctx, id).Return(nil)
 }
 
 func TestUserUsecase(t *testing.T) {
@@ -108,6 +111,7 @@ func TestUserUsecase(t *testing.T) {
 		m.userAcquisition,
 		m.userGym,
 		m.deckCodePost,
+		m.apiToken,
 		mockTransactionManager,
 		stubBadgeEvaluation{},
 	)
@@ -517,6 +521,7 @@ func TestUserUsecase_Create_BadgeEvaluationFailureDoesNotFailSignup(t *testing.T
 		m.userAcquisition,
 		m.userGym,
 		m.deckCodePost,
+		m.apiToken,
 		mockTransactionManager,
 		failingUserCreatedBadgeEvaluation{},
 	)

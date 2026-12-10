@@ -302,6 +302,11 @@ var specs = []tableSpec{
 		where: `user_id = @user_id`,
 		note:  "Myジム",
 	},
+	{
+		name:  "api_tokens",
+		where: `user_id = @user_id`,
+		note:  "個人用アクセストークン",
+	},
 }
 
 // tableCount は1テーブル分の件数。

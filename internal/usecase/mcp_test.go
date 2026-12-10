@@ -1,0 +1,1079 @@
+package usecase
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+
+	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
+	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
+	"github.com/vsrecorder/core-apiserver/internal/domain/repository"
+	"github.com/vsrecorder/core-apiserver/internal/mock/mock_repository"
+)
+
+type mcpUsecaseMocks struct {
+	record                   *mock_repository.MockMcpRecordInterface
+	deck                     *mock_repository.MockMcpDeckInterface
+	matchSearch              *mock_repository.MockMcpMatchInterface
+	match                    *mock_repository.MockMatchInterface
+	spriteName               *mock_repository.MockPokemonSpriteNameInterface
+	userStat                 *mock_repository.MockUserStatInterface
+	deckUsageStat            *mock_repository.MockDeckUsageStatInterface
+	opponentDeckUsageStat    *mock_repository.MockOpponentDeckUsageStatInterface
+	environment              *mock_repository.MockEnvironmentInterface
+	officialEventEnvironment *mock_repository.MockOfficialEventEnvironmentInterface
+	championshipSeries       *mock_repository.MockChampionshipSeriesInterface
+}
+
+func newMcpUsecase(t *testing.T) (McpInterface, *mcpUsecaseMocks) {
+	t.Helper()
+
+	mockCtrl := gomock.NewController(t)
+	m := &mcpUsecaseMocks{
+		record:                   mock_repository.NewMockMcpRecordInterface(mockCtrl),
+		deck:                     mock_repository.NewMockMcpDeckInterface(mockCtrl),
+		matchSearch:              mock_repository.NewMockMcpMatchInterface(mockCtrl),
+		match:                    mock_repository.NewMockMatchInterface(mockCtrl),
+		spriteName:               mock_repository.NewMockPokemonSpriteNameInterface(mockCtrl),
+		userStat:                 mock_repository.NewMockUserStatInterface(mockCtrl),
+		deckUsageStat:            mock_repository.NewMockDeckUsageStatInterface(mockCtrl),
+		opponentDeckUsageStat:    mock_repository.NewMockOpponentDeckUsageStatInterface(mockCtrl),
+		environment:              mock_repository.NewMockEnvironmentInterface(mockCtrl),
+		officialEventEnvironment: mock_repository.NewMockOfficialEventEnvironmentInterface(mockCtrl),
+		championshipSeries:       mock_repository.NewMockChampionshipSeriesInterface(mockCtrl),
+	}
+
+	return NewMcp(
+		m.record, m.deck, m.matchSearch, m.match, m.spriteName,
+		m.userStat, m.deckUsageStat, m.opponentDeckUsageStat,
+		m.environment, m.officialEventEnvironment, m.championshipSeries,
+	), m
+}
+
+// mcpRecords は ID が rec-1, rec-2, ... の記録を n 件作る。対戦した日は 12/31 から1日ずつ遡る。
+func mcpRecords(n int) []*entity.McpRecord {
+	records := make([]*entity.McpRecord, 0, n)
+	for i := 1; i <= n; i++ {
+		records = append(records, &entity.McpRecord{
+			ID:        fmt.Sprintf("rec-%d", i),
+			EventDate: fmt.Sprintf("2026-12-%02d", 32-i),
+		})
+	}
+
+	return records
+}
+
+func mcpRecordIds(records []*entity.McpRecord) []string {
+	ids := make([]string, 0, len(records))
+	for _, record := range records {
+		ids = append(ids, record.ID)
+	}
+
+	return ids
+}
+
+func TestMcpUsecase(t *testing.T) {
+	const uid = "user-1"
+
+	t.Run("ListRecords_正常系_続きが無ければ全件を集計つきで返しカーソルは無い", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		records := mcpRecords(2)
+
+		// 続きの有無を知るため、指定の件数より1件多く引く
+		m.record.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).DoAndReturn(
+			func(_ context.Context, _ string, filter *entity.McpRecordFilter) ([]*entity.McpRecord, error) {
+				require.Equal(t, 6, filter.Limit)
+				require.Equal(t, "2026-12-01", filter.From)
+				return records, nil
+			},
+		)
+		// 集計は必ず本人の uid を添えて引く(他人の記録 ID が紛れても数えない)
+		m.match.EXPECT().FindSummariesByRecordIds(gomock.Any(), uid, []string{"rec-1", "rec-2"}).Return(
+			[]*entity.MatchSummary{
+				{RecordId: "rec-2", Total: 1, Wins: 0, Losses: 1},
+				{RecordId: "rec-1", Total: 4, Wins: 3, Losses: 1},
+			}, nil,
+		)
+
+		filter := &entity.McpRecordFilter{From: "2026-12-01", Limit: 5}
+		got, next, err := u.ListRecords(context.Background(), uid, filter)
+
+		require.NoError(t, err)
+		require.Nil(t, next)
+		require.Len(t, got, 2)
+		// 集計は返ってきた順に関係なく、記録 ID で突き合わせる
+		require.Equal(t, 3, got[0].Summary.Wins)
+		require.Equal(t, 1, got[1].Summary.Losses)
+		// 呼び出し元の filter は書き換えない
+		require.Equal(t, 5, filter.Limit)
+	})
+
+	t.Run("ListRecords_正常系_1件多く返ってきたら切り詰めて最後の記録をカーソルにする", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.record.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return(mcpRecords(3), nil)
+		// 切り詰めたあとの2件だけを集計する
+		m.match.EXPECT().FindSummariesByRecordIds(gomock.Any(), uid, []string{"rec-1", "rec-2"}).Return(nil, nil)
+
+		got, next, err := u.ListRecords(context.Background(), uid, &entity.McpRecordFilter{Limit: 2})
+
+		require.NoError(t, err)
+		require.Equal(t, []string{"rec-1", "rec-2"}, mcpRecordIds(got))
+		// カーソルは「返した最後の記録」。3件目(返していない)を指すと、次のページで1件飛ぶ
+		require.Equal(t, &entity.McpRecordCursor{EventDate: "2026-12-30", ID: "rec-2"}, next)
+	})
+
+	t.Run("ListRecords_正常系_対戦した日が未設定の記録が最後ならカーソルの日付は空になる", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		records := mcpRecords(2)
+		records[0].EventDate = ""
+
+		m.record.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return(records, nil)
+		m.match.EXPECT().FindSummariesByRecordIds(gomock.Any(), uid, []string{"rec-1"}).Return(nil, nil)
+
+		_, next, err := u.ListRecords(context.Background(), uid, &entity.McpRecordFilter{Limit: 1})
+
+		require.NoError(t, err)
+		require.Equal(t, &entity.McpRecordCursor{EventDate: "", ID: "rec-1"}, next)
+	})
+
+	t.Run("ListRecords_正常系_件数は既定値と上限に丸める", func(t *testing.T) {
+		tests := []struct {
+			name      string
+			limit     int
+			wantQuery int
+		}{
+			{"未指定は既定の件数", 0, McpRecordsDefaultLimit + 1},
+			{"負の値は既定の件数", -1, McpRecordsDefaultLimit + 1},
+			{"上限ちょうど", McpRecordsMaxLimit, McpRecordsMaxLimit + 1},
+			{"上限を超えたら上限", 1000, McpRecordsMaxLimit + 1},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				u, m := newMcpUsecase(t)
+
+				m.record.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ string, filter *entity.McpRecordFilter) ([]*entity.McpRecord, error) {
+						require.Equal(t, tt.wantQuery, filter.Limit)
+						return nil, nil
+					},
+				)
+
+				_, _, err := u.ListRecords(context.Background(), uid, &entity.McpRecordFilter{Limit: tt.limit})
+
+				require.NoError(t, err)
+			})
+		}
+	})
+
+	t.Run("ListRecords_正常系_絞り込みとカーソルをそのままリポジトリへ渡す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		cursor := &entity.McpRecordCursor{EventDate: "2026-11-15", ID: "rec-x"}
+
+		m.record.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).DoAndReturn(
+			func(_ context.Context, _ string, filter *entity.McpRecordFilter) ([]*entity.McpRecord, error) {
+				require.Equal(t, "2026-11-01", filter.From)
+				require.Equal(t, "2026-11-30", filter.To)
+				require.Equal(t, "deck-1", filter.DeckId)
+				require.Equal(t, entity.McpEventTypeOfficial, filter.EventType)
+				require.Equal(t, cursor, filter.Cursor)
+				return nil, nil
+			},
+		)
+
+		_, _, err := u.ListRecords(context.Background(), uid, &entity.McpRecordFilter{
+			From: "2026-11-01", To: "2026-11-30", DeckId: "deck-1", EventType: entity.McpEventTypeOfficial, Cursor: cursor,
+		})
+
+		require.NoError(t, err)
+	})
+
+	t.Run("ListRecords_正常系_記録が無ければ集計を引かない", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		// FindSummariesByRecordIds の EXPECT を置かないので、引けば gomock が落とす
+		m.record.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return([]*entity.McpRecord{}, nil)
+
+		got, next, err := u.ListRecords(context.Background(), uid, &entity.McpRecordFilter{})
+
+		require.NoError(t, err)
+		require.Empty(t, got)
+		require.Nil(t, next)
+	})
+
+	t.Run("ListRecords_異常系_記録の取得エラーをそのまま返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.record.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return(nil, errors.New("db down"))
+
+		_, _, err := u.ListRecords(context.Background(), uid, &entity.McpRecordFilter{})
+
+		require.Error(t, err)
+	})
+
+	t.Run("ListRecords_異常系_集計の取得エラーなら記録も返さない", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.record.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return(mcpRecords(1), nil)
+		m.match.EXPECT().FindSummariesByRecordIds(gomock.Any(), uid, gomock.Any()).Return(nil, errors.New("db down"))
+
+		got, _, err := u.ListRecords(context.Background(), uid, &entity.McpRecordFilter{})
+
+		// 集計の無い記録を返すと、AI が「0勝0敗」と読んでしまう
+		require.Error(t, err)
+		require.Nil(t, got)
+	})
+
+	t.Run("GetRecord_正常系_記録と対戦とスプライトの名前を返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		record := &entity.McpRecord{ID: "rec-1", EventDate: "2026-12-01"}
+		first := &entity.Match{ID: "mat-1", UserId: uid, PokemonSprites: []*entity.PokemonSprite{{ID: "0006"}, {ID: "0025"}}}
+		second := &entity.Match{ID: "mat-2", UserId: uid, PokemonSprites: []*entity.PokemonSprite{{ID: "0006"}}}
+
+		// 持ち主の確認を兼ねるので、記録は必ず uid を添えて引く
+		m.record.EXPECT().FindByIdAndUserId(gomock.Any(), "rec-1", uid).Return(record, nil)
+		m.match.EXPECT().FindSummariesByRecordIds(gomock.Any(), uid, []string{"rec-1"}).Return(
+			[]*entity.MatchSummary{{RecordId: "rec-1", Total: 2, Wins: 1, Losses: 1}}, nil,
+		)
+		// 対戦は、対戦の検索と同じ読み取りで引く。uid を添え、記録だけで絞り、件数は切らない。
+		// 対戦・ゲーム・タグの持ち主の絞り込みと並び順は、このリポジトリが受け持つ
+		m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, &entity.McpMatchFilter{RecordId: "rec-1"}).Return(
+			[]*entity.McpMatchHit{
+				{Record: record, Order: 1, Match: first},
+				{Record: record, Order: 2, Match: second},
+			}, nil, nil,
+		)
+		// 同じスプライトが複数の対戦に出ても、名前を引く ID は重複させない
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), []string{"0006", "0025"}).Return(
+			map[string]string{"0006": "リザードン", "0025": "ピカチュウ"}, nil,
+		)
+
+		got, err := u.GetRecord(context.Background(), uid, "rec-1")
+
+		require.NoError(t, err)
+		require.Same(t, record, got.Record)
+		require.Equal(t, 2, got.Record.Summary.Total)
+		// リポジトリが返した順(記録の中の並び順)のまま返す
+		require.Equal(t, []*entity.Match{first, second}, got.Matches)
+		require.Equal(t, "リザードン", got.PokemonSpriteNames["0006"])
+	})
+
+	t.Run("GetRecord_正常系_対戦がまだ無い記録は空の対戦一覧で返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.record.EXPECT().FindByIdAndUserId(gomock.Any(), "rec-1", uid).Return(&entity.McpRecord{ID: "rec-1"}, nil)
+		m.match.EXPECT().FindSummariesByRecordIds(gomock.Any(), uid, []string{"rec-1"}).Return(
+			[]*entity.MatchSummary{{RecordId: "rec-1"}}, nil,
+		)
+		m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return([]*entity.McpMatchHit{}, nil, nil)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), []string{}).Return(map[string]string{}, nil)
+
+		got, err := u.GetRecord(context.Background(), uid, "rec-1")
+
+		// 記録はあるので、「存在しない記録」にしてはいけない
+		require.NoError(t, err)
+		require.NotNil(t, got.Matches)
+		require.Empty(t, got.Matches)
+	})
+
+	t.Run("GetRecord_異常系_他人の記録や存在しない記録は対戦を引かずに見つからないを返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		// 対戦・集計・スプライトの EXPECT を置かないので、引けば gomock が落とす
+		m.record.EXPECT().FindByIdAndUserId(gomock.Any(), "rec-other", uid).Return(nil, apperror.ErrRecordNotFound)
+
+		got, err := u.GetRecord(context.Background(), uid, "rec-other")
+
+		require.ErrorIs(t, err, apperror.ErrRecordNotFound)
+		require.Nil(t, got)
+	})
+
+	t.Run("GetRecord_異常系_対戦の取得エラーをそのまま返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		dbDown := errors.New("db down")
+		m.record.EXPECT().FindByIdAndUserId(gomock.Any(), "rec-1", uid).Return(&entity.McpRecord{ID: "rec-1"}, nil)
+		m.match.EXPECT().FindSummariesByRecordIds(gomock.Any(), uid, gomock.Any()).Return(nil, nil)
+		m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return(nil, nil, dbDown)
+
+		got, err := u.GetRecord(context.Background(), uid, "rec-1")
+
+		require.ErrorIs(t, err, dbDown)
+		require.Nil(t, got)
+	})
+
+	t.Run("GetRecord_異常系_スプライトの名前の取得エラーをそのまま返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.record.EXPECT().FindByIdAndUserId(gomock.Any(), "rec-1", uid).Return(&entity.McpRecord{ID: "rec-1"}, nil)
+		m.match.EXPECT().FindSummariesByRecordIds(gomock.Any(), uid, gomock.Any()).Return(nil, nil)
+		m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return(
+			[]*entity.McpMatchHit{{Order: 1, Match: &entity.Match{ID: "mat-1", UserId: uid}}}, nil, nil,
+		)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(nil, errors.New("db down"))
+
+		_, err := u.GetRecord(context.Background(), uid, "rec-1")
+
+		require.Error(t, err)
+	})
+}
+
+// mcpDecks は ID が deck-09, deck-08, ... と新しい順に並んだデッキを n 件作る。
+func mcpDecks(n int) []*entity.McpDeck {
+	decks := make([]*entity.McpDeck, 0, n)
+	for i := n; i >= 1; i-- {
+		decks = append(decks, &entity.McpDeck{ID: fmt.Sprintf("deck-%02d", i), PokemonSpriteIds: []string{}})
+	}
+
+	return decks
+}
+
+func TestMcpUsecase_Decks(t *testing.T) {
+	const uid = "user-1"
+
+	t.Run("ListDecks_正常系_続きが無ければ全件にポケモンの名前を付けて返しカーソルは無い", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		decks := []*entity.McpDeck{
+			{ID: "deck-2", PokemonSpriteIds: []string{"0006", "0025"}},
+			{ID: "deck-1", PokemonSpriteIds: []string{"0006", "9999"}},
+			{ID: "deck-0", PokemonSpriteIds: []string{}},
+		}
+
+		m.deck.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return(decks, nil)
+		// 同じスプライトが複数のデッキに出ても、名前を引く ID は重複させない
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), []string{"0006", "0025", "9999"}).Return(
+			map[string]string{"0006": "リザードン", "0025": "ピカチュウ"}, nil,
+		)
+
+		got, next, err := u.ListDecks(context.Background(), uid, &entity.McpDeckFilter{})
+
+		require.NoError(t, err)
+		require.Empty(t, next)
+		require.Len(t, got, 3)
+		require.Equal(t, []string{"リザードン", "ピカチュウ"}, got[0].PokemonNames)
+		// マスタに名前の無いスプライトは落とす
+		require.Equal(t, []string{"リザードン"}, got[1].PokemonNames)
+		require.Equal(t, []string{}, got[2].PokemonNames)
+	})
+
+	t.Run("ListDecks_正常系_1件多く返ってきたら切り詰めて最後のデッキのIDをカーソルにする", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.deck.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return(mcpDecks(4), nil)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(map[string]string{}, nil)
+
+		got, next, err := u.ListDecks(context.Background(), uid, &entity.McpDeckFilter{Limit: 3})
+
+		require.NoError(t, err)
+		require.Len(t, got, 3)
+		// 4件目(deck-01)は「続きがある」ことを知るためだけに引いたもので、返さない
+		require.Equal(t, "deck-02", got[2].ID)
+		require.Equal(t, "deck-02", next)
+	})
+
+	t.Run("ListDecks_正常系_件数は既定値と上限に丸め絞り込みはそのまま渡す", func(t *testing.T) {
+		tests := []struct {
+			name  string
+			limit int
+			want  int
+		}{
+			{"指定なしは既定の50件", 0, McpDecksDefaultLimit + 1},
+			{"負の値は既定の50件", -1, McpDecksDefaultLimit + 1},
+			{"指定どおり", 7, 8},
+			{"上限ちょうど", 100, 101},
+			{"上限を超えたら100件", 1000, McpDecksMaxLimit + 1},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				u, m := newMcpUsecase(t)
+
+				filter := &entity.McpDeckFilter{IncludeArchived: true, Limit: tt.limit, Cursor: "deck-50"}
+
+				m.deck.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).DoAndReturn(
+					func(_ context.Context, _ string, got *entity.McpDeckFilter) ([]*entity.McpDeck, error) {
+						require.Equal(t, tt.want, got.Limit)
+						require.True(t, got.IncludeArchived)
+						require.Equal(t, "deck-50", got.Cursor)
+						return []*entity.McpDeck{}, nil
+					},
+				)
+				m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), []string{}).Return(map[string]string{}, nil)
+
+				_, _, err := u.ListDecks(context.Background(), uid, filter)
+
+				require.NoError(t, err)
+				// 呼び出し元の条件は書き換えない
+				require.Equal(t, tt.limit, filter.Limit)
+			})
+		}
+	})
+
+	t.Run("ListDecks_異常系_デッキや名前の取得エラーをそのまま返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+		m.deck.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return(nil, errors.New("db down"))
+
+		got, _, err := u.ListDecks(context.Background(), uid, &entity.McpDeckFilter{})
+		require.Error(t, err)
+		require.Nil(t, got)
+
+		u, m = newMcpUsecase(t)
+		m.deck.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return(mcpDecks(1), nil)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(nil, errors.New("db down"))
+
+		got, _, err = u.ListDecks(context.Background(), uid, &entity.McpDeckFilter{})
+		require.Error(t, err)
+		require.Nil(t, got)
+	})
+
+	t.Run("GetDeck_正常系_バージョンに成績とポケモンの名前を付けて返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		deck := &entity.McpDeck{ID: "deck-1", PokemonSpriteIds: []string{"0006"}}
+		versions := []*entity.McpDeckVersion{
+			{ID: "dc-3", PokemonSpriteIds: []string{"0025"}},
+			{ID: "dc-2", PokemonSpriteIds: []string{}},
+			{ID: "dc-1", PokemonSpriteIds: []string{"0006"}},
+		}
+
+		// 持ち主の確認を兼ねるので、デッキもバージョンも成績も必ず uid を添えて引く
+		m.deck.EXPECT().FindByIdAndUserId(gomock.Any(), "deck-1", uid).Return(deck, nil)
+		m.deck.EXPECT().FindVersionsByDeckIdAndUserId(gomock.Any(), "deck-1", uid).Return(versions, nil)
+		// 画面(デッキ詳細)と同じく、不戦勝・不戦敗も数える
+		m.deckUsageStat.EXPECT().FindDeckCodeUsageStat(gomock.Any(), uid, "deck-1", false).Return(&entity.DeckCodeUsageStat{
+			DeckCodes: []*entity.DeckCodeUsage{
+				entity.NewDeckCodeUsage("dc-3", 5, 3, 1),
+				entity.NewDeckCodeUsage("dc-1", 2, 0, 0),
+				// 返すバージョンに無いもの(削除済みのバージョンで記録した対戦)
+				entity.NewDeckCodeUsage("dc-deleted", 4, 4, 0),
+			},
+			UnassignedCount: 2,
+		}, nil)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), []string{"0006", "0025"}).Return(
+			map[string]string{"0006": "リザードン", "0025": "ピカチュウ"}, nil,
+		)
+
+		got, err := u.GetDeck(context.Background(), uid, "deck-1")
+
+		require.NoError(t, err)
+		require.Same(t, deck, got.Deck)
+		require.Equal(t, []string{"リザードン"}, got.Deck.PokemonNames)
+		require.Len(t, got.Versions, 3)
+
+		require.Equal(t, []string{"ピカチュウ"}, got.Versions[0].PokemonNames)
+		require.Equal(t, 5, got.Versions[0].Usage.Count)
+		require.Equal(t, 3, got.Versions[0].Usage.Wins)
+		require.Equal(t, 1, got.Versions[0].Usage.Draws)
+
+		// スプライトを設定していないバージョンは、画面と同じくデッキのスプライトで表す。対戦が無ければ成績は無い
+		require.Equal(t, []string{"リザードン"}, got.Versions[1].PokemonNames)
+		require.Nil(t, got.Versions[1].Usage)
+
+		require.Equal(t, 2, got.Versions[2].Usage.Count)
+
+		// バージョン未指定の 2 戦 + 返すバージョンに当てはまらない 4 戦
+		require.Equal(t, 6, got.UnassignedMatchCount)
+	})
+
+	t.Run("GetDeck_正常系_バージョンも対戦も無いデッキを返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.deck.EXPECT().FindByIdAndUserId(gomock.Any(), "deck-1", uid).Return(&entity.McpDeck{ID: "deck-1"}, nil)
+		m.deck.EXPECT().FindVersionsByDeckIdAndUserId(gomock.Any(), "deck-1", uid).Return([]*entity.McpDeckVersion{}, nil)
+		m.deckUsageStat.EXPECT().FindDeckCodeUsageStat(gomock.Any(), uid, "deck-1", false).Return(
+			&entity.DeckCodeUsageStat{DeckCodes: []*entity.DeckCodeUsage{}}, nil,
+		)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), []string{}).Return(map[string]string{}, nil)
+
+		got, err := u.GetDeck(context.Background(), uid, "deck-1")
+
+		require.NoError(t, err)
+		require.Empty(t, got.Versions)
+		require.Zero(t, got.UnassignedMatchCount)
+	})
+
+	t.Run("GetDeck_異常系_他人のデッキや存在しないデッキはバージョンも成績も引かずに見つからないを返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		// バージョン・成績・名前のモックに EXPECT を置いていないので、呼ばれたらテストが落ちる
+		m.deck.EXPECT().FindByIdAndUserId(gomock.Any(), "deck-other", uid).Return(nil, apperror.ErrRecordNotFound)
+
+		got, err := u.GetDeck(context.Background(), uid, "deck-other")
+
+		require.ErrorIs(t, err, apperror.ErrRecordNotFound)
+		require.Nil(t, got)
+	})
+
+	t.Run("GetDeck_異常系_途中の取得エラーをそのまま返す", func(t *testing.T) {
+		dbDown := errors.New("db down")
+
+		u, m := newMcpUsecase(t)
+		m.deck.EXPECT().FindByIdAndUserId(gomock.Any(), "deck-1", uid).Return(&entity.McpDeck{ID: "deck-1"}, nil)
+		m.deck.EXPECT().FindVersionsByDeckIdAndUserId(gomock.Any(), "deck-1", uid).Return(nil, dbDown)
+		_, err := u.GetDeck(context.Background(), uid, "deck-1")
+		require.ErrorIs(t, err, dbDown)
+
+		u, m = newMcpUsecase(t)
+		m.deck.EXPECT().FindByIdAndUserId(gomock.Any(), "deck-1", uid).Return(&entity.McpDeck{ID: "deck-1"}, nil)
+		m.deck.EXPECT().FindVersionsByDeckIdAndUserId(gomock.Any(), "deck-1", uid).Return([]*entity.McpDeckVersion{}, nil)
+		m.deckUsageStat.EXPECT().FindDeckCodeUsageStat(gomock.Any(), uid, "deck-1", false).Return(nil, dbDown)
+		_, err = u.GetDeck(context.Background(), uid, "deck-1")
+		require.ErrorIs(t, err, dbDown)
+
+		u, m = newMcpUsecase(t)
+		m.deck.EXPECT().FindByIdAndUserId(gomock.Any(), "deck-1", uid).Return(&entity.McpDeck{ID: "deck-1"}, nil)
+		m.deck.EXPECT().FindVersionsByDeckIdAndUserId(gomock.Any(), "deck-1", uid).Return([]*entity.McpDeckVersion{}, nil)
+		m.deckUsageStat.EXPECT().FindDeckCodeUsageStat(gomock.Any(), uid, "deck-1", false).Return(&entity.DeckCodeUsageStat{}, nil)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(nil, dbDown)
+		_, err = u.GetDeck(context.Background(), uid, "deck-1")
+		require.ErrorIs(t, err, dbDown)
+	})
+}
+
+func TestMcpUsecase_Stats(t *testing.T) {
+	const uid = "user-1"
+
+	// 2026-12-10(木)。週は 12/7(月)〜12/13(日)。
+	now := time.Date(2026, 12, 10, 15, 0, 0, 0, time.Local)
+
+	day := func(year int, month time.Month, d int) time.Time {
+		return time.Date(year, month, d, 0, 0, 0, 0, time.Local)
+	}
+	// DATE の列は UTC の 0 時で返る
+	date := func(year int, month time.Month, d int) time.Time {
+		return time.Date(year, month, d, 0, 0, 0, 0, time.UTC)
+	}
+
+	t.Run("期間_正常系_何も指定しなければ全期間で不戦勝敗も含めて集計する", func(t *testing.T) {
+		overrideTimeNow(t, now)
+		u, m := newMcpUsecase(t)
+
+		want := &entity.UserStat{TotalMatches: 10}
+		// 期間のゼロ値は「絞り込まない」。レギュレーションは絞らない(0)。
+		// 環境・シーズンのモックに EXPECT を置いていないので、引いたらテストが落ちる
+		m.userStat.EXPECT().FindUserStat(gomock.Any(), uid, repository.StatPeriod{}, uint(0), false).Return(want, nil)
+
+		got, err := u.GetOverallStats(context.Background(), uid, &entity.McpStatFilter{})
+
+		require.NoError(t, err)
+		require.Same(t, want, got)
+	})
+
+	t.Run("期間_正常系_年月と週とシーズンを期間に直す", func(t *testing.T) {
+		tests := []struct {
+			name   string
+			filter *entity.McpStatFilter
+			from   time.Time
+			to     time.Time
+		}{
+			{"年月はその月の1日から翌月1日の手前まで", &entity.McpStatFilter{YearMonth: "2026-11"}, day(2026, 11, 1), day(2026, 12, 1)},
+			{"12月は年をまたぐ", &entity.McpStatFilter{YearMonth: "2026-12"}, day(2026, 12, 1), day(2027, 1, 1)},
+			{"週はその日を含む月曜から次の月曜の手前まで", &entity.McpStatFilter{Week: "2026-12-10"}, day(2026, 12, 7), day(2026, 12, 14)},
+			{"日曜は前の月曜からの週に入る", &entity.McpStatFilter{Week: "2026-12-13"}, day(2026, 12, 7), day(2026, 12, 14)},
+			{"シーズンは最終日を含む", &entity.McpStatFilter{Season: "2026"}, day(2025, 9, 1), day(2026, 9, 1)},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				overrideTimeNow(t, now)
+				u, m := newMcpUsecase(t)
+
+				if tt.filter.Season != "" {
+					// シーズンの ID は接頭辞を付けて引く
+					m.championshipSeries.EXPECT().FindById(gomock.Any(), "series_2026").Return(
+						entity.NewChampionshipSeries("series_2026", "チャンピオンシップシリーズ2026", date(2025, 9, 1), date(2026, 8, 31)), nil,
+					)
+				}
+
+				m.userStat.EXPECT().FindUserStat(gomock.Any(), uid, gomock.Any(), uint(0), true).DoAndReturn(
+					func(_ context.Context, _ string, period repository.StatPeriod, _ uint, _ bool) (*entity.UserStat, error) {
+						require.True(t, tt.from.Equal(period.From), "from: %s", period.From)
+						require.True(t, tt.to.Equal(period.To), "to: %s", period.To)
+						require.Empty(t, period.IncludeOfficialEventIds)
+						require.Empty(t, period.ExcludeOfficialEventIds)
+						return &entity.UserStat{}, nil
+					},
+				)
+
+				tt.filter.ExcludeDefaultMatches = true
+				_, err := u.GetOverallStats(context.Background(), uid, tt.filter)
+
+				require.NoError(t, err)
+			})
+		}
+	})
+
+	t.Run("期間_正常系_環境は年月との重なりを取り開催日のずれる大会の例外を持たせる", func(t *testing.T) {
+		overrideTimeNow(t, now)
+		u, m := newMcpUsecase(t)
+
+		m.environment.EXPECT().FindById(gomock.Any(), "m6a").Return(
+			entity.NewEnvironment("m6a", "30th CELEBRATION", date(2026, 9, 16), date(2026, 11, 26)), nil,
+		)
+		// 今日は m6a の終了日を過ぎているので、m6a が今の環境かを確かめに行く(今は m7)
+		m.environment.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(
+			entity.NewEnvironment("m7", "ハドウシーカー", date(2026, 11, 27), date(2027, 2, 18)), nil,
+		)
+		m.officialEventEnvironment.EXPECT().FindAll(gomock.Any()).Return(map[uint]string{101: "m6a", 202: "m7"}, nil)
+
+		m.userStat.EXPECT().FindUserStat(gomock.Any(), uid, gomock.Any(), uint(0), false).DoAndReturn(
+			func(_ context.Context, _ string, period repository.StatPeriod, _ uint, _ bool) (*entity.UserStat, error) {
+				// 11月(11/1〜11/30)と m6a(9/16〜11/26)の重なり
+				require.True(t, day(2026, 11, 1).Equal(period.From), "from: %s", period.From)
+				require.True(t, day(2026, 11, 27).Equal(period.To), "to: %s", period.To)
+				require.Equal(t, []uint{101}, period.IncludeOfficialEventIds)
+				require.Equal(t, []uint{202}, period.ExcludeOfficialEventIds)
+				return &entity.UserStat{}, nil
+			},
+		)
+
+		_, err := u.GetOverallStats(context.Background(), uid, &entity.McpStatFilter{YearMonth: "2026-11", EnvironmentId: "m6a"})
+
+		require.NoError(t, err)
+	})
+
+	t.Run("期間_異常系_無い環境やシーズンは集計せずにそれぞれのエラーを返す", func(t *testing.T) {
+		overrideTimeNow(t, now)
+
+		// 集計のモックに EXPECT を置いていないので、集計したらテストが落ちる
+		u, m := newMcpUsecase(t)
+		m.environment.EXPECT().FindById(gomock.Any(), "zz").Return(nil, apperror.ErrRecordNotFound)
+		_, err := u.GetOverallStats(context.Background(), uid, &entity.McpStatFilter{EnvironmentId: "zz"})
+		require.ErrorIs(t, err, apperror.ErrEnvironmentNotFound)
+
+		u, m = newMcpUsecase(t)
+		m.championshipSeries.EXPECT().FindById(gomock.Any(), "series_1999").Return(nil, apperror.ErrRecordNotFound)
+		_, err = u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{Season: "1999"})
+		require.ErrorIs(t, err, apperror.ErrSeasonNotFound)
+
+		u, m = newMcpUsecase(t)
+		m.environment.EXPECT().FindById(gomock.Any(), "zz").Return(nil, apperror.ErrRecordNotFound)
+		_, err = u.GetOpponentDeckStats(context.Background(), uid, &entity.McpStatFilter{EnvironmentId: "zz"}, "", 0)
+		require.ErrorIs(t, err, apperror.ErrEnvironmentNotFound)
+
+		// 環境の DB エラーは「見つからない」に化けさせない
+		u, m = newMcpUsecase(t)
+		dbDown := errors.New("db down")
+		m.environment.EXPECT().FindById(gomock.Any(), "m7").Return(nil, dbDown)
+		_, err = u.GetOverallStats(context.Background(), uid, &entity.McpStatFilter{EnvironmentId: "m7"})
+		require.ErrorIs(t, err, dbDown)
+		require.NotErrorIs(t, err, apperror.ErrEnvironmentNotFound)
+	})
+
+	t.Run("期間_異常系_無い環境やシーズンはERRORのログにせずDBのエラーはERRORで残す", func(t *testing.T) {
+		overrideTimeNow(t, now)
+
+		var buf bytes.Buffer
+		prev := slog.Default()
+		t.Cleanup(func() { slog.SetDefault(prev) })
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+		// AI エージェントが ID を取り違えただけで、サーバの異常ではない
+		u, m := newMcpUsecase(t)
+		m.environment.EXPECT().FindById(gomock.Any(), "zz").Return(nil, apperror.ErrRecordNotFound)
+		_, err := u.GetOverallStats(context.Background(), uid, &entity.McpStatFilter{EnvironmentId: "zz"})
+		require.ErrorIs(t, err, apperror.ErrEnvironmentNotFound)
+
+		u, m = newMcpUsecase(t)
+		m.championshipSeries.EXPECT().FindById(gomock.Any(), "series_1999").Return(nil, apperror.ErrRecordNotFound)
+		_, err = u.GetOpponentDeckStats(context.Background(), uid, &entity.McpStatFilter{Season: "1999"}, "", 0)
+		require.ErrorIs(t, err, apperror.ErrSeasonNotFound)
+
+		require.NotEmpty(t, buf.String())
+		require.NotContains(t, buf.String(), `"level":"ERROR"`)
+
+		u, m = newMcpUsecase(t)
+		m.environment.EXPECT().FindById(gomock.Any(), "m7").Return(nil, errors.New("db down"))
+		_, err = u.GetOverallStats(context.Background(), uid, &entity.McpStatFilter{EnvironmentId: "m7"})
+		require.Error(t, err)
+		require.Contains(t, buf.String(), `"level":"ERROR"`)
+	})
+
+	t.Run("GetOverallStats_異常系_集計のエラーをそのまま返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+		m.userStat.EXPECT().FindUserStat(gomock.Any(), uid, gomock.Any(), uint(0), false).Return(nil, errors.New("db down"))
+
+		got, err := u.GetOverallStats(context.Background(), uid, &entity.McpStatFilter{})
+
+		require.Error(t, err)
+		require.Nil(t, got)
+	})
+
+	deckUsage := func(deckId string, name string, count int, spriteIds ...string) *entity.DeckUsage {
+		sprites := []*entity.PokemonSprite{}
+		for _, id := range spriteIds {
+			sprites = append(sprites, &entity.PokemonSprite{ID: id})
+		}
+
+		return &entity.DeckUsage{DeckId: deckId, Name: name, Count: count, PokemonSprites: sprites}
+	}
+
+	t.Run("GetDeckStats_正常系_デッキ名は本人のデッキから引き直し対戦の無い行は落とす", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.deckUsageStat.EXPECT().FindDeckUsageStat(gomock.Any(), uid, repository.StatPeriod{}, uint(0), true).Return(
+			entity.NewDeckUsageStat(uid, 9, []*entity.DeckUsage{
+				deckUsage("deck-1", "集計が付けた名前", 5, "0006", "0025"),
+				deckUsage("deck-other", "他人が付けた名前", 3, "0887"),
+				deckUsage("deck-deleted", "消したデッキの名前", 1, "0150"),
+				// 全期間の集計にだけ入る、対戦の無い行(集計から外した記録しか無いデッキ)
+				deckUsage("deck-unused", "使っていない", 0, "0150"),
+			}), nil,
+		)
+		// 名前は対戦のある行のぶんだけ、uid を添えて引く
+		m.deck.EXPECT().FindNamesByIdsAndUserId(gomock.Any(), []string{"deck-1", "deck-other", "deck-deleted"}, uid).Return(
+			map[string]string{"deck-1": "本人が付けた名前"}, nil,
+		)
+		// ポケモンの名前も、名前を出すデッキのぶんだけ引く(0887・0150 は引かない)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), []string{"0006", "0025"}).Return(
+			map[string]string{"0006": "リザードン"}, nil,
+		)
+
+		got, err := u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{ExcludeDefaultMatches: true})
+
+		require.NoError(t, err)
+		require.Equal(t, 9, got.TotalMatches)
+		require.Len(t, got.Decks, 3)
+		require.Equal(t, "本人が付けた名前", got.Decks[0].Name)
+		// 他人のデッキ・削除済みのデッキの名前は出さない(成績は本人のものなので行は残す)
+		require.Equal(t, "", got.Decks[1].Name)
+		require.Equal(t, 3, got.Decks[1].Count)
+		require.Equal(t, "", got.Decks[2].Name)
+		// 名前を出さないデッキは、デッキを表すポケモンも出さない(消したデッキのスプライトの行は残っている)
+		require.Len(t, got.Decks[0].PokemonSprites, 2)
+		require.Empty(t, got.Decks[1].PokemonSprites)
+		require.Empty(t, got.Decks[2].PokemonSprites)
+		require.Equal(t, "リザードン", got.PokemonSpriteNames["0006"])
+	})
+
+	t.Run("GetDeckStats_異常系_途中の取得エラーをそのまま返す", func(t *testing.T) {
+		dbDown := errors.New("db down")
+
+		u, m := newMcpUsecase(t)
+		m.deckUsageStat.EXPECT().FindDeckUsageStat(gomock.Any(), uid, gomock.Any(), uint(0), false).Return(nil, dbDown)
+		_, err := u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{})
+		require.ErrorIs(t, err, dbDown)
+
+		u, m = newMcpUsecase(t)
+		m.deckUsageStat.EXPECT().FindDeckUsageStat(gomock.Any(), uid, gomock.Any(), uint(0), false).Return(
+			entity.NewDeckUsageStat(uid, 1, []*entity.DeckUsage{deckUsage("deck-1", "", 1)}), nil,
+		)
+		m.deck.EXPECT().FindNamesByIdsAndUserId(gomock.Any(), gomock.Any(), uid).Return(nil, dbDown)
+		_, err = u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{})
+		require.ErrorIs(t, err, dbDown)
+
+		u, m = newMcpUsecase(t)
+		m.deckUsageStat.EXPECT().FindDeckUsageStat(gomock.Any(), uid, gomock.Any(), uint(0), false).Return(
+			entity.NewDeckUsageStat(uid, 1, []*entity.DeckUsage{deckUsage("deck-1", "", 1)}), nil,
+		)
+		m.deck.EXPECT().FindNamesByIdsAndUserId(gomock.Any(), gomock.Any(), uid).Return(map[string]string{}, nil)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(nil, dbDown)
+		_, err = u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{})
+		require.ErrorIs(t, err, dbDown)
+	})
+
+	opponentDecks := func(n int) []*entity.OpponentDeckUsage {
+		decks := make([]*entity.OpponentDeckUsage, 0, n)
+		for i := 1; i <= n; i++ {
+			decks = append(decks, &entity.OpponentDeckUsage{
+				DeckInfo:       fmt.Sprintf("相手%d", i),
+				Count:          n - i + 1,
+				PokemonSprites: []*entity.PokemonSprite{{ID: fmt.Sprintf("%04d", i)}},
+			})
+		}
+
+		return decks
+	}
+
+	t.Run("GetOpponentDeckStats_正常系_対戦の多い順の上から件数で切り種類の数は切る前のものを返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStat(gomock.Any(), uid, repository.StatPeriod{}, "deck-1", uint(0), true).Return(
+			entity.NewOpponentDeckUsageStat(uid, 15, opponentDecks(5)), nil,
+		)
+		// 名前を引くのは、返す行に出てくるスプライトだけ
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), []string{"0001", "0002"}).Return(
+			map[string]string{"0001": "フシギダネ"}, nil,
+		)
+
+		got, err := u.GetOpponentDeckStats(context.Background(), uid, &entity.McpStatFilter{ExcludeDefaultMatches: true}, "deck-1", 2)
+
+		require.NoError(t, err)
+		require.Equal(t, 15, got.TotalMatches)
+		require.Equal(t, 5, got.TotalDecks)
+		require.Len(t, got.Decks, 2)
+		require.Equal(t, "相手1", got.Decks[0].DeckInfo)
+		require.Equal(t, "相手2", got.Decks[1].DeckInfo)
+		require.Equal(t, "フシギダネ", got.PokemonSpriteNames["0001"])
+	})
+
+	t.Run("GetOpponentDeckStats_正常系_件数は既定値と上限に丸める", func(t *testing.T) {
+		tests := []struct {
+			name  string
+			limit int
+			want  int
+		}{
+			{"指定なしは既定の30件", 0, McpOpponentDecksDefaultLimit},
+			{"負の値は既定の30件", -5, McpOpponentDecksDefaultLimit},
+			{"指定どおり", 40, 40},
+			{"上限を超えたら100件", 500, McpOpponentDecksMaxLimit},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				u, m := newMcpUsecase(t)
+
+				m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStat(gomock.Any(), uid, gomock.Any(), "", uint(0), false).Return(
+					entity.NewOpponentDeckUsageStat(uid, 999, opponentDecks(120)), nil,
+				)
+				m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(map[string]string{}, nil)
+
+				got, err := u.GetOpponentDeckStats(context.Background(), uid, &entity.McpStatFilter{}, "", tt.limit)
+
+				require.NoError(t, err)
+				require.Len(t, got.Decks, tt.want)
+				require.Equal(t, 120, got.TotalDecks)
+			})
+		}
+	})
+
+	t.Run("GetOpponentDeckStats_異常系_途中の取得エラーをそのまま返す", func(t *testing.T) {
+		dbDown := errors.New("db down")
+
+		u, m := newMcpUsecase(t)
+		m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStat(gomock.Any(), uid, gomock.Any(), "", uint(0), false).Return(nil, dbDown)
+		_, err := u.GetOpponentDeckStats(context.Background(), uid, &entity.McpStatFilter{}, "", 0)
+		require.ErrorIs(t, err, dbDown)
+
+		u, m = newMcpUsecase(t)
+		m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStat(gomock.Any(), uid, gomock.Any(), "", uint(0), false).Return(
+			entity.NewOpponentDeckUsageStat(uid, 0, []*entity.OpponentDeckUsage{}), nil,
+		)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(nil, dbDown)
+		_, err = u.GetOpponentDeckStats(context.Background(), uid, &entity.McpStatFilter{}, "", 0)
+		require.ErrorIs(t, err, dbDown)
+	})
+
+	environments := []*entity.Environment{
+		entity.NewEnvironment("m7", "ハドウシーカー", date(2026, 11, 27), date(2027, 2, 18)),
+		entity.NewEnvironment("m6a", "30th CELEBRATION", date(2026, 9, 16), date(2026, 11, 26)),
+	}
+	seasons := []*entity.ChampionshipSeries{
+		entity.NewChampionshipSeries("series_2027", "チャンピオンシップシリーズ2027", date(2026, 9, 1), date(2027, 8, 31)),
+		entity.NewChampionshipSeries("series_2026", "チャンピオンシップシリーズ2026", date(2025, 9, 1), date(2026, 8, 31)),
+	}
+
+	t.Run("ListPeriods_正常系_環境とシーズンを今のものに印を付けて返す", func(t *testing.T) {
+		overrideTimeNow(t, now)
+		u, m := newMcpUsecase(t)
+
+		m.environment.EXPECT().Find(gomock.Any()).Return(environments, nil)
+		m.environment.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(environments[0], nil)
+		m.championshipSeries.EXPECT().Find(gomock.Any()).Return(seasons, nil)
+		m.championshipSeries.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(seasons[0], nil)
+
+		got, err := u.ListPeriods(context.Background())
+
+		require.NoError(t, err)
+		require.Equal(t, []*entity.McpPeriodOption{
+			{ID: "m7", Name: "ハドウシーカー", From: "2026-11-27", To: "2027-02-18", Current: true},
+			{ID: "m6a", Name: "30th CELEBRATION", From: "2026-09-16", To: "2026-11-26", Current: false},
+		}, got.Environments)
+		// シーズンの ID は、成績の条件に渡す形(接頭辞なし)にする
+		require.Equal(t, []*entity.McpPeriodOption{
+			{ID: "2027", Name: "チャンピオンシップシリーズ2027", From: "2026-09-01", To: "2027-08-31", Current: true},
+			{ID: "2026", Name: "チャンピオンシップシリーズ2026", From: "2025-09-01", To: "2026-08-31", Current: false},
+		}, got.Seasons)
+	})
+
+	t.Run("ListPeriods_正常系_今の環境やシーズンが登録されていなければ印を付けずに返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.environment.EXPECT().Find(gomock.Any()).Return(environments, nil)
+		m.environment.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(nil, apperror.ErrRecordNotFound)
+		m.championshipSeries.EXPECT().Find(gomock.Any()).Return(seasons, nil)
+		m.championshipSeries.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(nil, apperror.ErrRecordNotFound)
+
+		got, err := u.ListPeriods(context.Background())
+
+		require.NoError(t, err)
+		require.Len(t, got.Environments, 2)
+		require.Len(t, got.Seasons, 2)
+		for _, option := range append(got.Environments, got.Seasons...) {
+			require.False(t, option.Current)
+		}
+	})
+
+	t.Run("ListPeriods_異常系_取得エラーをそのまま返す", func(t *testing.T) {
+		dbDown := errors.New("db down")
+
+		u, m := newMcpUsecase(t)
+		m.environment.EXPECT().Find(gomock.Any()).Return(nil, dbDown)
+		_, err := u.ListPeriods(context.Background())
+		require.ErrorIs(t, err, dbDown)
+
+		u, m = newMcpUsecase(t)
+		m.environment.EXPECT().Find(gomock.Any()).Return(environments, nil)
+		m.environment.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(nil, dbDown)
+		_, err = u.ListPeriods(context.Background())
+		require.ErrorIs(t, err, dbDown)
+
+		u, m = newMcpUsecase(t)
+		m.environment.EXPECT().Find(gomock.Any()).Return(environments, nil)
+		m.environment.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(environments[0], nil)
+		m.championshipSeries.EXPECT().Find(gomock.Any()).Return(nil, dbDown)
+		_, err = u.ListPeriods(context.Background())
+		require.ErrorIs(t, err, dbDown)
+
+		u, m = newMcpUsecase(t)
+		m.environment.EXPECT().Find(gomock.Any()).Return(environments, nil)
+		m.environment.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(environments[0], nil)
+		m.championshipSeries.EXPECT().Find(gomock.Any()).Return(seasons, nil)
+		m.championshipSeries.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(nil, dbDown)
+		_, err = u.ListPeriods(context.Background())
+		require.ErrorIs(t, err, dbDown)
+	})
+}
+
+// mcpMatchHits は対戦を n 件作る。1件目から順に rec-1 の 1 戦目、rec-2 の 1 戦目、… と別々の記録に属する。
+func mcpMatchHits(n int) []*entity.McpMatchHit {
+	hits := make([]*entity.McpMatchHit, 0, n)
+	for i := 1; i <= n; i++ {
+		hits = append(hits, &entity.McpMatchHit{
+			Record: &entity.McpRecord{ID: fmt.Sprintf("rec-%d", i), EventDate: fmt.Sprintf("2026-12-%02d", 32-i)},
+			Order:  i,
+			Match:  &entity.Match{ID: fmt.Sprintf("mat-%d", i), UserId: "zor5SLfEfwfZ90yRVXzlxBEFARy2"},
+		})
+	}
+
+	return hits
+}
+
+func TestMcpUsecase_Matches(t *testing.T) {
+	const uid = "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+
+	t.Run("ListMatches_正常系_続きが無ければ全件に相手のポケモンの名前の対応を付けて返しカーソルは無い", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		hits := mcpMatchHits(2)
+		hits[0].Match.PokemonSprites = []*entity.PokemonSprite{{ID: "0887"}, {ID: "0006"}}
+		hits[1].Match.PokemonSprites = []*entity.PokemonSprite{{ID: "0887"}}
+
+		// 件数を指定しなければ既定の件数。持ち主は uid で引く
+		m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, &entity.McpMatchFilter{
+			OpponentDeck: "ドラパルト", Limit: McpMatchesDefaultLimit,
+		}).Return(hits, nil, nil)
+		// 名前は重複なく、現れた順にまとめて1回で引く
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), []string{"0887", "0006"}).Return(
+			map[string]string{"0887": "ドラパルト"}, nil,
+		)
+
+		filter := &entity.McpMatchFilter{OpponentDeck: "ドラパルト"}
+		got, next, err := u.ListMatches(context.Background(), uid, filter)
+
+		require.NoError(t, err)
+		require.Nil(t, next)
+		require.Len(t, got.Hits, 2)
+		require.Equal(t, map[string]string{"0887": "ドラパルト"}, got.PokemonSpriteNames)
+		// 呼び出し元の条件は書き換えない
+		require.Equal(t, 0, filter.Limit)
+	})
+
+	t.Run("ListMatches_正常系_リポジトリが返した続きの位置をそのまま返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		// 続きの有無と位置は、リポジトリが DB の返した行から決める。ここでは作り直さない
+		// (返ってきた対戦の件数から決めると、リポジトリが行を落としたときに続きを見失う)
+		cursor := &entity.McpMatchCursor{EventDate: "2026-12-29", RecordID: "rec-9", Order: 7}
+		m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, &entity.McpMatchFilter{Limit: 3}).Return(mcpMatchHits(2), cursor, nil)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(map[string]string{}, nil)
+
+		got, next, err := u.ListMatches(context.Background(), uid, &entity.McpMatchFilter{Limit: 3})
+
+		require.NoError(t, err)
+		require.Len(t, got.Hits, 2)
+		require.Same(t, cursor, next)
+	})
+
+	t.Run("ListMatches_正常系_件数は既定値と上限に丸め絞り込みはそのまま渡す", func(t *testing.T) {
+		tests := []struct {
+			name  string
+			limit int
+			want  int
+		}{
+			{"0は既定値", 0, McpMatchesDefaultLimit},
+			{"負数は既定値", -1, McpMatchesDefaultLimit},
+			{"範囲内はそのまま", 7, 7},
+			{"上限ちょうど", McpMatchesMaxLimit, McpMatchesMaxLimit},
+			{"上限を超えたら上限", McpMatchesMaxLimit + 1, McpMatchesMaxLimit},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				u, m := newMcpUsecase(t)
+
+				cursor := &entity.McpMatchCursor{EventDate: "2026-12-05", RecordID: "rec-9", Order: 2}
+				m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, &entity.McpMatchFilter{
+					OpponentDeck: "サーナイト", Result: "lose", DeckId: "deck-1", From: "2026-11-01", To: "2026-11-30",
+					EventType: entity.McpEventTypeOfficial, Stage: entity.McpMatchStageFinal, HasMemo: true,
+					Limit: tt.want, Cursor: cursor,
+				}).Return([]*entity.McpMatchHit{}, nil, nil)
+				m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), []string{}).Return(map[string]string{}, nil)
+
+				got, next, err := u.ListMatches(context.Background(), uid, &entity.McpMatchFilter{
+					OpponentDeck: "サーナイト", Result: "lose", DeckId: "deck-1", From: "2026-11-01", To: "2026-11-30",
+					EventType: entity.McpEventTypeOfficial, Stage: entity.McpMatchStageFinal, HasMemo: true,
+					Limit: tt.limit, Cursor: cursor,
+				})
+
+				require.NoError(t, err)
+				require.Nil(t, next)
+				require.Empty(t, got.Hits)
+			})
+		}
+	})
+
+	t.Run("ListMatches_正常系_記録の絞り込みはget_record専用なので渡さない", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		// 件数の上限なしで記録の全対戦を引く口は、get_record だけが使う
+		m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, &entity.McpMatchFilter{Limit: McpMatchesDefaultLimit}).Return(
+			[]*entity.McpMatchHit{}, nil, nil,
+		)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(map[string]string{}, nil)
+
+		filter := &entity.McpMatchFilter{RecordId: "rec-1"}
+		_, _, err := u.ListMatches(context.Background(), uid, filter)
+
+		require.NoError(t, err)
+		require.Equal(t, "rec-1", filter.RecordId)
+	})
+
+	t.Run("ListMatches_異常系_対戦や名前の取得エラーをそのまま返す", func(t *testing.T) {
+		dbDown := errors.New("db down")
+
+		u, m := newMcpUsecase(t)
+		m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return(nil, nil, dbDown)
+		_, _, err := u.ListMatches(context.Background(), uid, &entity.McpMatchFilter{})
+		require.ErrorIs(t, err, dbDown)
+
+		u, m = newMcpUsecase(t)
+		m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return(mcpMatchHits(1), nil, nil)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(nil, dbDown)
+		_, _, err = u.ListMatches(context.Background(), uid, &entity.McpMatchFilter{})
+		require.ErrorIs(t, err, dbDown)
+	})
+}

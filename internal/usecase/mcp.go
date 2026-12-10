@@ -1,0 +1,754 @@
+package usecase
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
+	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
+	"github.com/vsrecorder/core-apiserver/internal/domain/repository"
+)
+
+const (
+	// McpRecordsDefaultLimit は記録の一覧で件数を指定しなかったときの件数。
+	McpRecordsDefaultLimit = 20
+	// McpRecordsMaxLimit は記録の一覧で1回に返す件数の上限。
+	// AI エージェントは返ってきた全文を読み込むので、既存の一覧(helper.MaxLimit=100)より小さくする。
+	// 続きはカーソルで取れる。
+	McpRecordsMaxLimit = 50
+
+	// McpDecksDefaultLimit / McpDecksMaxLimit はデッキの一覧の件数。1件が小さいので記録より多く返す。
+	McpDecksDefaultLimit = 50
+	McpDecksMaxLimit     = 100
+
+	// McpOpponentDecksDefaultLimit / McpOpponentDecksMaxLimit は相手デッキ別の成績で返す行数。
+	// 相手デッキは表記のゆれごとに行が分かれ、対戦が多いと数百行になるので、対戦数の多い順に切る。
+	McpOpponentDecksDefaultLimit = 30
+	McpOpponentDecksMaxLimit     = 100
+
+	// McpMatchesDefaultLimit / McpMatchesMaxLimit は対戦の検索で返す件数。対戦1件は記録1件より
+	// 小さいので多めに返す(本番の 2026-12-11 時点で、対戦がいちばん多い利用者でも 461 件)。
+	McpMatchesDefaultLimit = 30
+	McpMatchesMaxLimit     = 100
+)
+
+/*
+ * McpInterface は、外部の AI エージェントへ MCP で見せる読み取りをまとめる
+ * (adr/personal-access-token-and-mcp.md の D4)。
+ *
+ * どのメソッドも userId(個人用アクセストークンの持ち主)のデータだけを返す。
+ * 引数で他人を指定できる余地は作らない。
+ */
+type McpInterface interface {
+	// ListRecords は userId の記録を、対戦した日の新しい順に返す。勝敗の集計つき。
+	// next は続きの位置で、最後のページなら nil。
+	// filter.Limit は 0 以下なら既定の件数に、上限を超えていれば上限に丸める。
+	ListRecords(
+		ctx context.Context,
+		userId string,
+		filter *entity.McpRecordFilter,
+	) (records []*entity.McpRecord, next *entity.McpRecordCursor, err error)
+
+	// GetRecord は userId の記録1件と、その全対戦を返す。
+	// 存在しない・削除済み・他人の記録は、区別せず apperror.ErrRecordNotFound を返す。
+	GetRecord(
+		ctx context.Context,
+		userId string,
+		recordId string,
+	) (*entity.McpRecordDetail, error)
+
+	// ListMatches は userId の対戦を、記録をまたいで探す。対戦した日の新しい順
+	// (同じ日は記録ごとにまとめ、記録の中では並び順)。対戦が属する記録の情報つき。
+	// next は続きの位置で、最後のページなら nil。
+	// filter.Limit は 0 以下なら既定の件数に、上限を超えていれば上限に丸める。
+	ListMatches(
+		ctx context.Context,
+		userId string,
+		filter *entity.McpMatchFilter,
+	) (list *entity.McpMatchList, next *entity.McpMatchCursor, err error)
+
+	// ListDecks は userId のデッキを新しい順に返す。next は続きの位置で、最後のページなら空文字。
+	// filter.Limit は 0 以下なら既定の件数に、上限を超えていれば上限に丸める。
+	ListDecks(
+		ctx context.Context,
+		userId string,
+		filter *entity.McpDeckFilter,
+	) (decks []*entity.McpDeck, next string, err error)
+
+	// GetDeck は userId のデッキ1件と、その全バージョン(バージョンごとの成績つき)を返す。
+	// 存在しない・削除済み・他人のデッキは、区別せず apperror.ErrRecordNotFound を返す。
+	GetDeck(
+		ctx context.Context,
+		userId string,
+		deckId string,
+	) (*entity.McpDeckDetail, error)
+
+	// 以下の成績は、画面と同じ数え方(既存の集計のリポジトリ)で集計する。
+	// 本人が成績の集計から外した記録は含まない。filter の期間がすべて空なら全期間。
+	// 指定された環境・シーズンが無ければ apperror.ErrEnvironmentNotFound / ErrSeasonNotFound を返す。
+
+	// GetOverallStats は userId の全体の成績(記録数・イベント数・対戦の勝敗)を返す。
+	GetOverallStats(
+		ctx context.Context,
+		userId string,
+		filter *entity.McpStatFilter,
+	) (*entity.UserStat, error)
+
+	// GetDeckStats は userId の使用デッキ別の成績を、対戦数の多い順に返す。
+	GetDeckStats(
+		ctx context.Context,
+		userId string,
+		filter *entity.McpStatFilter,
+	) (*entity.McpDeckStats, error)
+
+	// GetOpponentDeckStats は userId の相手デッキ別の成績を、対戦数の多い順に返す。
+	// deckId が空でなければ、そのデッキを使った記録だけを集計する。
+	// limit は 0 以下なら既定の行数に、上限を超えていれば上限に丸める。
+	GetOpponentDeckStats(
+		ctx context.Context,
+		userId string,
+		filter *entity.McpStatFilter,
+		deckId string,
+		limit int,
+	) (*entity.McpOpponentDeckStats, error)
+
+	// ListPeriods は成績の期間に指定できる環境とシーズンを返す。利用者によらない。
+	ListPeriods(
+		ctx context.Context,
+	) (*entity.McpPeriods, error)
+}
+
+type Mcp struct {
+	recordRepository                   repository.McpRecordInterface
+	deckRepository                     repository.McpDeckInterface
+	matchSearchRepository              repository.McpMatchInterface
+	matchRepository                    repository.MatchInterface
+	pokemonSpriteNameRepository        repository.PokemonSpriteNameInterface
+	userStatRepository                 repository.UserStatInterface
+	deckUsageStatRepository            repository.DeckUsageStatInterface
+	opponentDeckUsageStatRepository    repository.OpponentDeckUsageStatInterface
+	environmentRepository              repository.EnvironmentInterface
+	officialEventEnvironmentRepository repository.OfficialEventEnvironmentInterface
+	championshipSeriesRepository       repository.ChampionshipSeriesInterface
+}
+
+func NewMcp(
+	recordRepository repository.McpRecordInterface,
+	deckRepository repository.McpDeckInterface,
+	matchSearchRepository repository.McpMatchInterface,
+	matchRepository repository.MatchInterface,
+	pokemonSpriteNameRepository repository.PokemonSpriteNameInterface,
+	userStatRepository repository.UserStatInterface,
+	deckUsageStatRepository repository.DeckUsageStatInterface,
+	opponentDeckUsageStatRepository repository.OpponentDeckUsageStatInterface,
+	environmentRepository repository.EnvironmentInterface,
+	officialEventEnvironmentRepository repository.OfficialEventEnvironmentInterface,
+	championshipSeriesRepository repository.ChampionshipSeriesInterface,
+) McpInterface {
+	return &Mcp{
+		recordRepository:                   recordRepository,
+		deckRepository:                     deckRepository,
+		matchSearchRepository:              matchSearchRepository,
+		matchRepository:                    matchRepository,
+		pokemonSpriteNameRepository:        pokemonSpriteNameRepository,
+		userStatRepository:                 userStatRepository,
+		deckUsageStatRepository:            deckUsageStatRepository,
+		opponentDeckUsageStatRepository:    opponentDeckUsageStatRepository,
+		environmentRepository:              environmentRepository,
+		officialEventEnvironmentRepository: officialEventEnvironmentRepository,
+		championshipSeriesRepository:       championshipSeriesRepository,
+	}
+}
+
+// clampMcpLimit は件数の指定を、0 以下なら既定値に、上限を超えていれば上限に丸める。
+func clampMcpLimit(limit int, defaultLimit int, maxLimit int) int {
+	if limit <= 0 {
+		return defaultLimit
+	}
+	if limit > maxLimit {
+		return maxLimit
+	}
+
+	return limit
+}
+
+func (u *Mcp) ListRecords(
+	ctx context.Context,
+	userId string,
+	filter *entity.McpRecordFilter,
+) ([]*entity.McpRecord, *entity.McpRecordCursor, error) {
+	limit := clampMcpLimit(filter.Limit, McpRecordsDefaultLimit, McpRecordsMaxLimit)
+
+	// 続きがあるかを知るために1件多く引く(件数を数える別のクエリを足さない)。
+	// 呼び出し元の filter は書き換えない。
+	query := *filter
+	query.Limit = limit + 1
+
+	records, err := u.recordRepository.FindByUserId(ctx, userId, &query)
+	if err != nil {
+		logError(ctx, err)
+		return nil, nil, err
+	}
+
+	var next *entity.McpRecordCursor
+	if len(records) > limit {
+		records = records[:limit]
+		last := records[len(records)-1]
+		next = &entity.McpRecordCursor{EventDate: last.EventDate, ID: last.ID}
+	}
+
+	if err := u.attachSummaries(ctx, userId, records); err != nil {
+		logError(ctx, err)
+		return nil, nil, err
+	}
+
+	return records, next, nil
+}
+
+func (u *Mcp) GetRecord(
+	ctx context.Context,
+	userId string,
+	recordId string,
+) (*entity.McpRecordDetail, error) {
+	// 持ち主の確認はこの取得が兼ねる(リポジトリが user_id を条件に含める)。
+	// ここを通った後の recordId は本人の記録なので、以降は recordId だけで引いてよい。
+	record, err := u.recordRepository.FindByIdAndUserId(ctx, recordId, userId)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	if err := u.attachSummaries(ctx, userId, []*entity.McpRecord{record}); err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	// 対戦は、対戦の検索(list_matches)と同じ読み取りで引く。対戦・ゲームは本人のものだけ、タグは
+	// 本人のものとプリセットだけが返り、並びは記録の中の並び順(1戦目から)。「何戦目か」を数える
+	// 場所が1つなので、list_matches の order と食い違わない。
+	// 既存の Match.FindByRecordId は記録の ID だけで引き、対戦・ゲーム・タグの持ち主を見ない。
+	// 参照先が本人のものかは今は保存時に検証しているが(usecase/ownership.go)、それ以前は
+	// 他人の記録へ対戦を足す書き込みができた。その頃の行が残っていても、他人が書いた
+	// 相手デッキやメモを外へ出さない。
+	// 勝敗の集計(attachSummaries)は既存の一覧と同じ数え方のままにしてあるので、返さない対戦が
+	// あるときは集計と対戦の数が合わなくなる。画面の数字と揃えることを優先している。
+	hits, _, err := u.matchSearchRepository.FindByUserId(ctx, userId, &entity.McpMatchFilter{RecordId: recordId})
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	matches := make([]*entity.Match, 0, len(hits))
+	for _, hit := range hits {
+		matches = append(matches, hit.Match)
+	}
+
+	// スプライトは ID(図鑑番号など)のままでは AI に意味が伝わらないので、名前に直す対応を付ける。
+	spriteIds := []string{}
+	seen := map[string]struct{}{}
+	for _, match := range matches {
+		for _, sprite := range match.PokemonSprites {
+			if _, ok := seen[sprite.ID]; ok {
+				continue
+			}
+			seen[sprite.ID] = struct{}{}
+			spriteIds = append(spriteIds, sprite.ID)
+		}
+	}
+
+	spriteNames, err := u.pokemonSpriteNameRepository.FindNamesByIds(ctx, spriteIds)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	return &entity.McpRecordDetail{
+		Record:             record,
+		Matches:            matches,
+		PokemonSpriteNames: spriteNames,
+	}, nil
+}
+
+// attachSummaries は records に対戦の勝敗の集計を付ける。記録が何件でも1クエリで済ませる。
+// 勝敗の数え方は既存の記録一覧と同じもの(repository.MatchInterface.FindSummariesByRecordIds)を使い、
+// 画面と AI の答えで数字が食い違わないようにする。
+func (u *Mcp) attachSummaries(
+	ctx context.Context,
+	userId string,
+	records []*entity.McpRecord,
+) error {
+	if len(records) == 0 {
+		return nil
+	}
+
+	recordIds := make([]string, 0, len(records))
+	for _, record := range records {
+		recordIds = append(recordIds, record.ID)
+	}
+
+	summaries, err := u.matchRepository.FindSummariesByRecordIds(ctx, userId, recordIds)
+	if err != nil {
+		return err
+	}
+
+	summaryByRecordId := make(map[string]*entity.MatchSummary, len(summaries))
+	for _, summary := range summaries {
+		summaryByRecordId[summary.RecordId] = summary
+	}
+
+	for _, record := range records {
+		record.Summary = summaryByRecordId[record.ID]
+	}
+
+	return nil
+}
+
+func (u *Mcp) ListMatches(
+	ctx context.Context,
+	userId string,
+	filter *entity.McpMatchFilter,
+) (*entity.McpMatchList, *entity.McpMatchCursor, error) {
+	limit := clampMcpLimit(filter.Limit, McpMatchesDefaultLimit, McpMatchesMaxLimit)
+
+	// 件数だけを丸めて渡す(呼び出し元の条件は書き換えない)。続きの有無と位置は、リポジトリが
+	// DB の返した行から決める。RecordId は get_record 専用で、ここでは受け取らない。
+	query := *filter
+	query.Limit = limit
+	query.RecordId = ""
+
+	// 持ち主の絞り込みはリポジトリが兼ねる(対戦・記録・ゲームのどれも user_id を条件に含める)。
+	hits, next, err := u.matchSearchRepository.FindByUserId(ctx, userId, &query)
+	if err != nil {
+		logError(ctx, err)
+		return nil, nil, err
+	}
+
+	spriteIds := newMcpSpriteIdSet()
+	for _, hit := range hits {
+		for _, sprite := range hit.Match.PokemonSprites {
+			spriteIds.add(sprite.ID)
+		}
+	}
+
+	spriteNames, err := u.pokemonSpriteNameRepository.FindNamesByIds(ctx, spriteIds.ids)
+	if err != nil {
+		logError(ctx, err)
+		return nil, nil, err
+	}
+
+	return &entity.McpMatchList{
+		Hits:               hits,
+		PokemonSpriteNames: spriteNames,
+	}, next, nil
+}
+
+func (u *Mcp) ListDecks(
+	ctx context.Context,
+	userId string,
+	filter *entity.McpDeckFilter,
+) ([]*entity.McpDeck, string, error) {
+	limit := clampMcpLimit(filter.Limit, McpDecksDefaultLimit, McpDecksMaxLimit)
+
+	// 続きがあるかを知るために1件多く引く(ListRecords と同じ)。
+	query := *filter
+	query.Limit = limit + 1
+
+	decks, err := u.deckRepository.FindByUserId(ctx, userId, &query)
+	if err != nil {
+		logError(ctx, err)
+		return nil, "", err
+	}
+
+	next := ""
+	if len(decks) > limit {
+		decks = decks[:limit]
+		next = decks[len(decks)-1].ID
+	}
+
+	spriteIds := newMcpSpriteIdSet()
+	for _, deck := range decks {
+		spriteIds.add(deck.PokemonSpriteIds...)
+	}
+
+	spriteNames, err := u.pokemonSpriteNameRepository.FindNamesByIds(ctx, spriteIds.ids)
+	if err != nil {
+		logError(ctx, err)
+		return nil, "", err
+	}
+
+	for _, deck := range decks {
+		deck.PokemonNames = mcpPokemonNames(deck.PokemonSpriteIds, spriteNames)
+	}
+
+	return decks, next, nil
+}
+
+func (u *Mcp) GetDeck(
+	ctx context.Context,
+	userId string,
+	deckId string,
+) (*entity.McpDeckDetail, error) {
+	// 持ち主の確認はこの取得が兼ねる(リポジトリが user_id を条件に含める)。
+	deck, err := u.deckRepository.FindByIdAndUserId(ctx, deckId, userId)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	versions, err := u.deckRepository.FindVersionsByDeckIdAndUserId(ctx, deckId, userId)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	// バージョンごとの成績は、デッキ詳細の画面と同じ集計を使う(全期間、不戦勝・不戦敗も数える)。
+	usage, err := u.deckUsageStatRepository.FindDeckCodeUsageStat(ctx, userId, deckId, false)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	spriteIds := newMcpSpriteIdSet()
+	spriteIds.add(deck.PokemonSpriteIds...)
+	for _, version := range versions {
+		spriteIds.add(version.PokemonSpriteIds...)
+	}
+
+	spriteNames, err := u.pokemonSpriteNameRepository.FindNamesByIds(ctx, spriteIds.ids)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	deck.PokemonNames = mcpPokemonNames(deck.PokemonSpriteIds, spriteNames)
+
+	usageByDeckCodeId := make(map[string]*entity.DeckCodeUsage, len(usage.DeckCodes))
+	for _, deckCodeUsage := range usage.DeckCodes {
+		usageByDeckCodeId[deckCodeUsage.DeckCodeId] = deckCodeUsage
+	}
+
+	for _, version := range versions {
+		// スプライトを設定していないバージョンは、画面と同じくデッキのスプライトで表す。
+		if len(version.PokemonSpriteIds) == 0 {
+			version.PokemonNames = deck.PokemonNames
+		} else {
+			version.PokemonNames = mcpPokemonNames(version.PokemonSpriteIds, spriteNames)
+		}
+
+		version.Usage = usageByDeckCodeId[version.ID]
+		delete(usageByDeckCodeId, version.ID)
+	}
+
+	// 返すバージョンに当てはまらなかった成績(削除済みのバージョンで記録した対戦など)は、
+	// 「どのバージョンにも入らない対戦」に足す。捨てると、バージョンの合計がデッキ全体の対戦数と
+	// 合わない理由が AI にも利用者にも分からなくなる。
+	unassigned := usage.UnassignedCount
+	for _, deckCodeUsage := range usageByDeckCodeId {
+		unassigned += deckCodeUsage.Count
+	}
+
+	return &entity.McpDeckDetail{
+		Deck:                 deck,
+		Versions:             versions,
+		UnassignedMatchCount: unassigned,
+	}, nil
+}
+
+/*
+ * statPeriod は成績の条件を、集計のリポジトリへ渡す期間(repository.StatPeriod)に直す。
+ *
+ * 期間の作り方(週は月曜始まり、シーズンは championship_series、環境は例外イベントつき)は
+ * 画面向けの集計(UserStat・DeckUsageStat・OpponentDeckUsageStat)と同じ部品を使う。それらの
+ * usecase を呼ばずにここで組み立てているのは、何も指定しなかったときの扱いが usecase ごとに
+ * 違うため(当月になるもの・全期間になるもの・全期間用の引数を持つものがある)。AI エージェントから
+ * 見て3つの成績のツールで期間の意味が食い違わないよう、ここで「指定なしは全期間」に揃える。
+ */
+func (u *Mcp) statPeriod(
+	ctx context.Context,
+	filter *entity.McpStatFilter,
+) (repository.StatPeriod, error) {
+	now := timeNow().Local()
+
+	var from, to time.Time
+
+	switch {
+	case filter.Week != "":
+		var err error
+		from, to, err = weekRange(filter.Week, now)
+		if err != nil {
+			return repository.StatPeriod{}, err
+		}
+	case filter.YearMonth != "":
+		t, err := time.Parse("2006-01", filter.YearMonth)
+		if err != nil {
+			return repository.StatPeriod{}, err
+		}
+		from = time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.Local)
+		to = from.AddDate(0, 1, 0)
+	case filter.Season != "":
+		var err error
+		from, to, err = seasonRange(ctx, u.championshipSeriesRepository, filter.Season, now)
+		if err != nil {
+			if errors.Is(err, apperror.ErrRecordNotFound) {
+				return repository.StatPeriod{}, apperror.ErrSeasonNotFound
+			}
+			return repository.StatPeriod{}, err
+		}
+	}
+
+	period, err := buildStatPeriod(ctx, u.environmentRepository, u.officialEventEnvironmentRepository, filter.EnvironmentId, from, to)
+	if err != nil {
+		// buildStatPeriod が「見つからない」を返すのは、指定された環境が無いときだけ
+		// (今の環境を引く処理の「見つからない」は中で握っている)。
+		if errors.Is(err, apperror.ErrRecordNotFound) {
+			return repository.StatPeriod{}, apperror.ErrEnvironmentNotFound
+		}
+		return repository.StatPeriod{}, err
+	}
+
+	return period, nil
+}
+
+func (u *Mcp) GetOverallStats(
+	ctx context.Context,
+	userId string,
+	filter *entity.McpStatFilter,
+) (*entity.UserStat, error) {
+	period, err := u.statPeriod(ctx, filter)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	// レギュレーション(0 = 絞り込まない)は条件に取っていない。
+	stat, err := u.userStatRepository.FindUserStat(ctx, userId, period, 0, filter.ExcludeDefaultMatches)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	return stat, nil
+}
+
+func (u *Mcp) GetDeckStats(
+	ctx context.Context,
+	userId string,
+	filter *entity.McpStatFilter,
+) (*entity.McpDeckStats, error) {
+	period, err := u.statPeriod(ctx, filter)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	stat, err := u.deckUsageStatRepository.FindDeckUsageStat(ctx, userId, period, 0, filter.ExcludeDefaultMatches)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	// 全期間の集計には、対戦が1つも無いデッキ(集計から外した記録しか無いものなど)の行も入っている
+	// (デッキ一覧の画面向け)。成績としては意味が無いので落とす。
+	decks := make([]*entity.DeckUsage, 0, len(stat.Decks))
+	deckIds := make([]string, 0, len(stat.Decks))
+	spriteIds := newMcpSpriteIdSet()
+	for _, deck := range stat.Decks {
+		if deck.Count == 0 {
+			continue
+		}
+
+		decks = append(decks, deck)
+		deckIds = append(deckIds, deck.DeckId)
+	}
+
+	// デッキ名は、本人のデッキ(削除済みを除く)から引き直す。集計のクエリは記録の deck_id を
+	// そのまま decks に繋いでいて、持ち主も削除済みかも見ない(画面は削除済みのデッキ名も出す)。
+	// list_records と同じく、他人が付けた名前と、利用者が消したデッキの名前は出さない。
+	names, err := u.deckRepository.FindNamesByIdsAndUserId(ctx, deckIds, userId)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	for _, deck := range decks {
+		name, ok := names[deck.DeckId]
+		deck.Name = name
+
+		// 名前を出さないデッキは、デッキを表すポケモンも出さない。集計のクエリはスプライトも
+		// 記録の deck_id・deck_code_id からそのまま引いていて、デッキを消しても
+		// スプライトの行は残る(論理削除)。
+		if !ok {
+			deck.PokemonSprites = nil
+		}
+	}
+
+	for _, deck := range decks {
+		for _, sprite := range deck.PokemonSprites {
+			spriteIds.add(sprite.ID)
+		}
+	}
+
+	spriteNames, err := u.pokemonSpriteNameRepository.FindNamesByIds(ctx, spriteIds.ids)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	return &entity.McpDeckStats{
+		// DeckUsageStat.TotalRecords は名前に反して対戦の数(infrastructure.DeckUsageStat が対戦数を入れている)。
+		TotalMatches:       stat.TotalRecords,
+		Decks:              decks,
+		PokemonSpriteNames: spriteNames,
+	}, nil
+}
+
+func (u *Mcp) GetOpponentDeckStats(
+	ctx context.Context,
+	userId string,
+	filter *entity.McpStatFilter,
+	deckId string,
+	limit int,
+) (*entity.McpOpponentDeckStats, error) {
+	period, err := u.statPeriod(ctx, filter)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	// deckId が他人のデッキでも、集計は userId の記録だけが対象なので他人のデータは混ざらない
+	// (そのデッキを使った本人の記録が無ければ 0 件になる)。
+	stat, err := u.opponentDeckUsageStatRepository.FindOpponentDeckUsageStat(ctx, userId, period, deckId, 0, filter.ExcludeDefaultMatches)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	decks := stat.Decks
+	totalDecks := len(decks)
+	if limit = clampMcpLimit(limit, McpOpponentDecksDefaultLimit, McpOpponentDecksMaxLimit); len(decks) > limit {
+		decks = decks[:limit]
+	}
+
+	spriteIds := newMcpSpriteIdSet()
+	for _, deck := range decks {
+		for _, sprite := range deck.PokemonSprites {
+			spriteIds.add(sprite.ID)
+		}
+	}
+
+	spriteNames, err := u.pokemonSpriteNameRepository.FindNamesByIds(ctx, spriteIds.ids)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	return &entity.McpOpponentDeckStats{
+		TotalMatches:       stat.TotalMatches,
+		TotalDecks:         totalDecks,
+		Decks:              decks,
+		PokemonSpriteNames: spriteNames,
+	}, nil
+}
+
+func (u *Mcp) ListPeriods(
+	ctx context.Context,
+) (*entity.McpPeriods, error) {
+	environments, err := u.environmentRepository.Find(ctx)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	// 「今の環境」「今のシーズン」の決め方は、成績の集計(buildStatPeriod・seasonRange)と同じ問い合わせを使う。
+	// 見つからない(マスタがまだ登録されていない)のは異常ではなく、どれにも印を付けないだけ。
+	currentEnvironmentId := ""
+	currentEnvironment, err := u.environmentRepository.FindByDate(ctx, timeNow())
+	if err != nil && !errors.Is(err, apperror.ErrRecordNotFound) {
+		logError(ctx, err)
+		return nil, err
+	}
+	if currentEnvironment != nil {
+		currentEnvironmentId = currentEnvironment.ID
+	}
+
+	seasons, err := u.championshipSeriesRepository.Find(ctx)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	currentSeasonId := ""
+	currentSeason, err := u.championshipSeriesRepository.FindByDate(ctx, timeNow().Local())
+	if err != nil && !errors.Is(err, apperror.ErrRecordNotFound) {
+		logError(ctx, err)
+		return nil, err
+	}
+	if currentSeason != nil {
+		currentSeasonId = currentSeason.ID
+	}
+
+	periods := &entity.McpPeriods{
+		Environments: make([]*entity.McpPeriodOption, 0, len(environments)),
+		Seasons:      make([]*entity.McpPeriodOption, 0, len(seasons)),
+	}
+
+	// 期間は DATE の列で、時刻 0 時の time.Time で返る。Location を変換せず、その値の年月日を
+	// そのまま使う(変換すると前日・翌日にずれる)。
+	for _, environment := range environments {
+		periods.Environments = append(periods.Environments, &entity.McpPeriodOption{
+			ID:      environment.ID,
+			Name:    environment.Title,
+			From:    environment.FromDate.Format(time.DateOnly),
+			To:      environment.ToDate.Format(time.DateOnly),
+			Current: environment.ID == currentEnvironmentId,
+		})
+	}
+
+	for _, season := range seasons {
+		periods.Seasons = append(periods.Seasons, &entity.McpPeriodOption{
+			// 成績の条件の season は、championship_series.id から接頭辞を除いた識別子(seasonRange を参照)。
+			ID:      strings.TrimPrefix(season.ID, championshipSeriesIdPrefix),
+			Name:    season.Title,
+			From:    season.FromDate.Format(time.DateOnly),
+			To:      season.ToDate.Format(time.DateOnly),
+			Current: season.ID == currentSeasonId,
+		})
+	}
+
+	return periods, nil
+}
+
+// mcpSpriteIdSet は、名前を引くスプライト ID を重複なく、現れた順に集める。
+type mcpSpriteIdSet struct {
+	ids  []string
+	seen map[string]struct{}
+}
+
+func newMcpSpriteIdSet() *mcpSpriteIdSet {
+	return &mcpSpriteIdSet{ids: []string{}, seen: map[string]struct{}{}}
+}
+
+func (s *mcpSpriteIdSet) add(ids ...string) {
+	for _, id := range ids {
+		if _, ok := s.seen[id]; ok {
+			continue
+		}
+		s.seen[id] = struct{}{}
+		s.ids = append(s.ids, id)
+	}
+}
+
+// mcpPokemonNames はスプライト ID の並びを名前の並びに直す。
+// マスタに名前の無い ID は落とす(ID だけ渡しても AI には意味が伝わらない)。
+func mcpPokemonNames(spriteIds []string, names map[string]string) []string {
+	ret := make([]string, 0, len(spriteIds))
+	for _, id := range spriteIds {
+		if name := names[id]; name != "" {
+			ret = append(ret, name)
+		}
+	}
+
+	return ret
+}

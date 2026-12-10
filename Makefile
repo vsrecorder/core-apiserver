@@ -131,6 +131,10 @@ mockgen:
 	mockgen -source=./internal/domain/repository/cityleague_schedule.go -destination=./internal/mock/mock_repository/cityleague_schedule.go
 	mockgen -source=./internal/domain/repository/unofficial_event.go -destination=./internal/mock/mock_repository/unofficial_event.go
 	mockgen -source=./internal/domain/repository/push_subscription.go -destination=./internal/mock/mock_repository/push_subscription.go
+	mockgen -source=./internal/domain/repository/api_token.go -destination=./internal/mock/mock_repository/api_token.go
+	mockgen -source=./internal/domain/repository/mcp_record.go -destination=./internal/mock/mock_repository/mcp_record.go
+	mockgen -source=./internal/domain/repository/mcp_deck.go -destination=./internal/mock/mock_repository/mcp_deck.go
+	mockgen -source=./internal/domain/repository/mcp_match.go -destination=./internal/mock/mock_repository/mcp_match.go
 	mockgen -source=./internal/domain/repository/push_delivery.go -destination=./internal/mock/mock_repository/push_delivery.go
 	mockgen -source=./internal/domain/repository/user_acquisition.go -destination=./internal/mock/mock_repository/user_acquisition.go
 	mockgen -source=./internal/domain/repository/push_sender.go -destination=./internal/mock/mock_repository/push_sender.go
@@ -180,6 +184,8 @@ mockgen:
 	mockgen -source=./internal/usecase/unofficial_event.go -destination=./internal/mock/mock_usecase/unofficial_event.go
 	mockgen -source=./internal/usecase/user_player.go -destination=./internal/mock/mock_usecase/user_player.go
 	mockgen -source=./internal/usecase/push_subscription.go -destination=./internal/mock/mock_usecase/push_subscription.go
+	mockgen -source=./internal/usecase/api_token.go -destination=./internal/mock/mock_usecase/api_token.go
+	mockgen -source=./internal/usecase/mcp.go -destination=./internal/mock/mock_usecase/mcp.go
 	mockgen -source=./internal/usecase/push_delivery.go -destination=./internal/mock/mock_usecase/push_delivery.go
 	mockgen -source=./internal/usecase/user_acquisition.go -destination=./internal/mock/mock_usecase/user_acquisition.go
 	mockgen -source=./internal/usecase/push_notifier.go -destination=./internal/mock/mock_usecase/push_notifier.go

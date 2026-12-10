@@ -30,6 +30,7 @@ type contextKey int
 const (
 	requestIDKey contextKey = iota
 	uidKey
+	apiTokenIDKey
 )
 
 // ContextWithRequestID は request_id を載せた context を返す。
@@ -64,6 +65,26 @@ func UIDFromContext(ctx context.Context) string {
 	return uid
 }
 
+// ContextWithApiTokenID は個人用アクセストークンの ID を載せた context を返す。
+//
+// 載せるのは ID(api_tokens.id)で、平文でもハッシュでもない。外部のサービスに預けた鍵による
+// 要求を、ログの上で「どのトークンから来たか」まで追えるようにするためのもの
+// (漏れが疑われたとき、そのトークンで何が読まれたかを調べる手掛かりになる)。
+func ContextWithApiTokenID(ctx context.Context, apiTokenID string) context.Context {
+	return context.WithValue(ctx, apiTokenIDKey, apiTokenID)
+}
+
+// ApiTokenIDFromContext は context から個人用アクセストークンの ID を取り出す。無い場合は空文字を返す。
+func ApiTokenIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+
+	apiTokenID, _ := ctx.Value(apiTokenIDKey).(string)
+
+	return apiTokenID
+}
+
 // ContextHandler は slog.Handler をラップし、context が持つ request_id / uid を
 // 全てのログレコードへ自動付与する。
 //
@@ -86,6 +107,10 @@ func (h *ContextHandler) Handle(ctx context.Context, record slog.Record) error {
 
 	if uid := UIDFromContext(ctx); uid != "" {
 		record.AddAttrs(slog.String("uid", uid))
+	}
+
+	if apiTokenID := ApiTokenIDFromContext(ctx); apiTokenID != "" {
+		record.AddAttrs(slog.String("api_token_id", apiTokenID))
 	}
 
 	return h.Handler.Handle(ctx, record)

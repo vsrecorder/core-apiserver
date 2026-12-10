@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/config"
-	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/joho/godotenv"
 	"github.com/vsrecorder/core-apiserver/internal"
@@ -287,29 +286,8 @@ func main() {
 	)
 
 	r.SetTrustedProxies(nil)
-	r.Use(cors.New(cors.Config{
-		AllowHeaders: []string{
-			"Authorization",
-			"Content-Type",
-		},
-		AllowMethods: []string{
-			"GET",
-			"POST",
-			"PUT",
-			"PATCH",
-			"DELETE",
-			"OPTIONS",
-		},
-		// ブラウザからこの API を直接呼ぶ経路は無い(webapp のサーバ経由で、同じオリジンの
-		// /api/v1beta へ nginx が流す)。開発用の http://localhost:3000 は本番で許す理由が無いので
-		// 外した(2026-10-31 のセキュリティ精査 L-1)。ローカルも https://local.vsrecorder.mobi 経由
-		AllowOrigins: []string{
-			"https://vsrecorder.mobi",
-			"https://local.vsrecorder.mobi",
-		},
-		AllowCredentials: false,
-		MaxAge:           1 * time.Hour,
-	}))
+	// MCP の経路は CORS の検査を通さない(理由は internal.CORSMiddleware を参照)。
+	r.Use(internal.CORSMiddleware(controller.McpPaths(relativePath)...))
 
 	/*
 	 * 死活確認。docker の healthcheck(--health)と、デプロイ後の待ち合わせから叩かれる。
@@ -383,6 +361,7 @@ func main() {
 			infrastructure.NewUserAcquisition(db),
 			infrastructure.NewUserGym(db),
 			infrastructure.NewDeckCodePost(db),
+			infrastructure.NewApiToken(db),
 			infrastructure.NewTransactionManager(db),
 			badgeEvaluation,
 		),
@@ -594,6 +573,61 @@ func main() {
 		usecase.NewPushSubscription(
 			infrastructure.NewPushSubscription(db),
 		),
+	).RegisterRoute(relativePath)
+
+	// 個人用アクセストークン(AI エージェントなど外部のサービスに預ける読み取り専用の鍵)と、
+	// それで本人のデータを読む MCP エンドポイント。どちらも VSRECORDER_MCP_ENABLED が "true" の
+	// ときだけ有効にする(未設定は無効。adr/personal-access-token-and-mcp.md の D6)。
+	// そのうえで、VSRECORDER_MCP_ALLOWED_USER_IDS(カンマ区切りの uid)に書いた利用者にだけ許す
+	// (公開の前に、運用者が本番のデータで確かめるため)。全員に許すには "*" を書く。
+	// 空・未設定なら誰にも許さない(書き損じが全員に開く側へ倒れないように。controller.McpAccess)。
+	// 無効のときも、発行済みのトークンの一覧と失効は使える。
+	mcpAccess := controller.NewMcpAccess(
+		os.Getenv("VSRECORDER_MCP_ENABLED"),
+		os.Getenv("VSRECORDER_MCP_ALLOWED_USER_IDS"),
+	)
+	// どの状態で動いているかを、デプロイのあと docker logs で確かめられるようにする(uid は出さない)
+	switch {
+	case !mcpAccess.SwitchedOn():
+		slog.Info("mcp is disabled")
+	case mcpAccess.AllowsAllUsers():
+		slog.Info("mcp is enabled for all users")
+	case mcpAccess.AllowedUserCount() > 0:
+		slog.Info("mcp is enabled for allowed users only", "allowed_users", mcpAccess.AllowedUserCount())
+	default:
+		// スイッチは入っているのに、許す利用者が書かれていない。設定の書き損じの可能性が高い
+		slog.Warn("mcp is switched on but no users are allowed: set VSRECORDER_MCP_ALLOWED_USER_IDS to user ids, or * for all users")
+	}
+
+	// トークンで認証するルート(MCP)は、平文を usecase.ApiTokenVerifier に照会する。
+	// 未設定のままだとそのルートが 500 になる(fail closed)ので、ルート登録より前に置く。
+	authentication.SetApiTokenVerifier(usecase.NewApiTokenVerifier(infrastructure.NewApiToken(db)))
+
+	controller.NewApiToken(
+		r,
+		usecase.NewApiToken(
+			infrastructure.NewApiToken(db),
+			infrastructure.NewTransactionManager(db),
+		),
+		mcpAccess,
+	).RegisterRoute(relativePath)
+
+	controller.NewMcp(
+		r,
+		usecase.NewMcp(
+			infrastructure.NewMcpRecord(db),
+			infrastructure.NewMcpDeck(db),
+			infrastructure.NewMcpMatch(db),
+			infrastructure.NewMatch(db),
+			infrastructure.NewPokemonSpriteName(db),
+			infrastructure.NewUserStat(db),
+			infrastructure.NewDeckUsageStat(db),
+			infrastructure.NewOpponentDeckUsageStat(db),
+			infrastructure.NewEnvironment(db),
+			infrastructure.NewOfficialEventEnvironment(db),
+			infrastructure.NewChampionshipSeries(db),
+		),
+		mcpAccess,
 	).RegisterRoute(relativePath)
 
 	controller.NewPushDelivery(

@@ -6,6 +6,7 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 
@@ -122,4 +123,58 @@ func RecoveryMiddleware(logger *slog.Logger) gin.HandlerFunc {
 
 		c.AbortWithStatus(http.StatusInternalServerError)
 	})
+}
+
+/*
+ * CORSMiddleware は、ブラウザから別オリジンで呼ばれたときの許可を決める。
+ *
+ * ブラウザからこの API を直接呼ぶ経路は無い(webapp のサーバ経由で、同じオリジンの
+ * /api/v1beta へ nginx が流す)。開発用の http://localhost:3000 は本番で許す理由が無いので
+ * 外した(2026-10-31 のセキュリティ精査 L-1)。ローカルも https://local.vsrecorder.mobi 経由。
+ *
+ * exemptPaths に渡したパス(完全一致)は検査を通さない。gin-contrib/cors は、許可していない
+ * オリジンの Origin ヘッダが付いた要求を、メソッドを問わず 403 で断る。MCP の経路
+ * (controller.McpPath)は 403・404 を返さない決まりで(nginx の前段の fail2ban が数えて、
+ * 預け先のサービスの送信元を締め出すため)、ブラウザで動く MCP クライアントが Origin を
+ * 付けて来ると、正しいアクセスキーでも 403 になってしまう。
+ *
+ * 検査を外しても、別オリジンのブラウザから読めるようにはならない。CORS の応答ヘッダを
+ * 一切返さないので、ブラウザは事前確認(OPTIONS)の段階で止める。そもそも MCP の経路は
+ * Bearer のアクセスキーだけで認証し、ブラウザが自動で付ける資格情報(cookie)を使わないので、
+ * 利用者のブラウザを踏み台にした要求は成り立たない。
+ */
+func CORSMiddleware(exemptPaths ...string) gin.HandlerFunc {
+	handler := cors.New(cors.Config{
+		AllowHeaders: []string{
+			"Authorization",
+			"Content-Type",
+		},
+		AllowMethods: []string{
+			"GET",
+			"POST",
+			"PUT",
+			"PATCH",
+			"DELETE",
+			"OPTIONS",
+		},
+		AllowOrigins: []string{
+			"https://vsrecorder.mobi",
+			"https://local.vsrecorder.mobi",
+		},
+		AllowCredentials: false,
+		MaxAge:           1 * time.Hour,
+	})
+
+	exempt := make(map[string]struct{}, len(exemptPaths))
+	for _, path := range exemptPaths {
+		exempt[path] = struct{}{}
+	}
+
+	return func(c *gin.Context) {
+		if _, ok := exempt[c.Request.URL.Path]; ok {
+			return
+		}
+
+		handler(c)
+	}
 }

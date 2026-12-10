@@ -263,6 +263,9 @@ func seed(t *testing.T, tx *gorm.DB) {
 	      VALUES (?, now(), ?, ?, 'weekly_report', 'sent')`, testId("V1"), testTargetUserId, testId("S1"))
 	exec(`INSERT INTO user_acquisitions (user_id, created_at, updated_at) VALUES (?, now(), now())`, testTargetUserId)
 	exec(`INSERT INTO user_gyms (user_id, shop_id, created_at) VALUES (?, ?, now())`, testTargetUserId, shopId)
+	exec(`INSERT INTO api_tokens (id, created_at, updated_at, user_id, name, token_hash, token_hint, expires_at)
+	      VALUES (?, now(), now(), ?, 'Muse', ?, 'abcd', now() + interval '90 days')`,
+		testId("K1"), testTargetUserId, strings.Repeat("0", 64))
 }
 
 // specs のSQLはテーブル名・列名を手書きした文字列で、単体テストでは形しか見ていない。

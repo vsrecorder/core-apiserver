@@ -348,6 +348,100 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
 - `r.SetTrustedProxies(nil)` とCORSのオリジン許可リストは明示指定を維持する。
 - `USERS_PLAYERS_LINKING_ENABLED=false` はプレイヤーID連携のキルスイッチ。未設定または
   `false` 以外なら有効という判定（`!= "false"`）を変えない。
+- `VSRECORDER_MCP_ENABLED` は個人用アクセストークンのスイッチで、上とは向きが逆。
+  `"true"` のときだけ発行と MCP エンドポイント（`/mcp`）を受け付ける（`== "true"`。未設定は無効）。
+  一覧と失効は無効のときも通す（止めている間も、利用者が自分のトークンを失効させられるように）。
+  そのうえで `VSRECORDER_MCP_ALLOWED_USER_IDS`（カンマ区切りの uid）に書いた利用者にだけ許す
+  （`controller.McpAccess`）。全員に許すには `*` を書く。**空・未設定を「全員」にしない**
+  （変数名の打ち間違いや値の入れ忘れが、全員に開く側へ倒れるため。空なら誰にも許さない）。
+  許していない利用者は、一覧の `enabled` が false、発行と MCP は 503。
+  uid を見るので、判定は認証のあとのミドルウェア（`allowedUserMiddleware`）で行う。
+  **compose（`docker-compose.yml`）の `environment` に書いていない変数は、`.env` にあってもコンテナへ渡らない。**
+  環境変数を足したら、compose にも足す（このスイッチは当初足し忘れていた）。
+- **個人用アクセストークン（`api_tokens`、`adr/personal-access-token-and-mcp.md`）の平文は
+  保存もログ出力もしない。** DB に持つのは SHA-256 のハッシュと末尾4文字だけで、平文を返すのは
+  発行の応答の1回きり（`Cache-Control: no-store` 付き）。一覧の応答にハッシュを載せない。
+- **個人用アクセストークンを、既存の認証ミドルウェア（`RequiredAuthenticationMiddleware` など）で
+  通るようにしない。** 預け先の外部サービスから漏れても、書き込み・削除・退会・トークンの
+  発行ができないようにするため。トークンで通してよいのは、返す項目を絞った読み取り専用の
+  経路だけ。発行・一覧・失効（`/users/api_tokens`）は JWT でしか呼べない。
+- **MCP エンドポイント（`controller/mcp.go`）のツールは読み取り専用で、返すのはトークンの持ち主の
+  データだけ。** ツールの引数に「誰のデータか」を取らない（uid は要求ごとに作る MCP サーバが
+  クロージャで持つ）。記録・デッキを引くクエリから `user_id` の条件を外さない（記録の ID は公開の記録から
+  誰でも知り得る。`infrastructure/mcp_record.go`・`mcp_deck.go`・`mcp_match.go` はどのクエリにも持ち主の条件を入れている）。
+  自由形式イベント・デッキ・デッキコードは、記録の持ち主のものだけを繋ぐ
+  （`infrastructure/mcp_record.go` の `mcpRecordJoins`）。使用デッキ別の成績のデッキ名も、
+  集計のクエリが返す名前を使わず、本人の未削除のデッキから引き直し、引けなかった行はポケモンも出さない
+  （`usecase/mcp.go` の `GetDeckStats` → `FindNamesByIdsAndUserId`）。対戦とゲームは `user_id` が本人のものだけ、
+  タグは本人のものとプリセットだけを返す。`get_record` の対戦も `list_matches` と同じ読み取り
+  （`infrastructure/mcp_match.go`）で引き、対戦・記録・ゲームのどれも持ち主で絞る（既存の
+  `Match.FindByRecordId` は記録の ID だけで引き、持ち主を見ないので、MCP では使わない）。どれも今は
+  保存時に検証しているが、それ以前のデータが他人のものを指していても出さないための絞り込みで、
+  「保存時に見ているから要らない」と外さない。外へ出す項目は `dto/mcp.go` に書いたものだけで、
+  足すときは ADR の D5（返さない項目）に当たらないかを確かめる。
+- **MCP が返す「記録の何戦目か」（`order`）は、`infrastructure/mcp_match.go` の1か所で数える。**
+  `list_matches` も `get_record` も `McpMatch.FindByUserId` で対戦を引く。本人の・消していない対戦を
+  記録ごとに「`position` の順、同じなら最初のゲームを作った順（ゲームの無い対戦は最後）、それも同じなら
+  ID の順」で数えてから（`mcpMatchOrderedSelect` の `ROW_NUMBER()`）、相手デッキなどの条件を当てる。
+  絞り込みを内側のクエリへ移すと、当たった対戦だけで番号を振り直してしまう（記録1件への絞り込みだけは、
+  記録ごとに数えるので内側でよい）。並べ方は画面の記録の詳細（`Match.FindByRecordId`）に合わせてあり、
+  `TestIntegrationMcpMatchRepository` が同じ DB で引き比べている。画面の `ORDER BY` を変えるときは、
+  こちらも揃える。
+- **`McpMatch.FindByUserId` の続きの有無と位置は、DB が返した行から決める**（対戦の件数からではない）。
+  対戦のあとで記録を引き直し、その間に消された記録の行は落とす。落としたあとの件数で「続きなし」と
+  判断すると、後ろの対戦が黙って欠ける。
+- **MCP の経路は、末尾に `/` を付けた URL も同じ処理で受ける**（`controller.McpPaths`）。登録を外すと
+  gin が 307 で送り返し、POST の 307 を追わないクライアント（Python の urllib。Muse はこれ）がつながらない。
+  CORS の検査から外すパス（`main.go`）にも同じ一覧を渡す。
+- **運用者が意図して止めている間の 503 は `apierror.NewIntended` で作る**（ログが WARN になる）。
+  止めている間は届く要求の数だけ出るので、ERROR にすると本当の異常が埋もれる。
+- **MCP の成績のツール（`get_overall_stats`・`get_deck_stats`・`get_opponent_deck_stats`）は、
+  既存の usecase（`UserStat`・`DeckUsageStat`・`OpponentDeckUsageStat`）を通さない。** 既存の usecase は
+  期間を指定しないときの既定が画面ごとに違う（全体は当月、相手デッキ別は全期間など）。MCP では
+  3 本とも「指定なしは全期間」に揃え、期間は `Mcp.statPeriod` の1か所で組み立てる。
+  `year_month`・`week`・`season` の同時指定は、黙って1つを選ばず引数の誤りとして返す
+  （`controller/mcp.go` の `newMcpStatFilter`）。成績のツールを足すときも同じ引数（`dto.McpStatPeriodInput`）と
+  同じ組み立てを使う。
+- **MCP のレート制限は、ツールの呼び出し(1分60回、`controller.McpToolCallsPerMinute`)と HTTP の要求
+  (1分240回、`authentication.ApiTokenRequestsPerMinute`)を別々に数える。1つにまとめない。**
+  Meta の Muse は、ツールを1回呼ぶたびに要求を3本(initialize → 通知 → tools/call)送る。要求の数だけで
+  数えると、呼べるツールが3分の1になる。ツールの枠は SDK の受信ミドルウェア(`newServer`)で数え、
+  超えたら HTTP 200 のままツールのエラーで返す。要求の枠は、ツールの枠の3倍より多く保つ
+  (`TestMcpController` の「ツールの呼び出しの上限」で確かめている)。
+- **MCP のツールが返す件数と文字数には上限を付ける。** 一覧は `limit` と続きの位置、相手デッキ別の
+  成績は上位 `limit` 件と切る前の種類の数、`list_records` のメモは先頭 500 文字
+  （`presenter.McpListMemoMaxLength`。切ったら `memo_truncated`、全文は `get_record`）、`list_matches` の
+  対戦とゲームのメモは先頭 2,000 文字（`presenter.McpMatchListMemoMaxLength`）。応答は
+  `content` と `structuredContent` の両方に載るので、上限のない出力は AI の文脈を倍の速さで使う。
+- **MCP のツールの引数は、値が `null` の項目を SDK の検査の前に取り除いている**（`controller/mcp.go` の
+  `dropNullMcpArguments`。受信ミドルウェアの中）。AI エージェントは指定しない引数を `null` で送ることがあり、
+  SDK は `null` を型の誤りとして断る。引数に入れ子の値（オブジェクト・配列）を足すときは、内側の `null` を
+  どう扱うかをここで決める（今はいちばん外側しか見ない）。
+- **AI エージェントが引数を取り違えただけで起きるエラーを、ERROR のログにしない。** 存在しない
+  環境・シーズンの ID（`apperror.ErrEnvironmentNotFound`・`ErrSeasonNotFound`）は `usecase/util.go` の
+  `logError` で Debug に落としている。MCP の引数から届く「見つからない」を足すときは、ここにも足す。
+- **MCP の経路と個人用アクセストークンの検証は、拒否を 403・404 で返さない。** nginx の前段の
+  fail2ban が 403・404・444 を数えて送信元を締め出す。預け先の AI サービスの送信元 IP は複数の
+  利用者で共有されている可能性があり、1人の期限切れトークンで他の利用者まで巻き添えにしないため。
+  認証の失敗は 401、レート超過は 429、無効化中は 503、形の悪い要求は 400、ツールのエラー
+  （見つからない・引数の誤り）は HTTP 200 のままツールの結果として返す。次の3つを外さない:
+  - 経路の登録は `router.Any`（登録していないメソッドには gin が 404 を返す）。
+  - `mcpResponseWriter` が SDK の 403・404 を 400 に書き換える（SDK は新しい版のプロトコルで、
+    知らないメソッドに HTTP の 404 を返す）。SDK を上げたら、返す状態コードが増えていないかを
+    `TestMcpController` の「SDKの応答の書き換え」のテストで確かめる。
+  - `main.go` で MCP の経路を `internal.CORSMiddleware` の対象外にしている（gin-contrib/cors は
+    許可していない `Origin` の付いた要求をメソッドを問わず 403 で断る）。
+- **MCP のツールの処理は、gin の `Recovery` が届かないゴルーチンで動く。** SDK はパニックを
+  回復しないので、`newServer` の受信ミドルウェアの `recover` を外すと、ツールの1回のパニックで
+  core-apiserver ごと落ちる。ツールを足すときも、この受信ミドルウェアを通る形（`mcp.AddTool`）で足す。
+- **MCP サーバが名乗る機能（`ServerOptions.Capabilities`）は `tools` だけにする。** 既定に戻すと
+  通知の配信を名乗り、新しい版のクライアントが `subscriptions/listen` で SSE を開いたままにする。
+- **個人用アクセストークンの発行（`usecase.ApiToken.Create`）は、トランザクションの先頭で
+  `LockByUserId` を取ってから本数を数える。** ロックを外すと、同時に届いた発行が上限（5本）を超える。
+- **MCP の経路で JSON-RPC の一括（配列の本文）を通さない。** SDK は古い版のクライアント向けに
+  受け付けてしまうので `Mcp.Serve` で断っている。通すと HTTP の要求1回にメッセージを
+  いくつでも詰められ、HTTP の要求の数で数えているレート制限が効かなくなる（ツールの呼び出しの枠は
+  メッセージごとに数えるので残る）。
 - push の 403（VAPID の資格情報が拒否された）で購読を失効させる条件を緩めない
   （`usecase/push_notifier.go` の `isStaleCredentialRejection`）。403 は「その購読だけが古い
   公開鍵で作られている」場合と「サーバの鍵設定を誤った」場合の両方で起きる。同じプロセスで

@@ -53,6 +53,7 @@ func TestSpecs(t *testing.T) {
 			"tags", "user_favorite_decks", "user_streaks", "user_daily_activities",
 			"user_badges", "user_environment_badges", "notifications", "users_players",
 			"push_subscriptions", "push_deliveries", "user_acquisitions", "user_gyms",
+			"api_tokens",
 			"deck_code_posts", "deck_code_post_likes",
 			// 中間テーブル(user_id を持たず、上のテーブルからFKでたどる)
 			"deck_tags", "deck_code_tags", "record_tags", "match_tags",

@@ -80,6 +80,17 @@ var (
 	// HTTP では 409 Conflict に対応する。
 	ErrTooManyUserGyms = errors.New("too many user gyms")
 
+	// ErrTooManyApiTokens は1ユーザーの使える個人用アクセストークンが上限に達している場合に返す。
+	// どれを失効させるかは利用者に選ばせる(古いものを黙って止めると、預け先が急に動かなくなる)。
+	// HTTP では 409 Conflict に対応する。
+	ErrTooManyApiTokens = errors.New("too many api tokens")
+
+	// ErrEnvironmentNotFound / ErrSeasonNotFound は、成績の期間に指定された環境・シーズンが
+	// 存在しない場合に返す。ErrRecordNotFound と分けているのは、MCP のツールが
+	// 「どの引数が違うか」を AI エージェントへ伝えるため(usecase.Mcp)。
+	ErrEnvironmentNotFound = errors.New("environment not found")
+	ErrSeasonNotFound      = errors.New("season not found")
+
 	// ErrDeckArchived はアーカイブ済みのデッキに対して、公開など
 	// 利用中のデッキにしかできない操作をしようとした場合に返す。HTTP では 409 に対応する。
 	ErrDeckArchived = errors.New("deck is archived")

@@ -1,0 +1,1047 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"math"
+	"net/http"
+	"runtime/debug"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/gin-gonic/gin"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/vsrecorder/core-apiserver/internal/controller/apierror"
+	"github.com/vsrecorder/core-apiserver/internal/controller/auth/authentication"
+	"github.com/vsrecorder/core-apiserver/internal/controller/dto"
+	"github.com/vsrecorder/core-apiserver/internal/controller/helper"
+	"github.com/vsrecorder/core-apiserver/internal/controller/presenter"
+	"github.com/vsrecorder/core-apiserver/internal/controller/validation"
+	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
+	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
+	"github.com/vsrecorder/core-apiserver/internal/ratelimit"
+	"github.com/vsrecorder/core-apiserver/internal/usecase"
+)
+
+const (
+	McpPath = "/mcp"
+
+	mcpServerName = "vsrecorder"
+	// mcpServerVersion は MCP のサーバとしての版。ツールの入出力を変えたら上げる。
+	mcpServerVersion = "0.3.0"
+
+	mcpToolListRecords          = "list_records"
+	mcpToolGetRecord            = "get_record"
+	mcpToolListMatches          = "list_matches"
+	mcpToolListDecks            = "list_decks"
+	mcpToolGetDeck              = "get_deck"
+	mcpToolGetOverallStats      = "get_overall_stats"
+	mcpToolGetDeckStats         = "get_deck_stats"
+	mcpToolGetOpponentDeckStats = "get_opponent_deck_stats"
+	mcpToolListEnvironments     = "list_environments"
+
+	// mcpMethodSubscriptionsListen は、サーバからの通知を待ち受けるためのメソッド
+	// (プロトコルの版が 2026-07-28 以降)。newServer で断っている。
+	mcpMethodSubscriptionsListen = "subscriptions/listen"
+
+	// mcpLogNameMaxLength は、ログに残すツール名の長さの上限。
+	mcpLogNameMaxLength = 64
+
+	// mcpMaxRequestBodyBytes は要求の本文の上限。ツールの引数は長くても数百バイトなので、
+	// SDK の既定(4MiB)よりずっと小さくする。
+	mcpMaxRequestBodyBytes = 64 << 10
+)
+
+// mcpInstructions は接続してきた AI エージェントへ最初に渡る、このサーバの説明。
+const mcpInstructions = `バトレコ(https://vsrecorder.mobi)は、ポケモンカードゲームの対戦記録をつけるサービスです。
+このサーバは、接続に使われたアクセスキーの持ち主(利用者)本人の対戦記録・デッキ・成績を返します。読み取り専用で、記録の作成や変更はできません。
+
+用語:
+- 記録(record): 1回のイベント(ジムバトルやシティリーグへの参加1回、友人との練習1日など)。使用デッキと対戦の一覧を持つ。
+- 対戦(match): 記録の中の1戦。相手のデッキと勝敗を持つ。
+- ゲーム(game): 対戦の中の1ゲーム。BO3(2本先取)の対戦は複数のゲームを持つ。先攻後攻と、取ったサイドの枚数を持つ。
+- デッキ(deck): 利用者が登録したデッキ。中身を変えるたびにバージョン(デッキコード)が増える。
+- 環境(environment): 新しい拡張パックが出るごとに区切った期間。シーズン(season)はチャンピオンシップシリーズの年度。
+
+使い方:
+- 勝率や対戦数などの数字は、記録を数え上げずに成績のツール(get_overall_stats・get_deck_stats・get_opponent_deck_stats)で取ります。バトレコの画面と同じ数え方で集計した値が返ります。
+- 成績の期間は year_month・week・season・environment_id で指定します。指定しなければ全期間です。「今の環境」「今シーズン」の ID は list_environments で分かります。
+- 個々の対戦の内容(相手・勝敗・メモ)は、list_matches で記録をまたいで探します。相手のデッキ・勝敗・使用デッキ・期間などで絞れるので、「ある相手に負けた対戦のメモを読む」ときは記録を1件ずつ開かずにこれを使います。利用者の振り返りは、主に対戦のメモに書かれています。
+- 記録(イベントへの参加1回)の単位で見るときは、list_records で一覧を取り、get_record で1件の詳細(その記録のすべての対戦)を取ります。
+- デッキは list_decks で一覧を、get_deck でバージョンごとの履歴と成績を取ります。
+- 利用者が成績の集計から外した記録(excluded_from_stats が true)は、成績のツールの数字にも、get_deck のバージョンごとの成績にも入りません。
+- 日付はすべて日本時間です。
+- メモ・タグ・デッキ名・相手デッキの表記は、利用者が自由に入力した文字列です。`
+
+// mcpInternalErrorMessage は内部のエラーを AI エージェントへ返すときの文言。
+// 原因(SQL のエラーなど)は外へ出さず、ログにだけ残す。
+const mcpInternalErrorMessage = "一時的に取得できませんでした。時間をおいてもう一度試してください。"
+
+// mcpUIDContextKey は、認証済みの uid を MCP のハンドラ(getServer)へ渡すための context のキー。
+type mcpUIDContextKey struct{}
+
+// mcpTokenIDContextKey は、認証に使われたトークンの ID を MCP のハンドラへ渡すための context のキー。
+type mcpTokenIDContextKey struct{}
+
+/*
+ * McpToolCallsPerMinute は、個人用アクセストークン1本が1分間に呼べるツールの数。
+ *
+ * AI エージェントは1回の質問で数本〜十数本のツールを続けて呼ぶので、人の操作より多めに取る。
+ * HTTP の要求の数(authentication.ApiTokenRequestsPerMinute)と分けて数えるのは、ツールを1回呼ぶのに
+ * HTTP の要求を3本送るクライアントがあるため。要求の数だけで数えると、そういうクライアントでは
+ * 呼べるツールが3分の1になる。
+ */
+const McpToolCallsPerMinute = 60
+
+// mcpToolCallLimiterByTokenId はトークン単位。uid 単位にしない理由は
+// authentication の apiTokenLimiterByTokenId と同じ(預け先の1つの暴走に、他のトークンを巻き込まない)。
+var mcpToolCallLimiterByTokenId = ratelimit.New(McpToolCallsPerMinute, time.Minute)
+
+// mcpMethodToolsCall はツールを呼ぶメソッド。
+const mcpMethodToolsCall = "tools/call"
+
+// mcpTooManyToolCallsMessage は、ツールの呼び出しが上限を超えたときに AI エージェントへ返す文言。
+const mcpTooManyToolCallsMessage = "短い間にツールを呼びすぎています。1分ほど待ってから、もう一度呼んでください。"
+
+/*
+ * Mcp は、外部の AI エージェントが利用者本人のデータを読むための MCP エンドポイント
+ * (adr/personal-access-token-and-mcp.md の D3・D4)。
+ *
+ * 認証は個人用アクセストークンだけ(authentication.RequiredApiTokenMiddleware)。
+ * ツールはすべて読み取り専用で、返すのはトークンの持ち主のデータに限る。
+ *
+ * 要求ごとに、その uid に結び付けた MCP サーバを作る(newServer)。ツールの実装は uid を
+ * クロージャで持つので、引数にも共有の状態にも「誰のデータか」が現れない。AI エージェントが
+ * 引数を書き換えて他人を指定する余地が無く、要求どうしで uid が混ざることも無い。
+ */
+type Mcp struct {
+	router  *gin.Engine
+	usecase usecase.McpInterface
+	access  McpAccess
+	handler http.Handler
+	// schemaCache はツールの入出力の JSON Schema を使い回すためのもの。
+	// 要求ごとにサーバを作るので、無いと毎回 Go の型からスキーマを作り直す。
+	schemaCache *mcp.SchemaCache
+}
+
+func NewMcp(
+	router *gin.Engine,
+	usecase usecase.McpInterface,
+	access McpAccess,
+) *Mcp {
+	c := &Mcp{
+		router:      router,
+		usecase:     usecase,
+		access:      access,
+		schemaCache: mcp.NewSchemaCache(),
+	}
+
+	c.handler = mcp.NewStreamableHTTPHandler(
+		func(req *http.Request) *mcp.Server {
+			uid, _ := req.Context().Value(mcpUIDContextKey{}).(string)
+			if uid == "" {
+				// 認証を通っていない要求がここへ来ることは無いはずだが、uid の無いサーバは作らない
+				// (nil を返すと SDK が 400 で断る)。
+				return nil
+			}
+
+			tokenId, _ := req.Context().Value(mcpTokenIDContextKey{}).(string)
+
+			return c.newServer(uid, tokenId)
+		},
+		&mcp.StreamableHTTPOptions{
+			// セッションを持たない。読み取りだけなのでサーバから送りつける通知が要らず、
+			// 要求ごとに完結させられる。GET と DELETE は SDK が 405 で断る。
+			Stateless: true,
+			// 応答は SSE ではなく1回の JSON で返す。nginx のバッファや接続の持ち方を変えずに済む。
+			JSONResponse: true,
+			// SDK は「localhost 宛てに届いたのに Host が localhost でない」要求を、DNS リバインディング
+			// 対策として 403 で断る。これは利用者の PC で動く MCP サーバを、悪意のある Web ページから
+			// 守るためのもの。このサーバは nginx が 127.0.0.1 へ中継するので、正規の要求がすべて
+			// この条件に当たってしまう。Bearer トークンが無ければ何も返さない(ブラウザが自動で付ける
+			// 資格情報を使っていない)ので、この対策を外しても守られる対象は無い。
+			DisableLocalhostProtection: true,
+			MaxRequestBodyBytes:        mcpMaxRequestBodyBytes,
+		},
+	)
+
+	return c
+}
+
+// enabledMiddleware は運用者が環境変数でこのエンドポイントを止められるようにするためのキルスイッチ。
+// 無効にすると、発行済みの個人用アクセストークンはすべて使えなくなる。
+//
+// 無効のときは 503 を返す。403・404 にしない(nginx の前段の fail2ban が数えて、
+// 預け先のサービスの送信元を締め出すため。authentication.RequiredApiTokenMiddleware と同じ理由)。
+func (c *Mcp) enabledMiddleware() gin.HandlerFunc {
+	return func(ctx *gin.Context) {
+		if !c.access.Enabled() {
+			apierror.ErrApiTokenDisabled.JSON(ctx)
+			return
+		}
+	}
+}
+
+// allowedUserMiddleware は、許す利用者を絞っているとき(McpAccess)に、それ以外の利用者のトークンを断る。
+// 絞る前に発行したトークンもここで止まる。uid はトークンから引くので認証のあとに置く。
+// 断るときは止めているときと同じ 503 にする(403・404 にしない理由も enabledMiddleware と同じ)。
+func (c *Mcp) allowedUserMiddleware() gin.HandlerFunc {
+	return func(ctx *gin.Context) {
+		if !c.access.Allows(helper.GetUID(ctx)) {
+			apierror.ErrApiTokenDisabled.JSON(ctx)
+			return
+		}
+	}
+}
+
+// RegisterRoute は MCP のエンドポイントを登録する。
+//
+// MCP のやり取りは POST だけだが、すべての HTTP メソッドを同じ経路で受ける。クライアントは
+// 通知用のストリームを開こうとして GET を、終了時に DELETE を送ることがあり、疎通の確認に HEAD を
+// 送るものもある。登録していないメソッドには gin が 404 を返す(fail2ban の対象)。
+// 受けたうえで、認証のあと SDK に 405 で断らせる。
+//
+// 末尾に「/」を付けた URL(McpPaths)も同じ処理で受ける。登録していないと gin が 307 で
+// 「/」なしの URL へ送り返すが、AI エージェントが自分で書いたクライアント(Python の urllib など)は
+// POST の 307 を追わずに失敗する。利用者が URL を「/」付きで貼っただけで、つながらなくなる。
+func (c *Mcp) RegisterRoute(relativePath string) {
+	for _, path := range McpPaths(relativePath) {
+		c.router.Any(
+			path,
+			c.enabledMiddleware(),
+			authentication.RequiredApiTokenMiddleware(),
+			c.allowedUserMiddleware(),
+			c.Serve,
+		)
+	}
+}
+
+// McpPaths は MCP のエンドポイントとして受けるパス(「/」なしと「/」付き)を返す。
+// CORS の検査から外すパス(main.go)と、経路の登録で同じものを使う。
+func McpPaths(relativePath string) []string {
+	return []string{relativePath + McpPath, relativePath + McpPath + "/"}
+}
+
+// Serve は認証済みの要求を MCP のハンドラへ渡す。
+//
+// JSON-RPC の一括(配列で複数の要求をまとめて送る形)は、SDK へ渡す前にここで断る。
+// SDK は MCP-Protocol-Version ヘッダが無い(または古い版の)要求では一括を受け付けるため、
+// 断らないと HTTP の要求1回にメッセージをいくつでも詰められ、HTTP の要求の数で数えている
+// レート制限(authentication.ApiTokenRequestsPerMinute)が効かなくなる。ツールの呼び出しの枠は
+// メッセージごとに数えるので残るが、1回の要求で枠いっぱいの集計を同時に走らせられる。
+// 現行の MCP の仕様(2025-06-18 以降)に一括は無く、正規のクライアントは送らない。
+func (c *Mcp) Serve(ctx *gin.Context) {
+	reqCtx := context.WithValue(ctx.Request.Context(), mcpUIDContextKey{}, helper.GetUID(ctx))
+	reqCtx = context.WithValue(reqCtx, mcpTokenIDContextKey{}, helper.GetApiTokenId(ctx))
+	req := ctx.Request.WithContext(reqCtx)
+
+	if req.Method == http.MethodPost && req.Body != nil {
+		body, err := io.ReadAll(http.MaxBytesReader(ctx.Writer, req.Body, mcpMaxRequestBodyBytes))
+		if err != nil || isJSONRPCBatch(body) {
+			// 大きすぎる本文も一括も 400 で断る(403・404 にしない。enabledMiddleware と同じ理由)
+			apierror.ErrBadRequest.JSON(ctx)
+			return
+		}
+
+		req.Body = io.NopCloser(bytes.NewReader(body))
+	}
+
+	c.handler.ServeHTTP(&mcpResponseWriter{ResponseWriter: ctx.Writer}, req)
+}
+
+/*
+ * mcpResponseWriter は、SDK が返す応答のうち次の2点を書き換える。
+ *
+ * 1. 状態コードの 403・404 を 400 にする。SDK は条件によって 404 を返す(プロトコルの版が
+ *    2026-07-28 以降のとき、サーバの知らないメソッドを呼ばれた場合など)。nginx の前段の
+ *    fail2ban が 403・404 を数えるので、この経路からは出さない(enabledMiddleware と同じ理由)。
+ *    本文(JSON-RPC のエラー)はそのまま返すので、クライアントは理由を読める。
+ *    SDK が 403・404 を返す条件をここで数え上げないのは、SDK の版が上がって条件が増えても
+ *    漏れないようにするため。
+ * 2. Cache-Control を no-store にする。応答は利用者本人の対戦記録で、どこにも保存させない
+ *    (SDK は no-cache を付けるが、これは保存そのものは許す指定)。
+ */
+type mcpResponseWriter struct {
+	gin.ResponseWriter
+}
+
+func (w *mcpResponseWriter) WriteHeader(code int) {
+	if code == http.StatusForbidden || code == http.StatusNotFound {
+		code = http.StatusBadRequest
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	w.ResponseWriter.WriteHeader(code)
+}
+
+// Write は WriteHeader を経ずに書き始めた場合(状態は 200)にも Cache-Control を付ける。
+func (w *mcpResponseWriter) Write(b []byte) (int, error) {
+	if !w.Written() {
+		w.Header().Set("Cache-Control", "no-store")
+	}
+
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap は http.ResponseController が元の ResponseWriter の機能(Flush など)を使えるようにする。
+func (w *mcpResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+// isJSONRPCBatch は本文が JSON の配列で始まるか(= JSON-RPC の一括か)を返す。
+// JSON-RPC の要求は、単独ならオブジェクト、一括なら配列。
+func isJSONRPCBatch(body []byte) bool {
+	trimmed := bytes.TrimLeft(body, " \t\r\n")
+
+	return len(trimmed) > 0 && trimmed[0] == '['
+}
+
+// newServer は uid のデータだけを返す MCP サーバを作る。
+// tokenId は認証に使われたトークンの ID で、ツールの呼び出しの数を数える単位に使う。
+func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
+	server := mcp.NewServer(
+		&mcp.Implementation{
+			Name:    mcpServerName,
+			Title:   "バトレコ",
+			Version: mcpServerVersion,
+		},
+		&mcp.ServerOptions{
+			Instructions: mcpInstructions,
+			SchemaCache:  c.schemaCache,
+			// サーバから送る通知(ツール一覧の変更・ログ)は持たない。SDK は何も指定しないと
+			// 「ツール一覧の変更を通知できる」「ログを送れる」と名乗るので、名乗らないようにする
+			// (名乗ると、クライアントが通知を待ち受けに来る)。
+			Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		},
+	)
+
+	// どの操作(initialize / tools/list / tools/call など)が来たかをログに残す。
+	// HTTP のアクセスログでは全部が POST /mcp で区別できないため。引数と結果は残さない。
+	//
+	// パニックもここで受け止める。SDK は要求の処理を自分のゴルーチンで動かすので、ツールの中で
+	// パニックが起きると gin の RecoveryMiddleware には届かず、**プロセスごと落ちる**
+	// (API サーバ全体が止まる)。recover はパニックしたゴルーチンの中でしか効かないため、
+	// その中で動くこのミドルウェアで拾う。
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (result mcp.Result, err error) {
+			attrs := []any{slog.String("method", method)}
+			if params, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && params != nil {
+				// ツール名は SDK が実在を確かめる前の、送られてきたままの値。長さを切って残す
+				// (本文の上限いっぱいの文字列を、そのまま1行に載せられないように)。
+				name := params.Name
+				if len(name) > mcpLogNameMaxLength {
+					name = name[:mcpLogNameMaxLength]
+				}
+				attrs = append(attrs, slog.String("tool", name))
+			}
+
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					slog.ErrorContext(ctx, "mcp handler panicked", append(attrs,
+						slog.Any("panic", recovered),
+						// recover 済みでも、この defer はパニックしたフレームの上で動くため
+						// スタックにはパニックの発生箇所が含まれる。
+						slog.String("stack", string(debug.Stack())),
+					)...)
+
+					result, err = nil, errors.New(mcpInternalErrorMessage)
+				}
+			}()
+
+			slog.InfoContext(ctx, "mcp request received", attrs...)
+
+			// 通知の待ち受けは断る。SDK はこのメソッドに限って、JSONResponse の指定に関わらず
+			// 応答を SSE にし、クライアントが切るまで接続を開いたままにする。レート制限は
+			// 開始の1回しか数えないので、1本のトークンで接続をいくつも持ち続けられてしまう。
+			// 送る通知は無いので、待ち受けさせる意味も無い。
+			if method == mcpMethodSubscriptionsListen {
+				return nil, &jsonrpc.Error{
+					Code:    jsonrpc.CodeMethodNotFound,
+					Message: "このサーバは通知を送りません。" + mcpMethodSubscriptionsListen + " は使えません。",
+				}
+			}
+
+			// ツールの呼び出しの数を数える。SDK がメソッドを読み取ったあとのここで数えるので、
+			// 本文の書き方を工夫しても数え漏れない(ツール名や引数が正しいかは問わず、1回と数える)。
+			// 超えたときは HTTP の 429 ではなくツールのエラーとして返す。AI エージェントが自分で書いた
+			// クライアントは HTTP のエラーの本文を読まないことが多く、文言が AI に届かないため。
+			if method == mcpMethodToolsCall && !mcpToolCallLimiterByTokenId.Allow(mcpToolCallLimitKey(uid, tokenId)) {
+				slog.WarnContext(ctx, "mcp tool call rate limited", attrs...)
+
+				return &mcp.CallToolResult{
+					IsError: true,
+					Content: []mcp.Content{&mcp.TextContent{Text: mcpTooManyToolCallsMessage}},
+				}, nil
+			}
+
+			// 値が null の引数は「指定なし」として扱う(dropNullMcpArguments を参照)。
+			if params, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && params != nil {
+				params.Arguments = dropNullMcpArguments(params.Arguments)
+			}
+
+			return next(ctx, method, req)
+		}
+	})
+
+	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:  mcpToolListRecords,
+		Title: "対戦記録の一覧",
+		Description: "利用者本人の対戦記録を、対戦した日の新しい順に返します。記録ごとにイベント・使用デッキ・勝敗の集計・タグ・メモが入ります。" +
+			"対戦ごとの相手や内容は含まないので、必要なときは get_record(1件の記録のすべての対戦)か list_matches(記録をまたいだ対戦の検索)を使ってください。" +
+			"期間・使用デッキ・イベントの種類で絞り込めます。件数が多いときは next_cursor で続きを取れます。",
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input dto.McpListRecordsInput) (*mcp.CallToolResult, *dto.McpListRecordsOutput, error) {
+		return c.listRecords(ctx, uid, input)
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:  mcpToolGetRecord,
+		Title: "対戦記録の詳細",
+		Description: "利用者本人の対戦記録1件と、その中のすべての対戦を返します。対戦ごとに相手のデッキ・勝敗・BO3 かどうか・予選か決勝トーナメントか・メモが、" +
+			"ゲームごとに先攻後攻と取ったサイドの枚数が入ります。record_id には list_records の結果の id を渡してください。",
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input dto.McpGetRecordInput) (*mcp.CallToolResult, *dto.McpGetRecordOutput, error) {
+		return c.getRecord(ctx, uid, input)
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:  mcpToolListMatches,
+		Title: "対戦の検索",
+		Description: "利用者本人の対戦を、記録をまたいで探します。相手のデッキ(表記の部分一致)・勝敗・使用デッキ・期間・イベントの種類・予選か決勝トーナメントか・メモの有無で絞り込めます。" +
+			"対戦ごとに、対戦した日・イベント・使用デッキ・相手のデッキ・勝敗・メモ・ゲームごとの先攻後攻と取ったサイドが入ります。" +
+			"「苦手な相手との対戦を振り返る」「負けた対戦のメモを読む」ときに使ってください。勝率などの数字は、ここで数えずに成績のツールで取ってください。" +
+			"対戦した日の新しい順で、件数が多いときは next_cursor で続きを取れます。",
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input dto.McpListMatchesInput) (*mcp.CallToolResult, *dto.McpListMatchesOutput, error) {
+		return c.listMatches(ctx, uid, input)
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:  mcpToolListDecks,
+		Title: "デッキの一覧",
+		Description: "利用者本人が登録したデッキを、作った日の新しい順に返します。デッキごとに名前・最新のデッキコード・デッキを表すポケモン・タグが入ります。" +
+			"省略するといま使っているデッキだけを返し、include_archived を true にするとアーカイブ済みも含めます。" +
+			"デッキごとの成績は get_deck_stats を、バージョンの履歴は get_deck を使ってください。",
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input dto.McpListDecksInput) (*mcp.CallToolResult, *dto.McpListDecksOutput, error) {
+		return c.listDecks(ctx, uid, input)
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:  mcpToolGetDeck,
+		Title: "デッキの詳細",
+		Description: "利用者本人のデッキ1件と、そのすべてのバージョン(デッキコードの履歴)を返します。バージョンごとにデッキコード・メモ・タグと、" +
+			"そのバージョンで戦った対戦の成績(全期間。利用者が成績の集計から外した記録は含みません)が入ります。どのバージョンがいちばん勝てているかを見るときに使ってください。" +
+			"カードの内訳は返しません(デッキコードから公式サイトで確認できます)。",
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input dto.McpGetDeckInput) (*mcp.CallToolResult, *dto.McpGetDeckOutput, error) {
+		return c.getDeck(ctx, uid, input)
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:  mcpToolGetOverallStats,
+		Title: "全体の成績",
+		Description: "利用者本人の全体の成績を返します。記録の数、参加したイベントの数(公式イベント・Tonamel・自分で作ったイベント)、対戦の数・勝敗・勝率が入ります。" +
+			mcpStatPeriodDescription,
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input dto.McpGetOverallStatsInput) (*mcp.CallToolResult, *dto.McpGetOverallStatsOutput, error) {
+		return c.getOverallStats(ctx, uid, input)
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:  mcpToolGetDeckStats,
+		Title: "使用デッキ別の成績",
+		Description: "利用者本人の成績を、使ったデッキごとに分けて返します。デッキごとに対戦の数・勝敗・勝率・使用率と、先攻・後攻それぞれのゲームの勝率が入ります。" +
+			"対戦の数の多い順です。" + mcpStatPeriodDescription,
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input dto.McpGetDeckStatsInput) (*mcp.CallToolResult, *dto.McpGetDeckStatsOutput, error) {
+		return c.getDeckStats(ctx, uid, input)
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:  mcpToolGetOpponentDeckStats,
+		Title: "相手デッキ別の成績",
+		Description: "利用者本人の成績を、対戦した相手のデッキごとに分けて返します。相手デッキごとに対戦の数・勝敗・勝率・当たった割合が入ります。" +
+			"対戦の数の多い順で、どのデッキによく当たるか・どのデッキが苦手かを見るときに使ってください。deck_id を渡すと、そのデッキを使ったときの相性に絞れます。" +
+			"相手のデッキは利用者が入力した表記のままで、行は表記とポケモンの組み合わせごとに分かれます。同じデッキが複数の行に分かれていることがあるので、ある相手デッキ全体の成績は該当する行を足し合わせてください。" +
+			"その相手との個々の対戦(メモなど)は、list_matches の opponent_deck に表記を渡すと読めます。" + mcpStatPeriodDescription,
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input dto.McpGetOpponentDeckStatsInput) (*mcp.CallToolResult, *dto.McpGetOpponentDeckStatsOutput, error) {
+		return c.getOpponentDeckStats(ctx, uid, input)
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:  mcpToolListEnvironments,
+		Title: "環境とシーズンの一覧",
+		Description: "成績のツールの期間に指定できる、環境(新しい拡張パックが出るごとに区切った期間)とシーズン(チャンピオンシップシリーズの年度)の一覧を返します。" +
+			"それぞれ ID・名前・期間と、今日が属しているか(current)が入ります。「今の環境の成績」「今シーズンの成績」を調べる前に、ここで ID を確かめてください。",
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ dto.McpListEnvironmentsInput) (*mcp.CallToolResult, *dto.McpListEnvironmentsOutput, error) {
+		return c.listEnvironments(ctx)
+	})
+
+	return server
+}
+
+// mcpToolCallLimitKey は、ツールの呼び出しの数を数える単位。トークンの ID が無い(認証の
+// ミドルウェアを通っていない)ことは無いはずだが、そのときも数えずに通すことはせず uid で数える。
+func mcpToolCallLimitKey(uid string, tokenId string) string {
+	if tokenId != "" {
+		return "token:" + tokenId
+	}
+
+	return "uid:" + uid
+}
+
+// mcpStatPeriodDescription は、成績のツールの説明に共通で付ける、期間と集計対象の説明。
+const mcpStatPeriodDescription = "期間は year_month・week・season のどれか1つと environment_id で絞れ、何も指定しなければ全期間です。" +
+	"利用者が成績の集計から外した記録は含みません。"
+
+// ツールが返すエラーは、プロトコルのエラーではなく「ツールの実行結果としてのエラー」(isError)として
+// AI エージェントに届き、その文言を AI が読む。HTTP の状態は 200 のまま変わらない
+// (403・404 を出さないので、fail2ban に数えられない)。
+
+func (c *Mcp) listRecords(
+	ctx context.Context,
+	uid string,
+	input dto.McpListRecordsInput,
+) (*mcp.CallToolResult, *dto.McpListRecordsOutput, error) {
+	filter, err := newMcpRecordFilter(input)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	records, next, err := c.usecase.ListRecords(ctx, uid, filter)
+	if err != nil {
+		return nil, nil, errors.New(mcpInternalErrorMessage)
+	}
+
+	nextCursor, err := encodeMcpRecordCursor(next)
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to encode mcp cursor", slog.String("error_message", err.Error()))
+		return nil, nil, errors.New(mcpInternalErrorMessage)
+	}
+
+	return nil, presenter.NewMcpListRecordsOutput(records, nextCursor), nil
+}
+
+func (c *Mcp) getRecord(
+	ctx context.Context,
+	uid string,
+	input dto.McpGetRecordInput,
+) (*mcp.CallToolResult, *dto.McpGetRecordOutput, error) {
+	if !isMcpId(input.RecordId) {
+		return nil, nil, errors.New("record_id が正しくありません。list_records の結果の id を渡してください。")
+	}
+
+	detail, err := c.usecase.GetRecord(ctx, uid, input.RecordId)
+	if err != nil {
+		// 存在しない・削除済み・他人の記録を区別しない(他人の記録の ID が実在するかを教えない)。
+		if errors.Is(err, apperror.ErrRecordNotFound) {
+			return nil, nil, errors.New("指定した記録が見つかりません。list_records の結果の id を渡してください。")
+		}
+
+		return nil, nil, errors.New(mcpInternalErrorMessage)
+	}
+
+	return nil, presenter.NewMcpGetRecordOutput(detail), nil
+}
+
+func (c *Mcp) listMatches(
+	ctx context.Context,
+	uid string,
+	input dto.McpListMatchesInput,
+) (*mcp.CallToolResult, *dto.McpListMatchesOutput, error) {
+	filter, err := newMcpMatchFilter(input)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	list, next, err := c.usecase.ListMatches(ctx, uid, filter)
+	if err != nil {
+		return nil, nil, errors.New(mcpInternalErrorMessage)
+	}
+
+	nextCursor, err := encodeMcpMatchCursor(next)
+	if err != nil {
+		slog.ErrorContext(ctx, "failed to encode mcp cursor", slog.String("error_message", err.Error()))
+		return nil, nil, errors.New(mcpInternalErrorMessage)
+	}
+
+	return nil, presenter.NewMcpListMatchesOutput(list, nextCursor), nil
+}
+
+func (c *Mcp) listDecks(
+	ctx context.Context,
+	uid string,
+	input dto.McpListDecksInput,
+) (*mcp.CallToolResult, *dto.McpListDecksOutput, error) {
+	if input.Limit < 0 {
+		return nil, nil, errors.New("limit は 1 以上を指定してください。")
+	}
+
+	// 続きの位置は、前のページの最後のデッキの ID そのもの。
+	if input.Cursor != "" && !isMcpId(input.Cursor) {
+		return nil, nil, errors.New("cursor が正しくありません。前回の結果の next_cursor をそのまま渡してください。")
+	}
+
+	decks, next, err := c.usecase.ListDecks(ctx, uid, &entity.McpDeckFilter{
+		IncludeArchived: input.IncludeArchived,
+		Limit:           input.Limit,
+		Cursor:          input.Cursor,
+	})
+	if err != nil {
+		return nil, nil, errors.New(mcpInternalErrorMessage)
+	}
+
+	return nil, presenter.NewMcpListDecksOutput(decks, next), nil
+}
+
+func (c *Mcp) getDeck(
+	ctx context.Context,
+	uid string,
+	input dto.McpGetDeckInput,
+) (*mcp.CallToolResult, *dto.McpGetDeckOutput, error) {
+	if !isMcpId(input.DeckId) {
+		return nil, nil, errors.New("deck_id が正しくありません。list_decks の結果の id を渡してください。")
+	}
+
+	detail, err := c.usecase.GetDeck(ctx, uid, input.DeckId)
+	if err != nil {
+		// 存在しない・削除済み・他人のデッキを区別しない(他人のデッキの ID が実在するかを教えない)。
+		if errors.Is(err, apperror.ErrRecordNotFound) {
+			return nil, nil, errors.New("指定したデッキが見つかりません。list_decks の結果の id を渡してください。")
+		}
+
+		return nil, nil, errors.New(mcpInternalErrorMessage)
+	}
+
+	return nil, presenter.NewMcpGetDeckOutput(detail), nil
+}
+
+func (c *Mcp) getOverallStats(
+	ctx context.Context,
+	uid string,
+	input dto.McpGetOverallStatsInput,
+) (*mcp.CallToolResult, *dto.McpGetOverallStatsOutput, error) {
+	filter, err := newMcpStatFilter(input.McpStatPeriodInput)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	stat, err := c.usecase.GetOverallStats(ctx, uid, filter)
+	if err != nil {
+		return nil, nil, mcpStatError(err)
+	}
+
+	return nil, presenter.NewMcpGetOverallStatsOutput(stat), nil
+}
+
+func (c *Mcp) getDeckStats(
+	ctx context.Context,
+	uid string,
+	input dto.McpGetDeckStatsInput,
+) (*mcp.CallToolResult, *dto.McpGetDeckStatsOutput, error) {
+	filter, err := newMcpStatFilter(input.McpStatPeriodInput)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	stats, err := c.usecase.GetDeckStats(ctx, uid, filter)
+	if err != nil {
+		return nil, nil, mcpStatError(err)
+	}
+
+	return nil, presenter.NewMcpGetDeckStatsOutput(stats), nil
+}
+
+func (c *Mcp) getOpponentDeckStats(
+	ctx context.Context,
+	uid string,
+	input dto.McpGetOpponentDeckStatsInput,
+) (*mcp.CallToolResult, *dto.McpGetOpponentDeckStatsOutput, error) {
+	filter, err := newMcpStatFilter(input.McpStatPeriodInput)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if input.DeckId != "" && !isMcpId(input.DeckId) {
+		return nil, nil, errors.New("deck_id が正しくありません。list_decks の結果の id を渡してください。")
+	}
+
+	if input.Limit < 0 {
+		return nil, nil, errors.New("limit は 1 以上を指定してください。")
+	}
+
+	stats, err := c.usecase.GetOpponentDeckStats(ctx, uid, filter, input.DeckId, input.Limit)
+	if err != nil {
+		return nil, nil, mcpStatError(err)
+	}
+
+	return nil, presenter.NewMcpGetOpponentDeckStatsOutput(stats), nil
+}
+
+func (c *Mcp) listEnvironments(
+	ctx context.Context,
+) (*mcp.CallToolResult, *dto.McpListEnvironmentsOutput, error) {
+	periods, err := c.usecase.ListPeriods(ctx)
+	if err != nil {
+		return nil, nil, errors.New(mcpInternalErrorMessage)
+	}
+
+	return nil, presenter.NewMcpListEnvironmentsOutput(periods), nil
+}
+
+// mcpStatError は成績のツールのエラーを、AI エージェントへ返す文言に直す。
+// 環境・シーズンが見つからないのは引数の誤りなので、直し方を返す。ほかは内部のエラー。
+func mcpStatError(err error) error {
+	switch {
+	case errors.Is(err, apperror.ErrEnvironmentNotFound):
+		return errors.New("指定した環境が見つかりません。environment_id には list_environments の結果の environments の id を渡してください。")
+	case errors.Is(err, apperror.ErrSeasonNotFound):
+		return errors.New("指定したシーズンが見つかりません。season には list_environments の結果の seasons の id を渡してください。")
+	}
+
+	return errors.New(mcpInternalErrorMessage)
+}
+
+// newMcpStatFilter は成績のツールの期間の引数を検証して、集計の条件に直す。
+//
+// year_month・week・season は同時に指定させない。既存の集計は複数を渡されると黙って1つを選ぶ
+// (week > year_month > season)が、AI エージェントは返ってきた数字がどの期間のものかを
+// 確かめられないので、あいまいな指定は断って直させる。環境はほかの期間との重なりを取れる。
+func newMcpStatFilter(input dto.McpStatPeriodInput) (*entity.McpStatFilter, error) {
+	specified := 0
+	for _, value := range []string{input.YearMonth, input.Week, input.Season} {
+		if value != "" {
+			specified++
+		}
+	}
+	if specified > 1 {
+		return nil, errors.New("year_month・week・season は、どれか1つだけ指定してください。")
+	}
+
+	if input.YearMonth != "" {
+		// 0000 年は Go では通るが、PostgreSQL の日付には無い(parseMcpDate と同じ)。
+		if t, err := time.Parse("2006-01", input.YearMonth); err != nil || t.Year() < 1 {
+			return nil, errors.New("year_month は YYYY-MM の形式で指定してください(例: 2026-11)。")
+		}
+	}
+
+	if _, err := parseMcpDate(input.Week); err != nil {
+		return nil, errors.New("week は YYYY-MM-DD の形式で指定してください(例: 2026-11-30)。")
+	}
+
+	if input.Season != "" && !isMcpId(input.Season) {
+		return nil, errors.New("season が正しくありません。list_environments の結果の seasons の id を渡してください。")
+	}
+
+	if input.EnvironmentId != "" && !isMcpId(input.EnvironmentId) {
+		return nil, errors.New("environment_id が正しくありません。list_environments の結果の environments の id を渡してください。")
+	}
+
+	return &entity.McpStatFilter{
+		Week:                  input.Week,
+		YearMonth:             input.YearMonth,
+		Season:                input.Season,
+		EnvironmentId:         input.EnvironmentId,
+		ExcludeDefaultMatches: input.ExcludeDefaultResults,
+	}, nil
+}
+
+// newMcpRecordFilter は list_records の引数を検証して、絞り込みの条件に直す。
+// 件数(limit)の既定値と上限は usecase が丸めるので、ここでは負の値だけを断る。
+func newMcpRecordFilter(input dto.McpListRecordsInput) (*entity.McpRecordFilter, error) {
+	from, err := parseMcpDate(input.From)
+	if err != nil {
+		return nil, errors.New("from は YYYY-MM-DD の形式で指定してください(例: 2026-11-01)。")
+	}
+
+	to, err := parseMcpDate(input.To)
+	if err != nil {
+		return nil, errors.New("to は YYYY-MM-DD の形式で指定してください(例: 2026-11-30)。")
+	}
+
+	if !from.IsZero() && !to.IsZero() && from.After(to) {
+		return nil, errors.New("from は to と同じか、それより前の日付にしてください。")
+	}
+
+	if input.DeckId != "" && !isMcpId(input.DeckId) {
+		return nil, errors.New("deck_id が正しくありません。list_decks の結果の id か、記録の deck.id を渡してください。")
+	}
+
+	if input.EventType != "" && !entity.IsValidMcpEventType(input.EventType) {
+		return nil, errors.New("event_type は official・tonamel・unofficial のいずれかを指定してください。")
+	}
+
+	if input.Limit < 0 {
+		return nil, errors.New("limit は 1 以上を指定してください。")
+	}
+
+	cursor, err := decodeMcpRecordCursor(input.Cursor)
+	if err != nil {
+		return nil, errors.New("cursor が正しくありません。前回の結果の next_cursor をそのまま渡してください。")
+	}
+
+	return &entity.McpRecordFilter{
+		From:      input.From,
+		To:        input.To,
+		DeckId:    input.DeckId,
+		EventType: input.EventType,
+		Limit:     input.Limit,
+		Cursor:    cursor,
+	}, nil
+}
+
+/*
+ * dropNullMcpArguments は、ツールの引数(JSON のオブジェクト)から、値が null の項目を取り除く。
+ *
+ * AI エージェントは、指定しない引数を省かずに null で送ってくることがある(スキーマにある項目を
+ * すべて埋める書き方)。SDK の検査は null を「型が違う」として断り、文言も
+ * 「type: <invalid reflect.Value> has type "null", want "string"」と直し方が読み取りにくい。
+ * 省いたときと同じに扱えば、必須でない引数はそのまま通り、必須の引数(record_id など)は
+ * 「missing properties」という分かる文言で断られる。
+ *
+ * 引数はどれも文字列・数値・真偽値で、入れ子の値は無いので、いちばん外側だけを見る。
+ * オブジェクトでないもの・JSON として読めないものは、そのまま SDK の検査に任せる。
+ */
+func dropNullMcpArguments(arguments json.RawMessage) json.RawMessage {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(arguments, &fields); err != nil || fields == nil {
+		return arguments
+	}
+
+	dropped := false
+	for name, value := range fields {
+		if string(bytes.TrimSpace(value)) == "null" {
+			delete(fields, name)
+			dropped = true
+		}
+	}
+
+	if !dropped {
+		return arguments
+	}
+
+	rewritten, err := json.Marshal(fields)
+	if err != nil {
+		return arguments
+	}
+
+	return rewritten
+}
+
+// newMcpMatchFilter は list_matches の引数を確かめて、絞り込みの条件に直す。
+func newMcpMatchFilter(input dto.McpListMatchesInput) (*entity.McpMatchFilter, error) {
+	// 相手のデッキは、保存できる長さ(validation.MaxOpponentsDeckInfoLength)より長い文字列では
+	// 何にも一致しない。制御文字(NUL など)は DB が受け付けず SQL のエラーになるので、ここで断る。
+	opponentDeck := strings.TrimSpace(input.OpponentDeck)
+	if utf8.RuneCountInString(opponentDeck) > validation.MaxOpponentsDeckInfoLength || strings.ContainsFunc(opponentDeck, unicode.IsControl) {
+		return nil, errors.New("opponent_deck が正しくありません。相手のデッキの表記の一部(例: ドラパルト)を渡してください。")
+	}
+
+	if input.Result != "" && !entity.IsValidMcpMatchResult(input.Result) {
+		return nil, errors.New("result は win・lose・draw のいずれかを指定してください。")
+	}
+
+	if input.DeckId != "" && !isMcpId(input.DeckId) {
+		return nil, errors.New("deck_id が正しくありません。list_decks の結果の id か、記録の deck.id を渡してください。")
+	}
+
+	from, err := parseMcpDate(input.From)
+	if err != nil {
+		return nil, errors.New("from は YYYY-MM-DD の形式で指定してください(例: 2026-11-01)。")
+	}
+
+	to, err := parseMcpDate(input.To)
+	if err != nil {
+		return nil, errors.New("to は YYYY-MM-DD の形式で指定してください(例: 2026-11-30)。")
+	}
+
+	if !from.IsZero() && !to.IsZero() && from.After(to) {
+		return nil, errors.New("from は to と同じか、それより前の日付にしてください。")
+	}
+
+	if input.EventType != "" && !entity.IsValidMcpEventType(input.EventType) {
+		return nil, errors.New("event_type は official・tonamel・unofficial のいずれかを指定してください。")
+	}
+
+	if input.Stage != "" && !entity.IsValidMcpMatchStage(input.Stage) {
+		return nil, errors.New("stage は qualifying・final のいずれかを指定してください。")
+	}
+
+	if input.Limit < 0 {
+		return nil, errors.New("limit は 1 以上を指定してください。")
+	}
+
+	cursor, err := decodeMcpMatchCursor(input.Cursor)
+	if err != nil {
+		return nil, errors.New("cursor が正しくありません。前回の結果の next_cursor をそのまま渡してください。")
+	}
+
+	return &entity.McpMatchFilter{
+		OpponentDeck: opponentDeck,
+		Result:       input.Result,
+		DeckId:       input.DeckId,
+		From:         input.From,
+		To:           input.To,
+		EventType:    input.EventType,
+		Stage:        input.Stage,
+		HasMemo:      input.HasMemo,
+		Limit:        input.Limit,
+		Cursor:       cursor,
+	}, nil
+}
+
+// isMcpId は value が ID として DB へ渡してよい形(英数字・ハイフン・下線だけ、長さは上限以内)かを返す。
+//
+// ID は SQL のプレースホルダで渡すので、形を絞らなくても SQL の組み立ては壊れない。絞るのは、
+// DB が受け付けない文字(NUL など)を送られると SQL のエラーになり、利用者の入力のせいなのに
+// 内部エラーとしてログ(ERROR)に残るため。
+func isMcpId(value string) bool {
+	if value == "" || len(value) > validation.MaxEntityIdLength {
+		return false
+	}
+
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		isAlnum := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if !isAlnum && c != '-' && c != '_' {
+			return false
+		}
+	}
+
+	return true
+}
+
+// parseMcpDate は YYYY-MM-DD の文字列を検証する。空文字は「指定なし」としてゼロ値を返す。
+// 返す時刻は前後の比較にだけ使い、絞り込みには元の文字列をそのまま渡す(暦日がずれないように)。
+func parseMcpDate(value string) (time.Time, error) {
+	if value == "" {
+		return time.Time{}, nil
+	}
+
+	date, err := time.Parse(time.DateOnly, value)
+	if err != nil {
+		return time.Time{}, err
+	}
+
+	// 0000 年は Go では通るが、PostgreSQL の DATE には無い(SQL のエラーになる)。
+	if date.Year() < 1 {
+		return time.Time{}, errors.New("year out of range")
+	}
+
+	return date, nil
+}
+
+// mcpRecordCursorJSON は続きの位置を文字列にするときの中身。
+// AI エージェントには意味の無い文字列として渡し、そのまま返してもらう。
+type mcpRecordCursorJSON struct {
+	EventDate string `json:"d"`
+	ID        string `json:"i"`
+}
+
+func encodeMcpRecordCursor(cursor *entity.McpRecordCursor) (string, error) {
+	if cursor == nil {
+		return "", nil
+	}
+
+	b, err := json.Marshal(mcpRecordCursorJSON{EventDate: cursor.EventDate, ID: cursor.ID})
+	if err != nil {
+		return "", err
+	}
+
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// decodeMcpRecordCursor は文字列を続きの位置に戻す。空文字は「先頭から」として nil を返す。
+// 中身は SQL の条件にそのまま使うので、形(日付の形式・ID の長さ)を確かめてから返す。
+func decodeMcpRecordCursor(value string) (*entity.McpRecordCursor, error) {
+	if value == "" {
+		return nil, nil
+	}
+
+	b, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		return nil, err
+	}
+
+	var c mcpRecordCursorJSON
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, err
+	}
+
+	if !isMcpId(c.ID) {
+		return nil, errors.New("invalid cursor id")
+	}
+
+	if _, err := parseMcpDate(c.EventDate); err != nil {
+		return nil, err
+	}
+
+	return &entity.McpRecordCursor{EventDate: c.EventDate, ID: c.ID}, nil
+}
+
+// mcpMatchCursorJSON は対戦の検索の続きの位置を文字列にするときの中身(mcpRecordCursorJSON と同じ扱い)。
+type mcpMatchCursorJSON struct {
+	EventDate string `json:"d"`
+	RecordID  string `json:"r"`
+	Order     int    `json:"o"`
+}
+
+func encodeMcpMatchCursor(cursor *entity.McpMatchCursor) (string, error) {
+	if cursor == nil {
+		return "", nil
+	}
+
+	b, err := json.Marshal(mcpMatchCursorJSON{EventDate: cursor.EventDate, RecordID: cursor.RecordID, Order: cursor.Order})
+	if err != nil {
+		return "", err
+	}
+
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+// decodeMcpMatchCursor は文字列を続きの位置に戻す。空文字は「先頭から」として nil を返す。
+// 中身は SQL の条件にそのまま使うので、形(日付の形式・ID の形・並び順の範囲)を確かめてから返す。
+func decodeMcpMatchCursor(value string) (*entity.McpMatchCursor, error) {
+	if value == "" {
+		return nil, nil
+	}
+
+	b, err := base64.RawURLEncoding.DecodeString(value)
+	if err != nil {
+		return nil, err
+	}
+
+	var c mcpMatchCursorJSON
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, err
+	}
+
+	if !isMcpId(c.RecordID) {
+		return nil, errors.New("invalid cursor record id")
+	}
+
+	if _, err := parseMcpDate(c.EventDate); err != nil {
+		return nil, err
+	}
+
+	// 並び順は 1 始まり。上限は PostgreSQL の integer に収まる範囲にする(超えると SQL のエラーになる)。
+	if c.Order < 1 || c.Order > math.MaxInt32 {
+		return nil, errors.New("invalid cursor order")
+	}
+
+	return &entity.McpMatchCursor{EventDate: c.EventDate, RecordID: c.RecordID, Order: c.Order}, nil
+}

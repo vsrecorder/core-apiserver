@@ -1,0 +1,411 @@
+package presenter
+
+import (
+	"math"
+	"unicode/utf8"
+
+	"github.com/vsrecorder/core-apiserver/internal/controller/dto"
+	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
+)
+
+// McpListMemoMaxLength は、記録の一覧(list_records)で返すメモの長さの上限(文字数)。
+// メモは1件 1 万字まで書けるので、そのまま返すと一覧の応答が数十万字になり得る。
+// 一覧では先頭だけを返し、全文は get_record に任せる。
+const McpListMemoMaxLength = 500
+
+func newMcpRecord(record *entity.McpRecord) *dto.McpRecord {
+	res := &dto.McpRecord{
+		ID:                record.ID,
+		EventDate:         record.EventDate,
+		Regulation:        record.Regulation,
+		ExcludedFromStats: record.IgnoreStatsFlg,
+		Tags:              []string{},
+		Memo:              record.Memo,
+	}
+
+	if len(record.Tags) > 0 {
+		res.Tags = record.Tags
+	}
+
+	if event := record.Event; event != nil {
+		res.Event = &dto.McpEvent{
+			Type:     event.Type,
+			Title:    event.Title,
+			Category: event.Category,
+			League:   event.League,
+			Place:    event.Place,
+		}
+	}
+
+	// デッキが削除済みなら ID も名前も空で届く(リポジトリが繋がない)。そのときは null にする。
+	if record.DeckId != "" {
+		res.Deck = &dto.McpDeck{
+			ID:       record.DeckId,
+			Name:     record.DeckName,
+			DeckCode: record.DeckCode,
+		}
+	}
+
+	if summary := record.Summary; summary != nil {
+		res.Result = dto.McpResult{
+			Matches: summary.Total,
+			Wins:    summary.Wins,
+			Losses:  summary.Losses,
+			Draws:   summary.Draws,
+		}
+	}
+
+	return res
+}
+
+// NewMcpListRecordsOutput は list_records の結果を作る。
+// nextCursor は続きの位置を文字列にしたもの(続きが無ければ空文字)。
+func NewMcpListRecordsOutput(
+	records []*entity.McpRecord,
+	nextCursor string,
+) *dto.McpListRecordsOutput {
+	ret := []*dto.McpRecord{}
+
+	for _, record := range records {
+		res := newMcpRecord(record)
+		res.Memo, res.MemoTruncated = truncateMcpMemo(res.Memo, McpListMemoMaxLength)
+		ret = append(ret, res)
+	}
+
+	return &dto.McpListRecordsOutput{
+		Records:    ret,
+		NextCursor: nextCursor,
+	}
+}
+
+func newMcpGame(game *entity.Game, order int) *dto.McpGame {
+	return &dto.McpGame{
+		Order:                   order,
+		WentFirst:               game.GoFirst,
+		Won:                     game.WinningFlg,
+		PrizeCardsTaken:         game.YourPrizeCards,
+		OpponentPrizeCardsTaken: game.OpponentsPrizeCards,
+		Memo:                    game.Memo,
+	}
+}
+
+func newMcpMatch(match *entity.Match, order int, pokemonSpriteNames map[string]string) *dto.McpMatch {
+	res := &dto.McpMatch{
+		Order:           order,
+		Result:          string(match.Result()),
+		OpponentDeck:    match.OpponentsDeckInfo,
+		OpponentPokemon: []string{},
+		BestOfThree:     match.BO3Flg,
+		TeamMatch:       match.GroupMatchFlg,
+		Tags:            []string{},
+		Memo:            match.Memo,
+		Games:           []*dto.McpGame{},
+	}
+
+	// マスタに名前の無いスプライトは出さない(ID だけ渡しても AI には意味が伝わらない)。
+	for _, sprite := range match.PokemonSprites {
+		if name, ok := pokemonSpriteNames[sprite.ID]; ok && name != "" {
+			res.OpponentPokemon = append(res.OpponentPokemon, name)
+		}
+	}
+
+	switch {
+	case match.FinalTournamentFlg:
+		res.Stage = "final"
+	case match.QualifyingRoundFlg:
+		res.Stage = "qualifying"
+	}
+
+	switch {
+	case match.DefaultVictoryFlg:
+		res.DefaultResult = string(entity.MatchResultWin)
+	case match.DefaultDefeatFlg:
+		res.DefaultResult = string(entity.MatchResultLose)
+	}
+
+	// チームとしての勝敗を記録できるのは、チーム戦の BO1 だけ(entity.IsValidMatchResult)。
+	// BO3 のチーム戦は勝敗を持たないので、「負け」と出さずに項目ごと省く。
+	if match.GroupMatchFlg && !match.BO3Flg {
+		res.TeamResult = string(entity.MatchResultLose)
+		if match.GroupMatchVictoryFlg {
+			res.TeamResult = string(entity.MatchResultWin)
+		}
+	}
+
+	for _, tag := range match.Tags {
+		res.Tags = append(res.Tags, tag.Name)
+	}
+
+	for i, game := range match.Games {
+		res.Games = append(res.Games, newMcpGame(game, i+1))
+	}
+
+	return res
+}
+
+// NewMcpGetRecordOutput は get_record の結果を作る。
+func NewMcpGetRecordOutput(
+	detail *entity.McpRecordDetail,
+) *dto.McpGetRecordOutput {
+	matches := []*dto.McpMatch{}
+
+	// 並び順は取得した順(リポジトリが position 順に返す)をそのまま 1 始まりの番号にする。
+	// position の値そのものは並べ替えの内部表現で、欠番があり得るため外へ出さない。
+	for i, match := range detail.Matches {
+		matches = append(matches, newMcpMatch(match, i+1, detail.PokemonSpriteNames))
+	}
+
+	return &dto.McpGetRecordOutput{
+		McpRecord: *newMcpRecord(detail.Record),
+		Matches:   matches,
+	}
+}
+
+// McpMatchListMemoMaxLength は、対戦の検索(list_matches)で返すメモ1件の長さの上限(文字数)。
+//
+// 対戦の検索はメモを読むためのものなので、ふつうの長さのメモは切らない(本番の 2026-12-11 時点で、
+// 対戦のメモはいちばん長いもので 1,312 文字)。メモは1件1万字まで書けるので、最大 100 件を返す
+// 一覧で応答が際限なく大きくならないための歯止めとして置く。全文は get_record が返す。
+const McpMatchListMemoMaxLength = 2000
+
+// NewMcpListMatchesOutput は list_matches の結果を作る。
+// nextCursor は続きの位置を文字列にしたもの(続きが無ければ空文字)。
+func NewMcpListMatchesOutput(
+	list *entity.McpMatchList,
+	nextCursor string,
+) *dto.McpListMatchesOutput {
+	ret := []*dto.McpMatchItem{}
+
+	for _, hit := range list.Hits {
+		record := newMcpRecord(hit.Record)
+
+		item := &dto.McpMatchItem{
+			RecordId:          record.ID,
+			EventDate:         record.EventDate,
+			Event:             record.Event,
+			Deck:              record.Deck,
+			ExcludedFromStats: record.ExcludedFromStats,
+			McpMatch:          *newMcpMatch(hit.Match, hit.Order, list.PokemonSpriteNames),
+		}
+
+		item.Memo, item.MemoTruncated = truncateMcpMemo(item.Memo, McpMatchListMemoMaxLength)
+		for _, game := range item.Games {
+			var truncated bool
+			game.Memo, truncated = truncateMcpMemo(game.Memo, McpMatchListMemoMaxLength)
+			item.MemoTruncated = item.MemoTruncated || truncated
+		}
+
+		ret = append(ret, item)
+	}
+
+	return &dto.McpListMatchesOutput{
+		Matches:    ret,
+		NextCursor: nextCursor,
+	}
+}
+
+// truncateMcpMemo は memo が maxLength 文字を超えていれば、先頭の maxLength 文字に切る。
+// 文字の途中で切らないよう、バイトではなく文字(rune)で数える。
+func truncateMcpMemo(memo string, maxLength int) (string, bool) {
+	if utf8.RuneCountInString(memo) <= maxLength {
+		return memo, false
+	}
+
+	return string([]rune(memo)[:maxLength]), true
+}
+
+// mcpRate は割合を小数第3位までに丸める(0.6666666666666666 のような値を AI に読ませない)。
+func mcpRate(rate float64) float64 {
+	return math.Round(rate*1000) / 1000
+}
+
+// newMcpStats は対戦の成績を作る。引き分けは「対戦の数 − 勝ち − 負け」。
+// 集計のリポジトリはどれも、負けを「対戦の数 − 勝ち − 引き分け」で出している。
+func newMcpStats(matches int, wins int, losses int, winRate float64) dto.McpStats {
+	return dto.McpStats{
+		Matches: matches,
+		Wins:    wins,
+		Losses:  losses,
+		Draws:   matches - wins - losses,
+		WinRate: mcpRate(winRate),
+	}
+}
+
+// mcpNamesOrEmpty は nil を空の配列にする(JSON で null ではなく [] を返す)。
+func mcpNamesOrEmpty(names []string) []string {
+	if names == nil {
+		return []string{}
+	}
+
+	return names
+}
+
+// mcpSpriteNames はスプライトの並びを名前の並びに直す。マスタに名前の無いものは落とす。
+func mcpSpriteNames(sprites []*entity.PokemonSprite, names map[string]string) []string {
+	ret := []string{}
+	for _, sprite := range sprites {
+		if name := names[sprite.ID]; name != "" {
+			ret = append(ret, name)
+		}
+	}
+
+	return ret
+}
+
+func newMcpDeckItem(deck *entity.McpDeck) *dto.McpDeckItem {
+	return &dto.McpDeckItem{
+		ID:        deck.ID,
+		Name:      deck.Name,
+		CreatedOn: deck.CreatedOn,
+		Archived:  deck.Archived,
+		DeckCode:  deck.LatestDeckCode,
+		Pokemon:   mcpNamesOrEmpty(deck.PokemonNames),
+		Tags:      mcpNamesOrEmpty(deck.Tags),
+	}
+}
+
+// NewMcpListDecksOutput は list_decks の結果を作る。
+func NewMcpListDecksOutput(
+	decks []*entity.McpDeck,
+	nextCursor string,
+) *dto.McpListDecksOutput {
+	ret := []*dto.McpDeckItem{}
+
+	for _, deck := range decks {
+		ret = append(ret, newMcpDeckItem(deck))
+	}
+
+	return &dto.McpListDecksOutput{
+		Decks:      ret,
+		NextCursor: nextCursor,
+	}
+}
+
+// NewMcpGetDeckOutput は get_deck の結果を作る。
+func NewMcpGetDeckOutput(
+	detail *entity.McpDeckDetail,
+) *dto.McpGetDeckOutput {
+	versions := []*dto.McpDeckVersion{}
+
+	for _, version := range detail.Versions {
+		res := &dto.McpDeckVersion{
+			CreatedOn: version.CreatedOn,
+			DeckCode:  version.DeckCode,
+			Pokemon:   mcpNamesOrEmpty(version.PokemonNames),
+			Tags:      mcpNamesOrEmpty(version.Tags),
+			Memo:      version.Memo,
+		}
+
+		// 対戦の無いバージョンの成績は、すべて 0 のまま返す。
+		if usage := version.Usage; usage != nil {
+			res.Result = dto.McpStats{
+				Matches: usage.Count,
+				Wins:    usage.Wins,
+				Losses:  usage.Losses,
+				Draws:   usage.Draws,
+				WinRate: mcpRate(usage.WinRate),
+			}
+		}
+
+		versions = append(versions, res)
+	}
+
+	return &dto.McpGetDeckOutput{
+		McpDeckItem:       *newMcpDeckItem(detail.Deck),
+		Versions:          versions,
+		UnassignedMatches: detail.UnassignedMatchCount,
+	}
+}
+
+// NewMcpGetOverallStatsOutput は get_overall_stats の結果を作る。
+func NewMcpGetOverallStatsOutput(
+	stat *entity.UserStat,
+) *dto.McpGetOverallStatsOutput {
+	return &dto.McpGetOverallStatsOutput{
+		Records:          stat.TotalRecords,
+		OfficialEvents:   stat.OfficialEventCount,
+		TonamelEvents:    stat.TonamelEventCount,
+		UnofficialEvents: stat.UnofficialEventCount,
+		Result:           newMcpStats(stat.TotalMatches, stat.Wins, stat.Losses, stat.WinRate),
+	}
+}
+
+// NewMcpGetDeckStatsOutput は get_deck_stats の結果を作る。
+func NewMcpGetDeckStatsOutput(
+	stats *entity.McpDeckStats,
+) *dto.McpGetDeckStatsOutput {
+	decks := []*dto.McpDeckStat{}
+
+	for _, deck := range stats.Decks {
+		decks = append(decks, &dto.McpDeckStat{
+			DeckId:    deck.DeckId,
+			DeckName:  deck.Name,
+			Pokemon:   mcpSpriteNames(deck.PokemonSprites, stats.PokemonSpriteNames),
+			Result:    newMcpStats(deck.Count, deck.Wins, deck.Losses, deck.WinRate),
+			UsageRate: mcpRate(deck.UsageRate),
+			WentFirst: dto.McpTurnStats{
+				Games:   deck.GoFirstCount,
+				Wins:    deck.GoFirstWins,
+				WinRate: mcpRate(deck.GoFirstWinRate),
+			},
+			WentSecond: dto.McpTurnStats{
+				Games:   deck.GoSecondCount,
+				Wins:    deck.GoSecondWins,
+				WinRate: mcpRate(deck.GoSecondWinRate),
+			},
+		})
+	}
+
+	return &dto.McpGetDeckStatsOutput{
+		TotalMatches: stats.TotalMatches,
+		Decks:        decks,
+	}
+}
+
+// NewMcpGetOpponentDeckStatsOutput は get_opponent_deck_stats の結果を作る。
+func NewMcpGetOpponentDeckStatsOutput(
+	stats *entity.McpOpponentDeckStats,
+) *dto.McpGetOpponentDeckStatsOutput {
+	decks := []*dto.McpOpponentDeckStat{}
+
+	for _, deck := range stats.Decks {
+		decks = append(decks, &dto.McpOpponentDeckStat{
+			OpponentDeck:    deck.DeckInfo,
+			OpponentPokemon: mcpSpriteNames(deck.PokemonSprites, stats.PokemonSpriteNames),
+			Result:          newMcpStats(deck.Count, deck.Wins, deck.Losses, deck.WinRate),
+			Share:           mcpRate(deck.UsageRate),
+		})
+	}
+
+	return &dto.McpGetOpponentDeckStatsOutput{
+		TotalMatches:       stats.TotalMatches,
+		TotalOpponentDecks: stats.TotalDecks,
+		OpponentDecks:      decks,
+	}
+}
+
+func newMcpPeriodOptions(options []*entity.McpPeriodOption) []*dto.McpPeriodOption {
+	ret := []*dto.McpPeriodOption{}
+
+	for _, option := range options {
+		ret = append(ret, &dto.McpPeriodOption{
+			ID:      option.ID,
+			Name:    option.Name,
+			From:    option.From,
+			To:      option.To,
+			Current: option.Current,
+		})
+	}
+
+	return ret
+}
+
+// NewMcpListEnvironmentsOutput は list_environments の結果を作る。
+func NewMcpListEnvironmentsOutput(
+	periods *entity.McpPeriods,
+) *dto.McpListEnvironmentsOutput {
+	return &dto.McpListEnvironmentsOutput{
+		Environments: newMcpPeriodOptions(periods.Environments),
+		Seasons:      newMcpPeriodOptions(periods.Seasons),
+	}
+}

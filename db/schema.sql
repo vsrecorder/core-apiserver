@@ -1219,6 +1219,39 @@ CREATE TABLE user_gyms (
 );
 
 
+-- 個人用アクセストークン。利用者が設定画面で発行し、AI エージェントなど外部のサービスに預ける
+-- 読み取り専用の鍵(adr/personal-access-token-and-mcp.md)。
+--
+-- 平文は持たない。発行時の応答で1回だけ返し、以後は token_hash(SHA-256)との照合だけで
+-- 検証する。平文は 256 ビットの乱数なので、パスワード用の遅いハッシュは要らない。
+-- このテーブルが漏れても、ハッシュから平文は作れない。
+--
+-- 失効は push_subscriptions と同じく revoked_at で表す(論理削除の deleted_at は持たない)。
+-- 期限切れは expires_at と現在時刻の比較で判定し、行は書き換えない。
+-- 退会時は行ごと物理削除する(usecase.User.Delete)。
+--
+-- users への FK は張らない(user_gyms と同じ、本リポジトリの作法)。
+-- grafana には SELECT を与えない(token_hash を読ませる理由が無い)。利用状況を出したくなったら
+-- 列を絞って与えること。
+CREATE TABLE api_tokens (
+    id           VARCHAR(26) PRIMARY KEY,
+    created_at   TIMESTAMP   NOT NULL,
+    updated_at   TIMESTAMP   NOT NULL,
+    revoked_at   TIMESTAMP   DEFAULT NULL,  -- 利用者が失効させた時刻
+    user_id      VARCHAR(32) NOT NULL,
+    name         VARCHAR(32) NOT NULL,      -- 利用者が付ける名前(例: 'Muse')
+    token_hash   CHAR(64)    NOT NULL,      -- SHA-256(平文) の16進
+    token_hint   VARCHAR(4)  NOT NULL,      -- 平文の末尾4文字。一覧で見分けるために出す
+    expires_at   TIMESTAMP   NOT NULL,      -- 無期限は作らない
+    last_used_at TIMESTAMP   DEFAULT NULL   -- 一度も使われていなければ NULL
+);
+
+-- 検証は token_hash の一致で1行を引く
+CREATE UNIQUE INDEX idx_api_tokens_token_hash ON api_tokens (token_hash);
+-- 一覧と上限の判定は「失効していないもの」だけを見るため部分インデックスにする
+CREATE INDEX idx_api_tokens_user_id ON api_tokens (user_id) WHERE revoked_at IS NULL;
+
+
 GRANT SELECT ON shops                   TO grafana;
 GRANT SELECT ON official_events         TO grafana;
 GRANT SELECT ON unofficial_events       TO grafana;

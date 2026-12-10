@@ -59,6 +59,20 @@ func TestContextHandler(t *testing.T) {
 		record := decode(t, buf)
 		require.NotContains(t, record, "request_id")
 		require.NotContains(t, record, "uid")
+		require.NotContains(t, record, "api_token_id")
+	})
+
+	t.Run("正常系_個人用アクセストークンのIDもcontextから付与される", func(t *testing.T) {
+		logger, buf := newTestLogger(t, false)
+
+		ctx := ContextWithUID(context.Background(), "uid-1")
+		ctx = ContextWithApiTokenID(ctx, "token-1")
+
+		logger.InfoContext(ctx, "mcp request received")
+
+		record := decode(t, buf)
+		require.Equal(t, "uid-1", record["uid"])
+		require.Equal(t, "token-1", record["api_token_id"])
 	})
 
 	t.Run("正常系_Withで属性を足してもrequest_idの付与が維持される", func(t *testing.T) {
@@ -81,6 +95,8 @@ func TestContextHandler(t *testing.T) {
 		require.Equal(t, "", RequestIDFromContext(nil))
 		//lint:ignore SA1012 nil を渡しても落ちないことの確認
 		require.Equal(t, "", UIDFromContext(nil))
+		//lint:ignore SA1012 nil を渡しても落ちないことの確認
+		require.Equal(t, "", ApiTokenIDFromContext(nil))
 	})
 }
 

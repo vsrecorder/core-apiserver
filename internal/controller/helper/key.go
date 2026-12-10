@@ -186,6 +186,25 @@ func SetUID(ctx *gin.Context, value string) {
 	}
 }
 
+// SetApiTokenId は、要求の認証に使われた個人用アクセストークンの ID を載せる。
+// SetUID と同じく Request の context にも載せ、以降のログに api_token_id が付くようにする。
+func SetApiTokenId(ctx *gin.Context, value string) {
+	ctx.Set("api_token_id", value)
+
+	if value != "" && ctx.Request != nil {
+		ctx.Request = ctx.Request.WithContext(
+			logging.ContextWithApiTokenID(ctx.Request.Context(), value),
+		)
+	}
+}
+
+func GetApiTokenId(ctx *gin.Context) string {
+	value, _ := ctx.Get("api_token_id")
+	apiTokenId, _ := value.(string)
+
+	return apiTokenId
+}
+
 func GetUID(ctx *gin.Context) string {
 	value, _ := ctx.Get("uid")
 	uid, _ := value.(string)
@@ -605,6 +624,17 @@ func GetShopId(ctx *gin.Context) uint {
 	shopId, _ := value.(uint)
 
 	return shopId
+}
+
+func SetApiTokenCreateRequest(ctx *gin.Context, value dto.ApiTokenCreateRequest) {
+	ctx.Set("api_token_create_request", value)
+}
+
+func GetApiTokenCreateRequest(ctx *gin.Context) dto.ApiTokenCreateRequest {
+	value, _ := ctx.Get("api_token_create_request")
+	ret, _ := value.(dto.ApiTokenCreateRequest)
+
+	return ret
 }
 
 func SetUserGymCreateRequest(ctx *gin.Context, value dto.UserGymCreateRequest) {

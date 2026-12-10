@@ -26,7 +26,7 @@
 
 ### 既存コードベースの前提(踏襲する規約)
 
-- **認証はwebappがトークン発行者。** Firebase Auth の ID トークンを next-auth の Credentials プロバイダが検証([webapp/src/app/auth.ts](../../webapp/src/app/auth.ts))、以降 BFF(`src/app/api/*/route.ts`)が **HS256 の短命JWT `{iss: "vsrecorder-webapp", uid}`(10s)** を発行し、core-apiserver の `RequiredAuthenticationMiddleware` が検証して `helper.SetUID(ctx, uid)` する([authentication.go](../internal/controller/auth/authentication/authentication.go))。**JWT のクレームを拡張すれば、委任情報をバックエンドまで運べる。**
+- **認証はwebappがトークン発行者。** Firebase Auth の ID トークンを next-auth の Credentials プロバイダが検証([webapp/src/app/auth.ts](../../webapp/src/app/auth.ts))、以降 BFF(`src/app/api/*/route.ts`)が **HS256 の短命JWT `{iss: "vsrecorder-webapp", uid}`(15s)** を発行し、core-apiserver の `RequiredAuthenticationMiddleware` が検証して `helper.SetUID(ctx, uid)` する([authentication.go](../internal/controller/auth/authentication/authentication.go))。**JWT のクレームを拡張すれば、委任情報をバックエンドまで運べる。**
 - **`users.id` は Firebase UID(`VARCHAR(32)`)。** 全ドメインテーブルが `user_id VARCHAR(32)` で所有者を持つ(`decks` / `deck_codes` / `records` / `matches` / `games` / `unofficial_events` / `user_badges` / `user_streaks` / `user_environment_badges` / `notifications` / `users_players`)。
 - **認可は「`helper.GetUID(ctx)` と対象エンティティの `UserId` の一致」で行う**(`internal/controller/auth/authorization/*.go` の全ミドルウェア)。
 - **Firebase ユーザー作成の失敗時ロールバックは既に webapp が行う規約。** `auth.ts` の新規登録フローは「core-apiserver への登録が失敗したら `firebaseAdmin.auth().deleteUser()` で巻き戻す」を実装済み。子アカウント作成もこの形を踏襲する。

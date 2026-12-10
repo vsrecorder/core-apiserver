@@ -16,6 +16,10 @@ import (
 )
 
 const (
+	// webapp が発行するトークンの既定の有効期限。発行するのは webapp
+	// (src/app/utils/upstreamToken.ts の DEFAULT_EXPIRES_IN)で、ここは値を揃えるための定義。
+	// 検証(parseToken)は exp が切れていないかだけを見ており、この長さは強制していない
+	// (カレンダーのように上流の処理が長い呼び出しは 60 秒で発行している)。
 	TokenLifetimeSecond = time.Duration(15) * time.Second
 	ExpectedIssuer      = "vsrecorder-webapp"
 )

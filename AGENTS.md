@@ -408,11 +408,18 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   数えると、呼べるツールが3分の1になる。ツールの枠は SDK の受信ミドルウェア(`newServer`)で数え、
   超えたら HTTP 200 のままツールのエラーで返す。要求の枠は、ツールの枠の3倍より多く保つ
   (`TestMcpController` の「ツールの呼び出しの上限」で確かめている)。
-- **MCP のツールが返す件数と文字数には上限を付ける。** 一覧は `limit` と続きの位置、相手デッキ別の
-  成績は上位 `limit` 件と切る前の種類の数、`list_records` のメモは先頭 500 文字
-  （`presenter.McpListMemoMaxLength`。切ったら `memo_truncated`、全文は `get_record`）、`list_matches` の
-  対戦とゲームのメモは先頭 2,000 文字（`presenter.McpMatchListMemoMaxLength`）。応答は
-  `content` と `structuredContent` の両方に載るので、上限のない出力は AI の文脈を倍の速さで使う。
+- **MCP のツールが返す件数と文字数には上限を付け、メモは DB から読む時点で切る。** 一覧は `limit` と続きの位置、
+  相手デッキ別の成績は上位 `limit` 件と切る前の種類の数、`get_record` の対戦と `get_deck` のバージョンは
+  100 件まで。メモは1件の長さと1回の応答の合計の両方に上限がある（値と理由は `entity/mcp_limit.go`。
+  切ったら `memo_truncated`）。リポジトリは `LEFT(memo, 上限 + 1)` で読む。全文を読んでから切ると、
+  メモを1万字まで書いた記録1件でコンテナのメモリ上限（128MiB）を超える（2026-12-11 に作業機で再現。
+  `get_record` 1回で 239MB）。メモを返す読み取りを足すときは、同じ形にする。
+- **MCP のツールは `addMcpTool` で足す（SDK の `mcp.AddTool` を直接呼ばない）。** 結果は JSON をテキストに
+  1回だけ入れて返す。SDK に出力の型を渡すと、出力のスキーマがツールの定義に載り、結果も
+  `structuredContent` とテキストの両方に入って、AI が読む量もメモリも倍になる。出力の `jsonschema` タグは
+  AI に渡らないので、AI に伝える必要のある項目の意味はツールの説明に書く。
+- **MCP のツールは、同時に 4 本まで・1本 20 秒まで**（`mcpToolConcurrency`・`mcpRequestTimeout`。
+  受信ミドルウェアで掛ける）。MCP 用の読み取りを足すときは、クエリに `ctx` を渡す（期限でクエリが止まる）。
 - **MCP のツールの引数は、値が `null` の項目を SDK の検査の前に取り除いている**（`controller/mcp.go` の
   `dropNullMcpArguments`。受信ミドルウェアの中）。AI エージェントは指定しない引数を `null` で送ることがあり、
   SDK は `null` を型の誤りとして断る。引数に入れ子の値（オブジェクト・配列）を足すときは、内側の `null` を

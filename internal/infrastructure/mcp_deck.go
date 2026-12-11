@@ -2,6 +2,7 @@ package infrastructure
 
 import (
 	"context"
+	"fmt"
 
 	"gorm.io/gorm"
 
@@ -191,9 +192,15 @@ func (i *McpDeck) FindVersionsByDeckIdAndUserId(
 	var rows []*mcpDeckVersionRow
 	err := i.db.WithContext(ctx).
 		Table("deck_codes AS dc").
-		Select("dc.id AS id, to_char(dc.created_at, 'YYYY-MM-DD') AS created_on, dc.code AS code, dc.memo AS memo").
+		// メモは先頭だけを読み、バージョンは新しい順に上限の数まで(entity/mcp_limit.go)。
+		// 上限から外れた古いバージョンで記録した対戦は、usecase が「どのバージョンにも入らない対戦」に足す。
+		Select(fmt.Sprintf(
+			"dc.id AS id, to_char(dc.created_at, 'YYYY-MM-DD') AS created_on, dc.code AS code, LEFT(dc.memo, %d) AS memo",
+			mcpMemoReadLength(entity.McpDeckVersionMemoMaxLength),
+		)).
 		Where("dc.deck_id = ? AND dc.user_id = ? AND dc.deleted_at IS NULL", deckId, userId).
 		Order("dc.created_at DESC, dc.updated_at DESC, dc.id DESC").
+		Limit(entity.McpDeckVersionsMaxCount).
 		Scan(&rows).Error
 	if err != nil {
 		logError(ctx, err)

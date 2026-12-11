@@ -37,7 +37,7 @@ const (
 
 	mcpServerName = "vsrecorder"
 	// mcpServerVersion は MCP のサーバとしての版。ツールの入出力を変えたら上げる。
-	mcpServerVersion = "0.3.0"
+	mcpServerVersion = "0.4.0"
 
 	mcpToolListRecords          = "list_records"
 	mcpToolGetRecord            = "get_record"
@@ -55,6 +55,20 @@ const (
 
 	// mcpLogNameMaxLength は、ログに残すツール名の長さの上限。
 	mcpLogNameMaxLength = 64
+
+	// mcpRequestTimeout は、MCP の要求1本の処理にかけてよい時間の上限。
+	//
+	// SDK は、クライアントが接続を切ってもツールの処理を止めない(stateless では、要求の
+	// キャンセルを処理へ伝えない)。上限が無いと、DB が詰まったときに、切断と再試行のたびに
+	// クエリが積み上がり、DB の接続(25 本)を画面の利用者と取り合う。ふだんの所要は数十 ms。
+	mcpRequestTimeout = 20 * time.Second
+
+	// mcpToolConcurrency は、同時に実行するツールの数の上限(全利用者の合計)。
+	//
+	// ツールは DB から読んだものをメモリに載せて JSON にする。1回の量には上限を付けてあるが
+	// (entity/mcp_limit.go)、何本も同時に走ると合計が API サーバのメモリの上限(mem_limit 128m)に
+	// 届き得る。ツールの所要は数十 ms なので、この数でも毎秒数十回はさばける。
+	mcpToolConcurrency = 4
 
 	// mcpMaxRequestBodyBytes は要求の本文の上限。ツールの引数は長くても数百バイトなので、
 	// SDK の既定(4MiB)よりずっと小さくする。
@@ -110,6 +124,39 @@ var mcpToolCallLimiterByTokenId = ratelimit.New(McpToolCallsPerMinute, time.Minu
 const mcpMethodToolsCall = "tools/call"
 
 // mcpTooManyToolCallsMessage は、ツールの呼び出しが上限を超えたときに AI エージェントへ返す文言。
+// mcpToolSlots は、実行中のツールの数(mcpToolConcurrency を参照)。
+var mcpToolSlots = make(chan struct{}, mcpToolConcurrency)
+
+// mcpToolSlotWait は、実行の順番を待つ時間の上限。超えたら、混み合っている旨のエラーを返す
+// (テストで縮めるので変数にしてある)。
+var mcpToolSlotWait = 5 * time.Second
+
+const mcpBusyMessage = "いま混み合っています。少し待ってから、もう一度呼んでください。"
+
+// acquireMcpToolSlot は、ツールを実行する順番を取る。取れたら、返すための関数と true を返す。
+// mcpToolSlotWait のあいだ待っても空かなければ(または ctx が終われば)false を返す。
+func acquireMcpToolSlot(ctx context.Context) (func(), bool) {
+	release := func() { <-mcpToolSlots }
+
+	select {
+	case mcpToolSlots <- struct{}{}:
+		return release, true
+	default:
+	}
+
+	timer := time.NewTimer(mcpToolSlotWait)
+	defer timer.Stop()
+
+	select {
+	case mcpToolSlots <- struct{}{}:
+		return release, true
+	case <-timer.C:
+		return nil, false
+	case <-ctx.Done():
+		return nil, false
+	}
+}
+
 const mcpTooManyToolCallsMessage = "短い間にツールを呼びすぎています。1分ほど待ってから、もう一度呼んでください。"
 
 /*
@@ -333,6 +380,11 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 	// その中で動くこのミドルウェアで拾う。
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (result mcp.Result, err error) {
+			// 処理の時間に上限を付ける(mcpRequestTimeout を参照)。MCP 専用のリポジトリは
+			// この ctx でクエリを流すので、期限が来るとクエリも止まる。
+			ctx, cancel := context.WithTimeout(ctx, mcpRequestTimeout)
+			defer cancel()
+
 			attrs := []any{slog.String("method", method)}
 			if params, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && params != nil {
 				// ツール名は SDK が実在を確かめる前の、送られてきたままの値。長さを切って残す
@@ -383,6 +435,21 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 				}, nil
 			}
 
+			// 同時に実行するツールの数を抑える(mcpToolConcurrency を参照)。レート制限のあとで
+			// 順番を待つので、枠を使い切ったトークンが順番を塞ぐことは無い。
+			if method == mcpMethodToolsCall {
+				release, ok := acquireMcpToolSlot(ctx)
+				if !ok {
+					slog.WarnContext(ctx, "mcp tool call rejected: too many concurrent calls", attrs...)
+
+					return &mcp.CallToolResult{
+						IsError: true,
+						Content: []mcp.Content{&mcp.TextContent{Text: mcpBusyMessage}},
+					}, nil
+				}
+				defer release()
+			}
+
 			// 値が null の引数は「指定なし」として扱う(dropNullMcpArguments を参照)。
 			if params, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && params != nil {
 				params.Arguments = dropNullMcpArguments(params.Arguments)
@@ -394,104 +461,173 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 
 	readOnly := &mcp.ToolAnnotations{ReadOnlyHint: true}
 
-	mcp.AddTool(server, &mcp.Tool{
+	addMcpTool(server, &mcp.Tool{
 		Name:  mcpToolListRecords,
 		Title: "対戦記録の一覧",
 		Description: "利用者本人の対戦記録を、対戦した日の新しい順に返します。記録ごとにイベント・使用デッキ・勝敗の集計・タグ・メモが入ります。" +
 			"対戦ごとの相手や内容は含まないので、必要なときは get_record(1件の記録のすべての対戦)か list_matches(記録をまたいだ対戦の検索)を使ってください。" +
-			"期間・使用デッキ・イベントの種類で絞り込めます。件数が多いときは next_cursor で続きを取れます。",
+			"期間・使用デッキ・イベントの種類で絞り込めます。件数が多いときは next_cursor で続きを取れます。" +
+			mcpRecordDescription + "対戦した日を入れていない記録は最後に並びます。" +
+			"memo は先頭 500 文字までで、切ったときは memo_truncated が true になります(続きは get_record で読めます)。",
 		Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, input dto.McpListRecordsInput) (*mcp.CallToolResult, *dto.McpListRecordsOutput, error) {
+	}, func(ctx context.Context, input dto.McpListRecordsInput) (*dto.McpListRecordsOutput, error) {
 		return c.listRecords(ctx, uid, input)
 	})
 
-	mcp.AddTool(server, &mcp.Tool{
+	addMcpTool(server, &mcp.Tool{
 		Name:  mcpToolGetRecord,
 		Title: "対戦記録の詳細",
 		Description: "利用者本人の対戦記録1件と、その中のすべての対戦を返します。対戦ごとに相手のデッキ・勝敗・BO3 かどうか・予選か決勝トーナメントか・メモが、" +
-			"ゲームごとに先攻後攻と取ったサイドの枚数が入ります。record_id には list_records の結果の id を渡してください。",
+			"ゲームごとに先攻後攻と取ったサイドの枚数が入ります。record_id には list_records の結果の id を渡してください。" +
+			mcpRecordDescription + mcpMatchDescription + mcpMemoDescription +
+			"対戦が 100 を超える記録では1戦目から 100 戦目までを返し、matches_truncated が true になります。",
 		Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, input dto.McpGetRecordInput) (*mcp.CallToolResult, *dto.McpGetRecordOutput, error) {
+	}, func(ctx context.Context, input dto.McpGetRecordInput) (*dto.McpGetRecordOutput, error) {
 		return c.getRecord(ctx, uid, input)
 	})
 
-	mcp.AddTool(server, &mcp.Tool{
+	addMcpTool(server, &mcp.Tool{
 		Name:  mcpToolListMatches,
 		Title: "対戦の検索",
 		Description: "利用者本人の対戦を、記録をまたいで探します。相手のデッキ(表記の部分一致)・勝敗・使用デッキ・期間・イベントの種類・予選か決勝トーナメントか・メモの有無で絞り込めます。" +
 			"対戦ごとに、対戦した日・イベント・使用デッキ・相手のデッキ・勝敗・メモ・ゲームごとの先攻後攻と取ったサイドが入ります。" +
 			"「苦手な相手との対戦を振り返る」「負けた対戦のメモを読む」ときに使ってください。勝率などの数字は、ここで数えずに成績のツールで取ってください。" +
-			"対戦した日の新しい順で、件数が多いときは next_cursor で続きを取れます。",
+			"対戦した日の新しい順で、件数が多いときは next_cursor で続きを取れます。" +
+			"対戦ごとに record_id(get_record に渡せる記録の ID)が入り、excluded_from_stats が true の対戦は、利用者が成績の集計から外した記録のもの(成績のツールの数字には入りません)です。" +
+			mcpMatchDescription + mcpMemoDescription,
 		Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, input dto.McpListMatchesInput) (*mcp.CallToolResult, *dto.McpListMatchesOutput, error) {
+	}, func(ctx context.Context, input dto.McpListMatchesInput) (*dto.McpListMatchesOutput, error) {
 		return c.listMatches(ctx, uid, input)
 	})
 
-	mcp.AddTool(server, &mcp.Tool{
+	addMcpTool(server, &mcp.Tool{
 		Name:  mcpToolListDecks,
 		Title: "デッキの一覧",
 		Description: "利用者本人が登録したデッキを、作った日の新しい順に返します。デッキごとに名前・最新のデッキコード・デッキを表すポケモン・タグが入ります。" +
 			"省略するといま使っているデッキだけを返し、include_archived を true にするとアーカイブ済みも含めます。" +
-			"デッキごとの成績は get_deck_stats を、バージョンの履歴は get_deck を使ってください。",
+			"デッキごとの成績は get_deck_stats を、バージョンの履歴は get_deck を使ってください。" +
+			"archived が true のデッキは、利用者が使い終えたものとしてアーカイブしたものです。",
 		Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, input dto.McpListDecksInput) (*mcp.CallToolResult, *dto.McpListDecksOutput, error) {
+	}, func(ctx context.Context, input dto.McpListDecksInput) (*dto.McpListDecksOutput, error) {
 		return c.listDecks(ctx, uid, input)
 	})
 
-	mcp.AddTool(server, &mcp.Tool{
+	addMcpTool(server, &mcp.Tool{
 		Name:  mcpToolGetDeck,
 		Title: "デッキの詳細",
 		Description: "利用者本人のデッキ1件と、そのすべてのバージョン(デッキコードの履歴)を返します。バージョンごとにデッキコード・メモ・タグと、" +
 			"そのバージョンで戦った対戦の成績(全期間。利用者が成績の集計から外した記録は含みません)が入ります。どのバージョンがいちばん勝てているかを見るときに使ってください。" +
-			"カードの内訳は返しません(デッキコードから公式サイトで確認できます)。",
+			"カードの内訳は返しません(デッキコードから公式サイトで確認できます)。" +
+			"versions は新しい順で先頭が最新です(100 を超えるときは新しい 100 件)。" + mcpWinRateDescription +
+			"unassigned_matches は、このデッキで戦った対戦のうち、どのバージョンの成績にも入っていない数です(バージョンを指定せずに記録した対戦や、ここに出ていないバージョンで記録した対戦)。" +
+			"バージョンの memo は構築の意図や変更点の覚え書きで、長いと先頭だけになり memo_truncated が true になります。",
 		Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, input dto.McpGetDeckInput) (*mcp.CallToolResult, *dto.McpGetDeckOutput, error) {
+	}, func(ctx context.Context, input dto.McpGetDeckInput) (*dto.McpGetDeckOutput, error) {
 		return c.getDeck(ctx, uid, input)
 	})
 
-	mcp.AddTool(server, &mcp.Tool{
+	addMcpTool(server, &mcp.Tool{
 		Name:  mcpToolGetOverallStats,
 		Title: "全体の成績",
 		Description: "利用者本人の全体の成績を返します。記録の数、参加したイベントの数(公式イベント・Tonamel・自分で作ったイベント)、対戦の数・勝敗・勝率が入ります。" +
-			mcpStatPeriodDescription,
+			mcpStatPeriodDescription + mcpWinRateDescription +
+			"official_events は、同じイベントの記録が複数あっても1回と数えます。",
 		Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, input dto.McpGetOverallStatsInput) (*mcp.CallToolResult, *dto.McpGetOverallStatsOutput, error) {
+	}, func(ctx context.Context, input dto.McpGetOverallStatsInput) (*dto.McpGetOverallStatsOutput, error) {
 		return c.getOverallStats(ctx, uid, input)
 	})
 
-	mcp.AddTool(server, &mcp.Tool{
+	addMcpTool(server, &mcp.Tool{
 		Name:  mcpToolGetDeckStats,
 		Title: "使用デッキ別の成績",
 		Description: "利用者本人の成績を、使ったデッキごとに分けて返します。デッキごとに対戦の数・勝敗・勝率・使用率と、先攻・後攻それぞれのゲームの勝率が入ります。" +
-			"対戦の数の多い順です。" + mcpStatPeriodDescription,
+			"対戦の数の多い順です。" + mcpStatPeriodDescription + mcpWinRateDescription +
+			"total_matches は集計した対戦の数で、使用デッキを設定していない記録の対戦は含みません。usage_rate はそのデッキの対戦の数 ÷ total_matches です。" +
+			"went_first と went_second は、先攻・後攻だったゲームの数(games)・勝った数(wins)・勝率(win_rate、勝ったゲーム ÷ ゲームの数)で、BO3 の対戦は1対戦で複数のゲームを数えます。" +
+			"削除済みのデッキは deck_name が空文字になります。",
 		Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, input dto.McpGetDeckStatsInput) (*mcp.CallToolResult, *dto.McpGetDeckStatsOutput, error) {
+	}, func(ctx context.Context, input dto.McpGetDeckStatsInput) (*dto.McpGetDeckStatsOutput, error) {
 		return c.getDeckStats(ctx, uid, input)
 	})
 
-	mcp.AddTool(server, &mcp.Tool{
+	addMcpTool(server, &mcp.Tool{
 		Name:  mcpToolGetOpponentDeckStats,
 		Title: "相手デッキ別の成績",
 		Description: "利用者本人の成績を、対戦した相手のデッキごとに分けて返します。相手デッキごとに対戦の数・勝敗・勝率・当たった割合が入ります。" +
 			"対戦の数の多い順で、どのデッキによく当たるか・どのデッキが苦手かを見るときに使ってください。deck_id を渡すと、そのデッキを使ったときの相性に絞れます。" +
 			"相手のデッキは利用者が入力した表記のままで、行は表記とポケモンの組み合わせごとに分かれます。同じデッキが複数の行に分かれていることがあるので、ある相手デッキ全体の成績は該当する行を足し合わせてください。" +
-			"その相手との個々の対戦(メモなど)は、list_matches の opponent_deck に表記を渡すと読めます。" + mcpStatPeriodDescription,
+			"その相手との個々の対戦(メモなど)は、list_matches の opponent_deck に表記を渡すと読めます。" + mcpStatPeriodDescription + mcpWinRateDescription +
+			"total_matches は集計した対戦の数で、相手のデッキを入力していない対戦は含みません。share は当たった割合(その行の対戦の数 ÷ total_matches)です。" +
+			"total_opponent_decks は行の総数で、opponent_decks の件数より多ければ、対戦の少ない行が limit で省かれています。",
 		Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, input dto.McpGetOpponentDeckStatsInput) (*mcp.CallToolResult, *dto.McpGetOpponentDeckStatsOutput, error) {
+	}, func(ctx context.Context, input dto.McpGetOpponentDeckStatsInput) (*dto.McpGetOpponentDeckStatsOutput, error) {
 		return c.getOpponentDeckStats(ctx, uid, input)
 	})
 
-	mcp.AddTool(server, &mcp.Tool{
+	addMcpTool(server, &mcp.Tool{
 		Name:  mcpToolListEnvironments,
 		Title: "環境とシーズンの一覧",
 		Description: "成績のツールの期間に指定できる、環境(新しい拡張パックが出るごとに区切った期間)とシーズン(チャンピオンシップシリーズの年度)の一覧を返します。" +
-			"それぞれ ID・名前・期間と、今日が属しているか(current)が入ります。「今の環境の成績」「今シーズンの成績」を調べる前に、ここで ID を確かめてください。",
+			"それぞれ ID・名前・期間と、今日が属しているか(current)が入ります。「今の環境の成績」「今シーズンの成績」を調べる前に、ここで ID を確かめてください。" +
+			"environments の id は成績のツールの environment_id に、seasons の id は season に渡します。from と to は期間の両端(その日を含む)で、今の環境は次の環境が始まるまで to を過ぎても続きます。" +
+			"成績を environment_id で絞ると、開催日が期間の外でもその環境のカードで行われた大会の記録が入ることがあるので、list_records を from・to で絞った結果と数が合わないことがあります。",
 		Annotations: readOnly,
-	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ dto.McpListEnvironmentsInput) (*mcp.CallToolResult, *dto.McpListEnvironmentsOutput, error) {
+	}, func(ctx context.Context, _ dto.McpListEnvironmentsInput) (*dto.McpListEnvironmentsOutput, error) {
 		return c.listEnvironments(ctx)
 	})
 
 	return server
+}
+
+/*
+ * addMcpTool は、結果を JSON のテキストだけで返すツールを足す。
+ *
+ * SDK の mcp.AddTool に出力の型を渡すと、(1) 出力のスキーマをツールの定義(tools/list)に載せ、
+ * (2) 結果を structuredContent とテキストの両方に入れる。2026-12-11 に本番で測ると、定義は 38KB
+ * (うち 65% が出力のスキーマ)、list_matches の結果は 100 件で 162KB(同じ JSON が2回)だった。
+ * AI エージェントは定義も結果も読むので、読む量がそのまま倍になる。API サーバのメモリも、
+ * 結果の写しの数だけ余計に使う。
+ *
+ * そこで出力の型を SDK に渡さず(any)、結果の JSON をテキストに1回だけ入れる。出力のスキーマは
+ * 定義に載らないので、AI に伝える必要のある項目の意味は、各ツールの説明に書く。
+ * バトラボの MCP(vslab)と同じ形で、Muse と Claude はこの形で動いている。
+ */
+func addMcpTool[In, Out any](
+	server *mcp.Server,
+	tool *mcp.Tool,
+	handler func(ctx context.Context, input In) (*Out, error),
+) {
+	mcp.AddTool(server, tool, func(ctx context.Context, _ *mcp.CallToolRequest, input In) (*mcp.CallToolResult, any, error) {
+		output, err := handler(ctx, input)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		text, err := marshalMcpOutput(output)
+		if err != nil {
+			slog.ErrorContext(ctx, "failed to marshal mcp output", slog.String("error_message", err.Error()))
+
+			return nil, nil, errors.New(mcpInternalErrorMessage)
+		}
+
+		// 2つ目の戻り値(structuredContent に入るもの)は返さない。
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
+	})
+}
+
+// marshalMcpOutput は結果を JSON にする。< > & を \u003c などに書き換えない
+// (HTML に埋め込むわけではなく、メモの中の記号が読みにくくなるだけなので)。
+func marshalMcpOutput(output any) (string, error) {
+	var buf bytes.Buffer
+
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(output); err != nil {
+		return "", err
+	}
+
+	// Encode は末尾に改行を付ける。
+	return strings.TrimSuffix(buf.String(), "\n"), nil
 }
 
 // mcpToolCallLimitKey は、ツールの呼び出しの数を数える単位。トークンの ID が無い(認証の
@@ -503,6 +639,22 @@ func mcpToolCallLimitKey(uid string, tokenId string) string {
 
 	return "uid:" + uid
 }
+
+// 結果の項目のうち、名前だけでは意味の決まらないものの説明。出力のスキーマを定義に載せていないので
+// (addMcpTool を参照)、ツールの説明に書いて AI に伝える。
+const (
+	mcpWinRateDescription = "勝率(win_rate)は 0〜1 で、勝ち ÷ (勝ち + 負け)です(引き分けは分母に入れません)。"
+
+	mcpRecordDescription = "event の type は official(公式イベント)・tonamel(Tonamel の大会)・unofficial(利用者が自分で作ったイベント)で、どのイベントにも紐づかない記録では event が null です。" +
+		"result は対戦の数と勝ち・負け・引き分けの数です。excluded_from_stats が true の記録は、利用者が成績の集計から外したもの(練習など)です。"
+
+	mcpMatchDescription = "対戦の order は記録の中で何戦目か(1始まり)、result は利用者から見た win・lose・draw です。" +
+		"stage は qualifying(予選)か final(決勝トーナメント)で、区別の無い対戦では省略されます。default_result は不戦勝(win)・不戦敗(lose)のときだけ入ります。" +
+		"team_match が true ならチーム戦で、result は利用者個人の結果、team_result はチームとしての結果です。" +
+		"games はゲームごとの内容で、went_first は利用者が先攻だったか、won は利用者が勝ったか、prize_cards_taken と opponent_prize_cards_taken は利用者と相手が取ったサイドの枚数です。"
+
+	mcpMemoDescription = "メモ(memo)は利用者が書いた振り返りです。長いメモや、メモの合計が多いときは先頭だけになり、そのとき memo_truncated が true になります(続きはバトレコの画面で読めます)。"
+)
 
 // mcpStatPeriodDescription は、成績のツールの説明に共通で付ける、期間と集計対象の説明。
 const mcpStatPeriodDescription = "期間は year_month・week・season のどれか1つと environment_id で絞れ、何も指定しなければ全期間です。" +
@@ -516,84 +668,84 @@ func (c *Mcp) listRecords(
 	ctx context.Context,
 	uid string,
 	input dto.McpListRecordsInput,
-) (*mcp.CallToolResult, *dto.McpListRecordsOutput, error) {
+) (*dto.McpListRecordsOutput, error) {
 	filter, err := newMcpRecordFilter(input)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	records, next, err := c.usecase.ListRecords(ctx, uid, filter)
 	if err != nil {
-		return nil, nil, errors.New(mcpInternalErrorMessage)
+		return nil, errors.New(mcpInternalErrorMessage)
 	}
 
 	nextCursor, err := encodeMcpRecordCursor(next)
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to encode mcp cursor", slog.String("error_message", err.Error()))
-		return nil, nil, errors.New(mcpInternalErrorMessage)
+		return nil, errors.New(mcpInternalErrorMessage)
 	}
 
-	return nil, presenter.NewMcpListRecordsOutput(records, nextCursor), nil
+	return presenter.NewMcpListRecordsOutput(records, nextCursor), nil
 }
 
 func (c *Mcp) getRecord(
 	ctx context.Context,
 	uid string,
 	input dto.McpGetRecordInput,
-) (*mcp.CallToolResult, *dto.McpGetRecordOutput, error) {
+) (*dto.McpGetRecordOutput, error) {
 	if !isMcpId(input.RecordId) {
-		return nil, nil, errors.New("record_id が正しくありません。list_records の結果の id を渡してください。")
+		return nil, errors.New("record_id が正しくありません。list_records の結果の id を渡してください。")
 	}
 
 	detail, err := c.usecase.GetRecord(ctx, uid, input.RecordId)
 	if err != nil {
 		// 存在しない・削除済み・他人の記録を区別しない(他人の記録の ID が実在するかを教えない)。
 		if errors.Is(err, apperror.ErrRecordNotFound) {
-			return nil, nil, errors.New("指定した記録が見つかりません。list_records の結果の id を渡してください。")
+			return nil, errors.New("指定した記録が見つかりません。list_records の結果の id を渡してください。")
 		}
 
-		return nil, nil, errors.New(mcpInternalErrorMessage)
+		return nil, errors.New(mcpInternalErrorMessage)
 	}
 
-	return nil, presenter.NewMcpGetRecordOutput(detail), nil
+	return presenter.NewMcpGetRecordOutput(detail), nil
 }
 
 func (c *Mcp) listMatches(
 	ctx context.Context,
 	uid string,
 	input dto.McpListMatchesInput,
-) (*mcp.CallToolResult, *dto.McpListMatchesOutput, error) {
+) (*dto.McpListMatchesOutput, error) {
 	filter, err := newMcpMatchFilter(input)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	list, next, err := c.usecase.ListMatches(ctx, uid, filter)
 	if err != nil {
-		return nil, nil, errors.New(mcpInternalErrorMessage)
+		return nil, errors.New(mcpInternalErrorMessage)
 	}
 
 	nextCursor, err := encodeMcpMatchCursor(next)
 	if err != nil {
 		slog.ErrorContext(ctx, "failed to encode mcp cursor", slog.String("error_message", err.Error()))
-		return nil, nil, errors.New(mcpInternalErrorMessage)
+		return nil, errors.New(mcpInternalErrorMessage)
 	}
 
-	return nil, presenter.NewMcpListMatchesOutput(list, nextCursor), nil
+	return presenter.NewMcpListMatchesOutput(list, nextCursor), nil
 }
 
 func (c *Mcp) listDecks(
 	ctx context.Context,
 	uid string,
 	input dto.McpListDecksInput,
-) (*mcp.CallToolResult, *dto.McpListDecksOutput, error) {
+) (*dto.McpListDecksOutput, error) {
 	if input.Limit < 0 {
-		return nil, nil, errors.New("limit は 1 以上を指定してください。")
+		return nil, errors.New("limit は 1 以上を指定してください。")
 	}
 
 	// 続きの位置は、前のページの最後のデッキの ID そのもの。
 	if input.Cursor != "" && !isMcpId(input.Cursor) {
-		return nil, nil, errors.New("cursor が正しくありません。前回の結果の next_cursor をそのまま渡してください。")
+		return nil, errors.New("cursor が正しくありません。前回の結果の next_cursor をそのまま渡してください。")
 	}
 
 	decks, next, err := c.usecase.ListDecks(ctx, uid, &entity.McpDeckFilter{
@@ -602,105 +754,105 @@ func (c *Mcp) listDecks(
 		Cursor:          input.Cursor,
 	})
 	if err != nil {
-		return nil, nil, errors.New(mcpInternalErrorMessage)
+		return nil, errors.New(mcpInternalErrorMessage)
 	}
 
-	return nil, presenter.NewMcpListDecksOutput(decks, next), nil
+	return presenter.NewMcpListDecksOutput(decks, next), nil
 }
 
 func (c *Mcp) getDeck(
 	ctx context.Context,
 	uid string,
 	input dto.McpGetDeckInput,
-) (*mcp.CallToolResult, *dto.McpGetDeckOutput, error) {
+) (*dto.McpGetDeckOutput, error) {
 	if !isMcpId(input.DeckId) {
-		return nil, nil, errors.New("deck_id が正しくありません。list_decks の結果の id を渡してください。")
+		return nil, errors.New("deck_id が正しくありません。list_decks の結果の id を渡してください。")
 	}
 
 	detail, err := c.usecase.GetDeck(ctx, uid, input.DeckId)
 	if err != nil {
 		// 存在しない・削除済み・他人のデッキを区別しない(他人のデッキの ID が実在するかを教えない)。
 		if errors.Is(err, apperror.ErrRecordNotFound) {
-			return nil, nil, errors.New("指定したデッキが見つかりません。list_decks の結果の id を渡してください。")
+			return nil, errors.New("指定したデッキが見つかりません。list_decks の結果の id を渡してください。")
 		}
 
-		return nil, nil, errors.New(mcpInternalErrorMessage)
+		return nil, errors.New(mcpInternalErrorMessage)
 	}
 
-	return nil, presenter.NewMcpGetDeckOutput(detail), nil
+	return presenter.NewMcpGetDeckOutput(detail), nil
 }
 
 func (c *Mcp) getOverallStats(
 	ctx context.Context,
 	uid string,
 	input dto.McpGetOverallStatsInput,
-) (*mcp.CallToolResult, *dto.McpGetOverallStatsOutput, error) {
+) (*dto.McpGetOverallStatsOutput, error) {
 	filter, err := newMcpStatFilter(input.McpStatPeriodInput)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	stat, err := c.usecase.GetOverallStats(ctx, uid, filter)
 	if err != nil {
-		return nil, nil, mcpStatError(err)
+		return nil, mcpStatError(err)
 	}
 
-	return nil, presenter.NewMcpGetOverallStatsOutput(stat), nil
+	return presenter.NewMcpGetOverallStatsOutput(stat), nil
 }
 
 func (c *Mcp) getDeckStats(
 	ctx context.Context,
 	uid string,
 	input dto.McpGetDeckStatsInput,
-) (*mcp.CallToolResult, *dto.McpGetDeckStatsOutput, error) {
+) (*dto.McpGetDeckStatsOutput, error) {
 	filter, err := newMcpStatFilter(input.McpStatPeriodInput)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	stats, err := c.usecase.GetDeckStats(ctx, uid, filter)
 	if err != nil {
-		return nil, nil, mcpStatError(err)
+		return nil, mcpStatError(err)
 	}
 
-	return nil, presenter.NewMcpGetDeckStatsOutput(stats), nil
+	return presenter.NewMcpGetDeckStatsOutput(stats), nil
 }
 
 func (c *Mcp) getOpponentDeckStats(
 	ctx context.Context,
 	uid string,
 	input dto.McpGetOpponentDeckStatsInput,
-) (*mcp.CallToolResult, *dto.McpGetOpponentDeckStatsOutput, error) {
+) (*dto.McpGetOpponentDeckStatsOutput, error) {
 	filter, err := newMcpStatFilter(input.McpStatPeriodInput)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	if input.DeckId != "" && !isMcpId(input.DeckId) {
-		return nil, nil, errors.New("deck_id が正しくありません。list_decks の結果の id を渡してください。")
+		return nil, errors.New("deck_id が正しくありません。list_decks の結果の id を渡してください。")
 	}
 
 	if input.Limit < 0 {
-		return nil, nil, errors.New("limit は 1 以上を指定してください。")
+		return nil, errors.New("limit は 1 以上を指定してください。")
 	}
 
 	stats, err := c.usecase.GetOpponentDeckStats(ctx, uid, filter, input.DeckId, input.Limit)
 	if err != nil {
-		return nil, nil, mcpStatError(err)
+		return nil, mcpStatError(err)
 	}
 
-	return nil, presenter.NewMcpGetOpponentDeckStatsOutput(stats), nil
+	return presenter.NewMcpGetOpponentDeckStatsOutput(stats), nil
 }
 
 func (c *Mcp) listEnvironments(
 	ctx context.Context,
-) (*mcp.CallToolResult, *dto.McpListEnvironmentsOutput, error) {
+) (*dto.McpListEnvironmentsOutput, error) {
 	periods, err := c.usecase.ListPeriods(ctx)
 	if err != nil {
-		return nil, nil, errors.New(mcpInternalErrorMessage)
+		return nil, errors.New(mcpInternalErrorMessage)
 	}
 
-	return nil, presenter.NewMcpListEnvironmentsOutput(periods), nil
+	return presenter.NewMcpListEnvironmentsOutput(periods), nil
 }
 
 // mcpStatError は成績のツールのエラーを、AI エージェントへ返す文言に直す。

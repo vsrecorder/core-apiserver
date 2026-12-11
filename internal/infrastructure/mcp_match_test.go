@@ -57,14 +57,16 @@ func TestMcpMatchInfrastructure(t *testing.T) {
 			db, mock := setupSqlmockDB(t)
 			r := NewMcpMatch(db)
 
-			mock.ExpectQuery(fromPattern+orderPattern+`3$`).
+			// メモは先頭 2,001 文字(上限 + 1)だけを読む。全文を読んでから切ると、メモを上限まで
+			// 書いた対戦を並べるだけで API サーバのメモリを使い切れる(entity/mcp_limit.go)
+			mock.ExpectQuery(`LEFT\(COALESCE\(m\.memo, ''\), 2001\)\s+AS memo,[\s\S]*`+fromPattern+orderPattern+`3$`).
 				WithArgs(uid, uid, 31).
 				WillReturnRows(sqlmock.NewRows(mcpMatchColumns).
 					AddRow("mat-2", createdAt, "rec-2", uid, true, false, true, false, false, false, false, false, false, "ドラパルトex", "負け", 4, 2, "2026-12-05").
 					AddRow("mat-3", createdAt, "rec-2", uid, false, false, false, true, false, false, true, false, false, "", "", 9, 3, "2026-12-05").
 					AddRow("mat-1", createdAt, "rec-1", uid, false, false, false, false, false, false, true, false, false, "サーナイトex", "", 0, 1, ""))
-			// 記録は重複なく、対戦が現れた順にまとめて1回で引く
-			mock.ExpectQuery(recordPattern).
+			// 記録は重複なく、対戦が現れた順にまとめて1回で引く。記録のメモは返さないので読まない(長さ 0)
+			mock.ExpectQuery(`LEFT\(r\.memo, 0\)\s+AS memo,[\s\S]*`+recordPattern).
 				WithArgs("rec-2", "rec-1", uid).
 				WillReturnRows(sqlmock.NewRows(mcpRecordColumns).
 					AddRow(mcpRecordRowValues(map[string]driver.Value{
@@ -74,7 +76,8 @@ func TestMcpMatchInfrastructure(t *testing.T) {
 					AddRow(mcpRecordRowValues(map[string]driver.Value{
 						"id": "rec-1", "created_at": createdAt, "ignore_stats_flg": false, "official_event_id": 0,
 					})...))
-			mock.ExpectQuery(gamePattern).
+			// ゲームのメモも先頭 2,001 文字だけを読む
+			mock.ExpectQuery(`LEFT\(COALESCE\(g\.memo, ''\), 2001\)\s+AS memo `+gamePattern).
 				WithArgs("mat-2", "mat-3", "mat-1", uid).
 				WillReturnRows(sqlmock.NewRows(mcpGameColumns).
 					AddRow("gam-1", createdAt, "mat-2", uid, true, false, 3, 6, "1ゲーム目").

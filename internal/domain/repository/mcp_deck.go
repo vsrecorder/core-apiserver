@@ -28,6 +28,8 @@ type McpDeckInterface interface {
 
 	// FindVersionsByDeckIdAndUserId は deckId のバージョン(デッキコード)のうち、userId が作ったものを
 	// 新しい順に返す。1件も無ければ空のスライスを返す。
+	// 返すのは entity.McpDeckVersionsMaxCount 件までで、メモは先頭
+	// entity.McpDeckVersionMemoMaxLength + 1 文字まで(entity/mcp_limit.go)。
 	FindVersionsByDeckIdAndUserId(
 		ctx context.Context,
 		deckId string,

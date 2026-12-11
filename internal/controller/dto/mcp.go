@@ -3,8 +3,13 @@ package dto
 /*
  * MCP のツールの入出力(adr/personal-access-token-and-mcp.md の D4・D5)。
  *
- * ここの型がそのまま AI エージェントに見える。jsonschema タグの文言はツールの説明として
+ * 入力(〜Input)の型は、そのまま AI エージェントに見える。jsonschema タグの文言は引数の説明として
  * 渡るので、項目の意味と値の取り方を書く。omitempty を付けた入力は省略でき、付けない入力は必須になる。
+ *
+ * 出力(〜Output と、その中の型)の jsonschema タグは、**AI エージェントには渡らない**。出力のスキーマを
+ * ツールの定義に載せていないため(載せると定義が 38KB になり、うち 65% が出力のスキーマだった。
+ * controller/mcp.go の addMcpTool を参照)。タグは項目の意味の覚え書きとして残してある。AI に伝える
+ * 必要のある決まりごと(値の取り方、切り詰めの印など)は、ツールの説明(controller/mcp.go)に書くこと。
  *
  * 外へ出す項目はここに書いたものだけ。足すときは D5(返さない項目)に当たらないかを確かめること。
  */
@@ -91,13 +96,15 @@ type McpMatch struct {
 	TeamResult      string     `json:"team_result,omitempty" jsonschema:"チーム戦(BO1)のときだけ入る、チームとしての結果。win または lose"`
 	Tags            []string   `json:"tags" jsonschema:"利用者が付けたタグの名前"`
 	Memo            string     `json:"memo" jsonschema:"利用者が書いたメモ"`
+	MemoTruncated   bool       `json:"memo_truncated,omitempty" jsonschema:"true なら、memo かゲームの memo が長くて先頭だけになっている"`
 	Games           []*McpGame `json:"games" jsonschema:"この対戦のゲーム。BO3 でなければ1件。不戦勝・不戦敗の対戦は0件"`
 }
 
 // McpGetRecordOutput は get_record の結果。
 type McpGetRecordOutput struct {
 	McpRecord
-	Matches []*McpMatch `json:"matches" jsonschema:"この記録の対戦。記録の中での並び順"`
+	Matches          []*McpMatch `json:"matches" jsonschema:"この記録の対戦。記録の中での並び順"`
+	MatchesTruncated bool        `json:"matches_truncated,omitempty" jsonschema:"true なら、対戦が多くて1戦目から途中までになっている"`
 }
 
 // McpListMatchesInput は list_matches の引数。
@@ -122,7 +129,6 @@ type McpMatchItem struct {
 	Deck              *McpDeck  `json:"deck" jsonschema:"このとき使ったデッキ。未設定または削除済みなら null"`
 	ExcludedFromStats bool      `json:"excluded_from_stats" jsonschema:"true なら、利用者がこの対戦の記録を成績の集計から外している(成績のツールの数字には入らない)"`
 	McpMatch
-	MemoTruncated bool `json:"memo_truncated,omitempty" jsonschema:"true なら、memo かゲームの memo が長くて先頭だけになっている。全文は get_record で取れる"`
 }
 
 // McpListMatchesOutput は list_matches の結果。
@@ -171,12 +177,13 @@ type McpStats struct {
 
 // McpDeckVersion はデッキの1バージョン。
 type McpDeckVersion struct {
-	CreatedOn string   `json:"created_on" jsonschema:"このバージョンを作った日(YYYY-MM-DD、日本時間)"`
-	DeckCode  string   `json:"deck_code,omitempty" jsonschema:"ポケモンカード公式サイトのデッキコード"`
-	Pokemon   []string `json:"pokemon" jsonschema:"このバージョンを表すポケモンの名前(利用者が選んだもの)"`
-	Tags      []string `json:"tags" jsonschema:"利用者が付けたタグの名前"`
-	Memo      string   `json:"memo" jsonschema:"利用者が書いたメモ(構築の意図や変更点など)"`
-	Result    McpStats `json:"result" jsonschema:"このバージョンで戦った対戦の成績(全期間。不戦勝・不戦敗を含む。利用者が成績の集計から外した記録は含まない)"`
+	CreatedOn     string   `json:"created_on" jsonschema:"このバージョンを作った日(YYYY-MM-DD、日本時間)"`
+	DeckCode      string   `json:"deck_code,omitempty" jsonschema:"ポケモンカード公式サイトのデッキコード"`
+	Pokemon       []string `json:"pokemon" jsonschema:"このバージョンを表すポケモンの名前(利用者が選んだもの)"`
+	Tags          []string `json:"tags" jsonschema:"利用者が付けたタグの名前"`
+	Memo          string   `json:"memo" jsonschema:"利用者が書いたメモ(構築の意図や変更点など)"`
+	MemoTruncated bool     `json:"memo_truncated,omitempty" jsonschema:"true なら memo は先頭だけで、続きがある"`
+	Result        McpStats `json:"result" jsonschema:"このバージョンで戦った対戦の成績(全期間。不戦勝・不戦敗を含む。利用者が成績の集計から外した記録は含まない)"`
 }
 
 // McpGetDeckOutput は get_deck の結果。

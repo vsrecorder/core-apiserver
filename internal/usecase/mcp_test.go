@@ -247,9 +247,13 @@ func TestMcpUsecase(t *testing.T) {
 		m.match.EXPECT().FindSummariesByRecordIds(gomock.Any(), uid, []string{"rec-1"}).Return(
 			[]*entity.MatchSummary{{RecordId: "rec-1", Total: 2, Wins: 1, Losses: 1}}, nil,
 		)
-		// 対戦は、対戦の検索と同じ読み取りで引く。uid を添え、記録だけで絞り、件数は切らない。
+		// 対戦は、対戦の検索と同じ読み取りで引く。uid を添え、記録だけで絞り、件数は上限までにする
+		// (上限なしで読むと、作り込んだ記録1件で API サーバのメモリを使い切れる)。
 		// 対戦・ゲーム・タグの持ち主の絞り込みと並び順は、このリポジトリが受け持つ
-		m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, &entity.McpMatchFilter{RecordId: "rec-1"}).Return(
+		m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, &entity.McpMatchFilter{
+			RecordId: "rec-1",
+			Limit:    entity.McpRecordMatchesMaxCount,
+		}).Return(
 			[]*entity.McpMatchHit{
 				{Record: record, Order: 1, Match: first},
 				{Record: record, Order: 2, Match: second},
@@ -268,6 +272,35 @@ func TestMcpUsecase(t *testing.T) {
 		// リポジトリが返した順(記録の中の並び順)のまま返す
 		require.Equal(t, []*entity.Match{first, second}, got.Matches)
 		require.Equal(t, "リザードン", got.PokemonSpriteNames["0006"])
+		// 続きの位置が返らなければ、対戦は全部入っている
+		require.False(t, got.MatchesTruncated)
+	})
+
+	t.Run("GetRecord_正常系_対戦が上限を超える記録は上限までを返し省いたことを知らせる", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		record := &entity.McpRecord{ID: "rec-1"}
+		match := &entity.Match{ID: "mat-1", UserId: uid}
+
+		m.record.EXPECT().FindByIdAndUserId(gomock.Any(), "rec-1", uid).Return(record, nil)
+		m.match.EXPECT().FindSummariesByRecordIds(gomock.Any(), uid, []string{"rec-1"}).Return(
+			[]*entity.MatchSummary{{RecordId: "rec-1", Total: 250}}, nil,
+		)
+		// リポジトリは、上限を超える対戦があるときだけ続きの位置を返す
+		m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return(
+			[]*entity.McpMatchHit{{Record: record, Order: 1, Match: match}},
+			&entity.McpMatchCursor{},
+			nil,
+		)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), []string{}).Return(map[string]string{}, nil)
+
+		got, err := u.GetRecord(context.Background(), uid, "rec-1")
+
+		require.NoError(t, err)
+		require.Equal(t, []*entity.Match{match}, got.Matches)
+		// 勝敗の集計は全対戦のまま(省いた対戦も数に入る)
+		require.Equal(t, 250, got.Record.Summary.Total)
+		require.True(t, got.MatchesTruncated)
 	})
 
 	t.Run("GetRecord_正常系_対戦がまだ無い記録は空の対戦一覧で返す", func(t *testing.T) {
@@ -1049,7 +1082,7 @@ func TestMcpUsecase_Matches(t *testing.T) {
 	t.Run("ListMatches_正常系_記録の絞り込みはget_record専用なので渡さない", func(t *testing.T) {
 		u, m := newMcpUsecase(t)
 
-		// 件数の上限なしで記録の全対戦を引く口は、get_record だけが使う
+		// 1つの記録の対戦を引く口は、get_record だけが使う
 		m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, &entity.McpMatchFilter{Limit: McpMatchesDefaultLimit}).Return(
 			[]*entity.McpMatchHit{}, nil, nil,
 		)

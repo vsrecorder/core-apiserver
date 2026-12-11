@@ -2,6 +2,7 @@ package infrastructure
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -48,12 +49,19 @@ type mcpRecordRow struct {
 	RegulationName *string
 }
 
-const mcpRecordSelect = `
+// mcpRecordSelect は記録1件ぶんの SELECT 句。メモは先頭の memoLength 文字だけを読む
+// (全文を読んでから切るのでは、読み込んだ分のメモリを使ってしまう。entity/mcp_limit.go)。
+// 読む長さは呼び出し側の定数なので、引数にせず SQL に書き込む。
+func mcpRecordSelect(memoLength int) string {
+	return fmt.Sprintf(mcpRecordSelectFormat, memoLength)
+}
+
+const mcpRecordSelectFormat = `
 	r.id                  AS id,
 	r.created_at          AS created_at,
 	r.event_date          AS event_date,
 	r.ignore_stats_flg    AS ignore_stats_flg,
-	r.memo                AS memo,
+	LEFT(r.memo, %d)      AS memo,
 	r.official_event_id   AS official_event_id,
 	r.tonamel_event_id    AS tonamel_event_id,
 	r.unofficial_event_id AS unofficial_event_id,
@@ -108,7 +116,7 @@ func (i *McpRecord) FindByUserId(
 ) ([]*entity.McpRecord, error) {
 	tx := i.db.WithContext(ctx).
 		Table("records AS r").
-		Select(mcpRecordSelect).
+		Select(mcpRecordSelect(mcpMemoReadLength(entity.McpRecordListMemoMaxLength))).
 		Joins(mcpRecordJoins).
 		Where("r.user_id = ? AND r.deleted_at IS NULL", userId)
 
@@ -167,7 +175,7 @@ func (i *McpRecord) FindByIdAndUserId(
 	// user_id を条件から外さないこと。記録の ID は公開の記録から誰でも知り得る。
 	err := i.db.WithContext(ctx).
 		Table("records AS r").
-		Select(mcpRecordSelect).
+		Select(mcpRecordSelect(mcpMemoReadLength(entity.McpRecordMemoMaxLength))).
 		Joins(mcpRecordJoins).
 		Where("r.id = ? AND r.user_id = ? AND r.deleted_at IS NULL", id, userId).
 		Limit(1).
@@ -283,6 +291,12 @@ func newMcpRecordEvent(row *mcpRecordRow) *entity.McpRecordEvent {
 	}
 
 	return nil
+}
+
+// mcpMemoReadLength は、上限が maxLength 文字のメモを DB から読むときの長さ。
+// 1文字多く読むのは、返す側(presenter)が「上限を超えているか」(memo_truncated)を知るため。
+func mcpMemoReadLength(maxLength int) int {
+	return maxLength + 1
 }
 
 func stringOrEmpty(s *string) string {

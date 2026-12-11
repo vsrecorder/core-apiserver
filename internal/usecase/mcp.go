@@ -234,7 +234,14 @@ func (u *Mcp) GetRecord(
 	// 相手デッキやメモを外へ出さない。
 	// 勝敗の集計(attachSummaries)は既存の一覧と同じ数え方のままにしてあるので、返さない対戦が
 	// あるときは集計と対戦の数が合わなくなる。画面の数字と揃えることを優先している。
-	hits, _, err := u.matchSearchRepository.FindByUserId(ctx, userId, &entity.McpMatchFilter{RecordId: recordId})
+	//
+	// 対戦の数には上限を付ける(entity/mcp_limit.go)。1つの記録に付けられる対戦の数に上限は無く、
+	// 上限なしで読むと、作り込んだ記録1件で API サーバのメモリを使い切れる。続きの位置が返れば、
+	// 上限を超える対戦がある。
+	hits, next, err := u.matchSearchRepository.FindByUserId(ctx, userId, &entity.McpMatchFilter{
+		RecordId: recordId,
+		Limit:    entity.McpRecordMatchesMaxCount,
+	})
 	if err != nil {
 		logError(ctx, err)
 		return nil, err
@@ -267,6 +274,7 @@ func (u *Mcp) GetRecord(
 	return &entity.McpRecordDetail{
 		Record:             record,
 		Matches:            matches,
+		MatchesTruncated:   next != nil,
 		PokemonSpriteNames: spriteNames,
 	}, nil
 }

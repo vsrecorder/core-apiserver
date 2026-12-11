@@ -430,10 +430,15 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   1回だけ入れて返す。SDK に出力の型を渡すと、出力のスキーマがツールの定義に載り、結果も
   `structuredContent` とテキストの両方に入って、AI が読む量もメモリも倍になる。出力の `jsonschema` タグは
   AI に渡らないので、AI に伝える必要のある項目の意味はツールの説明に書く。
-- **MCP のツールは、同時に全体で 8 本・1人 2 本まで、1本 20 秒まで**（`mcpToolConcurrency`・
+- **MCP のツールは、同時に全体で 8 本・1人 2 本まで、1本 15 秒まで**（`mcpToolConcurrency`・
   `mcpToolConcurrencyPerUser`・`mcpRequestTimeout`。受信ミドルウェアで掛ける）。枠は利用者ごと → 全体の順に
   取る（逆にすると、自分の順番を待つ呼び出しが全体の枠を塞ぐ）。MCP 用の読み取りを足すときは、
-  クエリに `ctx` を渡す（期限でクエリが止まる）。
+  クエリに `ctx` を渡す（期限でクエリが止まる）。**画面の API と共有している repository の読み取りを
+  MCP から呼ぶときは、`i.db` の代わりに `dbWithDeadline(ctx, i.db)` を使う**（`infrastructure/query_deadline.go`。
+  期限の付いた ctx のときだけクエリに渡すので、期限の無い画面の API の挙動は変わらない）。足したら
+  `TestMcpSharedQueriesStopAtDeadline` にも足す。付け忘れると、DB が詰まったときにそのツールが期限を
+  超えて枠と DB の接続を持ち続ける。称号の分布の集計だけは、集計役の要求の期限ではなく専用の期限
+  （`McpDesignationDistributionAggregateTimeout`）で止める。
 - **MCP のツールの引数は、値が `null` の項目を SDK の検査の前に取り除いている**（`controller/mcp.go` の
   `dropNullMcpArguments`。受信ミドルウェアの中）。AI エージェントは指定しない引数を `null` で送ることがあり、
   SDK は `null` を型の誤りとして断る。引数に入れ子の値（オブジェクト・配列）を足すときは、内側の `null` を

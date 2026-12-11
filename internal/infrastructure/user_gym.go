@@ -40,7 +40,7 @@ func (i *UserGym) FindByUserId(
 	ctx context.Context,
 	uid string,
 ) ([]*entity.UserGymView, error) {
-	db := dbFromContext(ctx, i.db)
+	db := dbWithDeadline(ctx, dbFromContext(ctx, i.db))
 
 	var views []*userGymView
 

@@ -29,7 +29,7 @@ func (i *PokemonSpriteName) FindNamesByIds(
 	}
 
 	var models []*model.PokemonSprite
-	if tx := dbFromContext(ctx, i.db).Where("id IN ?", ids).Find(&models); tx.Error != nil {
+	if tx := dbWithDeadline(ctx, dbFromContext(ctx, i.db)).Where("id IN ?", ids).Find(&models); tx.Error != nil {
 		logError(ctx, tx.Error)
 		return nil, wrapError(tx.Error)
 	}

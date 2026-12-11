@@ -52,7 +52,7 @@ func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStat(
 
 	// matches と records を結合し、対戦相手デッキ名が記録されている対戦を全件取得する。
 	// opponents_deck_info が空の対戦（未記録）は除外する。
-	query := i.db.Table("matches").
+	query := dbWithDeadline(ctx, i.db).Table("matches").
 		Select("matches.id AS match_id, matches.opponents_deck_info AS deck_info, matches.victory_flg AS victory_flg, matches.draw_flg AS draw_flg").
 		Joins("JOIN records ON matches.record_id = records.id").
 		Where(
@@ -102,7 +102,7 @@ func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStat(
 	}
 
 	var spriteModels []*model.MatchPokemonSprite
-	if tx := i.db.Where("match_id IN ?", matchIds).Order("position ASC").Find(&spriteModels); tx.Error != nil {
+	if tx := dbWithDeadline(ctx, i.db).Where("match_id IN ?", matchIds).Order("position ASC").Find(&spriteModels); tx.Error != nil {
 		logError(ctx, tx.Error)
 		return nil, tx.Error
 	}

@@ -311,7 +311,6 @@ type McpMyGymEvent struct {
 	Capacity   uint   `json:"capacity,omitempty"`
 	ShopId     uint   `json:"shop_id"`
 	ShopName   string `json:"shop_name"`
-	URL        string `json:"url"`
 }
 
 // McpListMyGymEventsOutput は list_my_gym_events の結果。

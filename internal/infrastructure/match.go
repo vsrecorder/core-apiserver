@@ -506,7 +506,7 @@ func (i *Match) FindSummariesByRecordIds(
 	//
 	// 論理削除は FindByRecordId と同じく records / matches の双方で除外する
 	// (Table()+Scan() のためgormのソフトデリートは自動適用されない)。
-	tx := i.db.Table(
+	tx := dbWithDeadline(ctx, i.db).Table(
 		"records",
 	).Select(`
 		records.id AS record_id,

@@ -26,7 +26,7 @@ func (i *User) FindById(
 	id string,
 ) (*entity.User, error) {
 	var model *model.User
-	if tx := i.db.Where("id = ?", id).First(&model); tx.Error != nil {
+	if tx := dbWithDeadline(ctx, i.db).Where("id = ?", id).First(&model); tx.Error != nil {
 		logError(ctx, tx.Error)
 		return nil, wrapError(tx.Error)
 	}

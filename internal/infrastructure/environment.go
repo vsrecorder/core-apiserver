@@ -26,7 +26,7 @@ func (i *Environment) Find(
 ) ([]*entity.Environment, error) {
 	var models []*model.Environment
 
-	if tx := i.db.Order("from_date DESC").Find(&models); tx.Error != nil {
+	if tx := dbWithDeadline(ctx, i.db).Order("from_date DESC").Find(&models); tx.Error != nil {
 		logError(ctx, tx.Error)
 		return nil, tx.Error
 	}
@@ -51,7 +51,7 @@ func (i *Environment) FindById(
 ) (*entity.Environment, error) {
 	var model *model.Environment
 
-	if tx := i.db.Where("id = ?", id).First(&model); tx.Error != nil {
+	if tx := dbWithDeadline(ctx, i.db).Where("id = ?", id).First(&model); tx.Error != nil {
 		logError(ctx, tx.Error)
 		return nil, wrapError(tx.Error)
 	}
@@ -72,7 +72,7 @@ func (i *Environment) FindByDate(
 ) (*entity.Environment, error) {
 	var model *model.Environment
 
-	if tx := i.db.Where("from_date <= ?", date).Order("from_date DESC").First(&model); tx.Error != nil {
+	if tx := dbWithDeadline(ctx, i.db).Where("from_date <= ?", date).Order("from_date DESC").First(&model); tx.Error != nil {
 		logError(ctx, tx.Error)
 		return nil, wrapError(tx.Error)
 	}
@@ -94,7 +94,7 @@ func (i *Environment) FindByTerm(
 ) ([]*entity.Environment, error) {
 	var models []*model.Environment
 
-	if tx := i.db.Where("to_date >= ? AND from_date <= ?", fromDate, toDate).Order("from_date DESC").Find(&models); tx.Error != nil {
+	if tx := dbWithDeadline(ctx, i.db).Where("to_date >= ? AND from_date <= ?", fromDate, toDate).Order("from_date DESC").Find(&models); tx.Error != nil {
 		logError(ctx, tx.Error)
 		return nil, tx.Error
 	}

@@ -2769,16 +2769,16 @@ func TestMcpControllerMyGymEvents(t *testing.T) {
 					{
 						"date": "2026-12-13", "start_time": "10:30", "end_time": "12:00", "title": "ジムバトル",
 						"category": "ジムイベント", "league": "その他", "regulation": "スタンダード", "capacity": 16,
-						"shop_id": 101, "shop_name": "カードショップA", "url": "https://players.pokemon-card.com/event/detail/912345"
+						"shop_id": 101, "shop_name": "カードショップA"
 					},
 					{
 						"date": "2026-12-20", "start_time": "09:00", "title": "シティリーグ2027 シーズン2",
 						"category": "シティリーグ", "league": "マスター", "regulation": "スタンダード", "capacity": 64,
-						"shop_id": 202, "shop_name": "カードショップB", "url": "https://players.pokemon-card.com/event/detail/912346"
+						"shop_id": 202, "shop_name": "カードショップB"
 					},
 					{
 						"date": "2026-12-24", "title": "ジムバトル", "category": "ジムイベント",
-						"shop_id": 101, "shop_name": "カードショップA", "url": "https://players.pokemon-card.com/event/detail/912347"
+						"shop_id": 101, "shop_name": "カードショップA"
 					}
 				]
 			}`, string(structured))
@@ -2797,6 +2797,11 @@ func TestMcpControllerMyGymEvents(t *testing.T) {
 				{"ちょうど62日間", map[string]any{"from": "2026-12-01", "to": "2027-01-31"}, day(12, 1), time.Date(2027, 1, 31, 0, 0, 0, 0, time.Local)},
 				// AI エージェントは指定しない引数を null で送ることがある
 				{"nullは省略と同じ", map[string]any{"from": nil, "to": nil}, day(12, 11), day(12, 24)},
+				// 解析するとゼロ値になる日付を、省略(今日から)と取り違えない
+				{
+					"西暦1年の元日", map[string]any{"from": "0001-01-01", "to": "0001-01-05"},
+					time.Date(1, 1, 1, 0, 0, 0, 0, time.Local), time.Date(1, 1, 5, 0, 0, 0, 0, time.Local),
+				},
 			}
 
 			for _, tt := range tests {

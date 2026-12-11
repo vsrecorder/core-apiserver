@@ -47,7 +47,7 @@ func (i *DesignationStats) CountRecordsByUserId(
 ) (int, error) {
 	var count int64
 
-	query := i.db.Table("records").
+	query := dbWithDeadline(ctx, i.db).Table("records").
 		Where("user_id = ? AND deleted_at IS NULL AND ignore_stats_flg = false", userId).
 		Where(existsMatchForRecordCondition).
 		Where(hasDeckForRecordCondition)
@@ -102,7 +102,7 @@ func (i *DesignationStats) CountRecordsAsOfByUserId(
 ) (int, error) {
 	var count int64
 
-	query := i.db.Table("records").
+	query := dbWithDeadline(ctx, i.db).Table("records").
 		Where("user_id = ? AND deleted_at IS NULL AND ignore_stats_flg = false", userId).
 		Where(existsMatchForRecordConditionAsOf, asOf).
 		Where(hasDeckForRecordCondition).
@@ -129,7 +129,7 @@ func (i *DesignationStats) CountCityLeagueRecordsByUserId(
 ) (int, error) {
 	var count int64
 
-	query := i.db.Table("records").
+	query := dbWithDeadline(ctx, i.db).Table("records").
 		Joins("JOIN official_events ON official_events.id = records.official_event_id").
 		Where(
 			"records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND official_events.type_id = ?",
@@ -158,7 +158,7 @@ func (i *DesignationStats) CountLeagueRecordsByUserId(
 ) (int, error) {
 	var count int64
 
-	query := i.db.Table("records").
+	query := dbWithDeadline(ctx, i.db).Table("records").
 		Joins("JOIN official_events ON official_events.id = records.official_event_id").
 		Where(
 			"records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND official_events.type_id IN (?, ?)",
@@ -205,7 +205,7 @@ func (i *DesignationStats) CountRecordsGroupByUserId(
 	fromDate time.Time,
 	toDate time.Time,
 ) (map[string]int, error) {
-	query := i.db.Table("records").
+	query := dbWithDeadline(ctx, i.db).Table("records").
 		Select("user_id AS user_id, COUNT(*) AS count").
 		Where("deleted_at IS NULL AND ignore_stats_flg = false").
 		Where(existsMatchForRecordCondition).
@@ -226,7 +226,7 @@ func (i *DesignationStats) CountCityLeagueRecordsGroupByUserId(
 	fromDate time.Time,
 	toDate time.Time,
 ) (map[string]int, error) {
-	query := i.db.Table("records").
+	query := dbWithDeadline(ctx, i.db).Table("records").
 		Select("records.user_id AS user_id, COUNT(*) AS count").
 		Joins("JOIN official_events ON official_events.id = records.official_event_id").
 		Where(
@@ -261,7 +261,7 @@ func (i *DesignationStats) ExistsCityLeagueResultByPlayerId(
 ) (bool, error) {
 	var count int64
 
-	query := i.db.Table("cityleague_results").
+	query := dbWithDeadline(ctx, i.db).Table("cityleague_results").
 		Where("player_id = ?", playerId).
 		Where(existsRecordWithSameOfficialEventIdCondition, userId)
 	if !fromDate.IsZero() {
@@ -296,7 +296,7 @@ func (i *DesignationStats) ExistsCityLeagueResultAsOfByPlayerId(
 ) (bool, error) {
 	var count int64
 
-	query := i.db.Table("cityleague_results").
+	query := dbWithDeadline(ctx, i.db).Table("cityleague_results").
 		Where("player_id = ?", playerId).
 		Where(existsRecordWithSameOfficialEventIdConditionAsOf, userId, asOf).
 		Where("event_date < ?", asOf)
@@ -317,7 +317,7 @@ func (i *DesignationStats) ExistsCityLeagueResultGroupByUserId(
 	fromDate time.Time,
 	toDate time.Time,
 ) (map[string]int, error) {
-	query := i.db.Table("cityleague_results").
+	query := dbWithDeadline(ctx, i.db).Table("cityleague_results").
 		Select("DISTINCT users_players.user_id AS user_id, 1 AS count").
 		Joins(
 			"JOIN users_players ON users_players.player_id = cityleague_results.player_id AND users_players.deleted_at IS NULL",
@@ -346,7 +346,7 @@ func (i *DesignationStats) ExistsCityLeagueFinalTournamentResultByPlayerId(
 ) (bool, error) {
 	var count int64
 
-	query := i.db.Table("cityleague_results").
+	query := dbWithDeadline(ctx, i.db).Table("cityleague_results").
 		Where("player_id = ? AND rank <= ?", playerId, maxRank).
 		Where(existsRecordWithSameOfficialEventIdCondition, userId)
 	if !fromDate.IsZero() {
@@ -374,7 +374,7 @@ func (i *DesignationStats) ExistsCityLeagueFinalTournamentResultAsOfByPlayerId(
 ) (bool, error) {
 	var count int64
 
-	query := i.db.Table("cityleague_results").
+	query := dbWithDeadline(ctx, i.db).Table("cityleague_results").
 		Where("player_id = ? AND rank <= ?", playerId, maxRank).
 		Where(existsRecordWithSameOfficialEventIdConditionAsOf, userId, asOf).
 		Where("event_date < ?", asOf)
@@ -396,7 +396,7 @@ func (i *DesignationStats) ExistsCityLeagueFinalTournamentResultGroupByUserId(
 	fromDate time.Time,
 	toDate time.Time,
 ) (map[string]int, error) {
-	query := i.db.Table("cityleague_results").
+	query := dbWithDeadline(ctx, i.db).Table("cityleague_results").
 		Select("DISTINCT users_players.user_id AS user_id, 1 AS count").
 		Joins(
 			"JOIN users_players ON users_players.player_id = cityleague_results.player_id AND users_players.deleted_at IS NULL",
@@ -425,7 +425,7 @@ func (i *DesignationStats) ExistsCityLeagueResultWithoutMatchingRecordByPlayerId
 ) (bool, error) {
 	var count int64
 
-	query := i.db.Table("cityleague_results").
+	query := dbWithDeadline(ctx, i.db).Table("cityleague_results").
 		Where("player_id = ?", playerId).
 		Where("NOT "+existsRecordWithSameOfficialEventIdCondition, userId)
 	if !fromDate.IsZero() {
@@ -453,7 +453,7 @@ func (i *DesignationStats) ExistsCityLeagueFinalTournamentResultWithoutMatchingR
 ) (bool, error) {
 	var count int64
 
-	query := i.db.Table("cityleague_results").
+	query := dbWithDeadline(ctx, i.db).Table("cityleague_results").
 		Where("player_id = ? AND rank <= ?", playerId, maxRank).
 		Where("NOT "+existsRecordWithSameOfficialEventIdCondition, userId)
 	if !fromDate.IsZero() {
@@ -476,7 +476,7 @@ func (i *DesignationStats) CountLeagueRecordsGroupByUserId(
 	fromDate time.Time,
 	toDate time.Time,
 ) (map[string]int, error) {
-	query := i.db.Table("records").
+	query := dbWithDeadline(ctx, i.db).Table("records").
 		Select("records.user_id AS user_id, COUNT(*) AS count").
 		Joins("JOIN official_events ON official_events.id = records.official_event_id").
 		Where(
@@ -513,7 +513,7 @@ func (i *DesignationStats) ExistsCityLeagueRecordWithoutPlacementByPlayerId(
 ) (bool, error) {
 	var count int64
 
-	query := i.db.Table("records").
+	query := dbWithDeadline(ctx, i.db).Table("records").
 		Joins("JOIN official_events ON official_events.id = records.official_event_id").
 		Where(
 			"records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND official_events.type_id = ?",
@@ -544,7 +544,7 @@ func (i *DesignationStats) ExistsCityLeagueRecordWithoutPlacementAsOfByPlayerId(
 ) (bool, error) {
 	var count int64
 
-	query := i.db.Table("records").
+	query := dbWithDeadline(ctx, i.db).Table("records").
 		Joins("JOIN official_events ON official_events.id = records.official_event_id").
 		Where(
 			"records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND official_events.type_id = ?",
@@ -584,7 +584,7 @@ func (i *DesignationStats) CountCityLeaguePlacementRecordsByPlayerId(
 
 	// 記録と公式結果の両方がそろった入賞回数。records を起点に、その official_event_id に
 	// playerId の入賞結果(cityleague_results、rank 問わず)が存在するものだけを数える。
-	query := i.db.Table("records").
+	query := dbWithDeadline(ctx, i.db).Table("records").
 		Joins("JOIN official_events ON official_events.id = records.official_event_id").
 		Where(
 			"records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND official_events.type_id = ?",
@@ -616,7 +616,7 @@ func (i *DesignationStats) CountCityLeagueRecordsWithinRankByPlayerId(
 ) (int, error) {
 	var count int64
 
-	query := i.db.Table("records").
+	query := dbWithDeadline(ctx, i.db).Table("records").
 		Joins("JOIN official_events ON official_events.id = records.official_event_id").
 		Where(
 			"records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND official_events.type_id = ?",
@@ -643,7 +643,7 @@ func (i *DesignationStats) ExistsCityLeagueRecordWithoutPlacementGroupByUserId(
 	fromDate time.Time,
 	toDate time.Time,
 ) (map[string]int, error) {
-	query := i.db.Table("records").
+	query := dbWithDeadline(ctx, i.db).Table("records").
 		Select("DISTINCT records.user_id AS user_id, 1 AS count").
 		Joins("JOIN official_events ON official_events.id = records.official_event_id").
 		Joins("JOIN users_players ON users_players.user_id = records.user_id AND users_players.deleted_at IS NULL").

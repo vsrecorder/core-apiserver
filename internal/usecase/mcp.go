@@ -41,6 +41,14 @@ const (
 	// 同じで、数分で大きく変わるものでもないので、シーズンごとに結果を持っておき、集計を
 	// 10 分に 1 回までにする。
 	McpDesignationDistributionTTL = 10 * time.Minute
+
+	// McpDesignationDistributionAggregateTimeout は、称号の分布の集計1回にかけてよい時間の上限。
+	//
+	// 集計は、集計役になった呼び出しの要求の期限ではなく、この期限で止める。集計の結果は同じシーズンを
+	// 待っている呼び出し全員が受け取るので、集計役の要求がたまたま期限の近くで始まった(枠を待って
+	// いた)ときに、待っている全員が道連れで失敗しないようにするため。MCP の要求の期限
+	// (controller の mcpRequestTimeout)と同じ長さにしてある。
+	McpDesignationDistributionAggregateTimeout = 15 * time.Second
 )
 
 /*
@@ -1016,7 +1024,12 @@ func (u *Mcp) GetDesignationDistribution(
 		case <-entry.ready:
 			return entry.distribution, entry.err
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			// ほかの呼び出しの集計を待っている間に、自分の期限が来た(集計は続いている)。
+			// ここで残さないと、集計が長引いたことがログのどこにも出ない
+			err := ctx.Err()
+			logError(ctx, err)
+
+			return nil, err
 		}
 	}
 
@@ -1041,7 +1054,12 @@ func (u *Mcp) GetDesignationDistribution(
 		close(entry.ready)
 	}()
 
-	distribution, err := u.aggregateDesignationDistribution(ctx, season)
+	// 集計は、呼び出した要求の取り消し・期限から切り離して、専用の期限で流す
+	// (McpDesignationDistributionAggregateTimeout を参照。ログに付ける値は引き継ぐ)。
+	aggregateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), McpDesignationDistributionAggregateTimeout)
+	defer cancel()
+
+	distribution, err := u.aggregateDesignationDistribution(aggregateCtx, season)
 	entry.expiresAt = timeNow().Add(McpDesignationDistributionTTL)
 	entry.distribution, entry.err = distribution, err
 

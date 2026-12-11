@@ -101,7 +101,7 @@ func (i *DeckUsageStat) findDeckUsageStat(
 		versionGroup = ", COALESCE(records.deck_code_id, '')"
 	}
 
-	query := i.db.Table("matches").
+	query := dbWithDeadline(ctx, i.db).Table("matches").
 		Select("records.deck_id AS deck_id, "+versionSelect+"COALESCE(decks.name, '') AS name, COUNT(DISTINCT matches.id) AS count, COUNT(DISTINCT CASE WHEN matches.victory_flg THEN matches.id END) AS wins, COUNT(DISTINCT CASE WHEN matches.draw_flg THEN matches.id END) AS draws, COUNT(games.id) AS game_count, SUM(CASE WHEN games.go_first THEN 1 ELSE 0 END) AS go_first_count, SUM(CASE WHEN games.go_first AND games.winning_flg THEN 1 ELSE 0 END) AS go_first_wins, SUM(CASE WHEN games.go_first = false AND games.winning_flg THEN 1 ELSE 0 END) AS go_second_wins").
 		Joins("JOIN records ON matches.record_id = records.id").
 		Joins("LEFT JOIN decks ON records.deck_id = decks.id").
@@ -135,7 +135,7 @@ func (i *DeckUsageStat) findDeckUsageStat(
 
 	// 集計対象外(ignore_stats_flg=true)の記録件数をデッキごとに集計する。
 	// 上の集計と同じ期間条件・ユーザー条件で、除外された記録の件数のみを数える。
-	ignoredQuery := i.db.Table("records").
+	ignoredQuery := dbWithDeadline(ctx, i.db).Table("records").
 		Select("records.deck_id AS deck_id, COALESCE(decks.name, '') AS name, COUNT(DISTINCT records.id) AS ignored_count").
 		Joins("LEFT JOIN decks ON records.deck_id = decks.id").
 		Where("records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = true AND records.deck_id != ''", userId)
@@ -165,7 +165,7 @@ func (i *DeckUsageStat) findDeckUsageStat(
 	// 一覧から消え、画面に「まだ対戦記録がありません」と出てしまう。
 	var defaultResults []deckDefaultMatchResult
 	if excludeDefaultMatches {
-		defaultQuery := i.db.Table("matches").
+		defaultQuery := dbWithDeadline(ctx, i.db).Table("matches").
 			Select("records.deck_id AS deck_id, COALESCE(decks.name, '') AS name, COUNT(DISTINCT matches.id) AS default_match_count").
 			Joins("JOIN records ON matches.record_id = records.id").
 			Joins("LEFT JOIN decks ON records.deck_id = decks.id").
@@ -229,7 +229,7 @@ func (i *DeckUsageStat) findDeckUsageStat(
 		}
 	}
 
-	spritesByDeckId, err := findDeckPokemonSpritesByDeckIds(ctx, i.db, spriteDeckIds)
+	spritesByDeckId, err := findDeckPokemonSpritesByDeckIds(ctx, dbWithDeadline(ctx, i.db), spriteDeckIds)
 	if err != nil {
 		logError(ctx, err)
 		return nil, err
@@ -246,7 +246,7 @@ func (i *DeckUsageStat) findDeckUsageStat(
 			}
 		}
 
-		spritesByDeckCodeId, err := findDeckCodePokemonSpritesByDeckCodeIds(ctx, i.db, deckCodeIds)
+		spritesByDeckCodeId, err := findDeckCodePokemonSpritesByDeckCodeIds(ctx, dbWithDeadline(ctx, i.db), deckCodeIds)
 		if err != nil {
 			logError(ctx, err)
 			return nil, err
@@ -473,7 +473,7 @@ func (i *DeckUsageStat) findRepresentativeSprites(
 	}
 
 	// バージョンが紐付いた対戦を、デッキ×バージョンで数える(条件は行の集計と同じ)。
-	query := i.db.Table("matches").
+	query := dbWithDeadline(ctx, i.db).Table("matches").
 		Select("records.deck_id AS deck_id, records.deck_code_id AS deck_code_id, COUNT(DISTINCT matches.id) AS count").
 		Joins("JOIN records ON matches.record_id = records.id").
 		Where("records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND records.deck_id != '' AND records.deck_code_id <> ''", userId)
@@ -496,7 +496,7 @@ func (i *DeckUsageStat) findRepresentativeSprites(
 		deckCodeIds = append(deckCodeIds, v.DeckCodeId)
 	}
 
-	spritesByDeckCodeId, err := findDeckCodePokemonSpritesByDeckCodeIds(ctx, i.db, deckCodeIds)
+	spritesByDeckCodeId, err := findDeckCodePokemonSpritesByDeckCodeIds(ctx, dbWithDeadline(ctx, i.db), deckCodeIds)
 	if err != nil {
 		return nil, err
 	}
@@ -587,7 +587,7 @@ func (i *DeckUsageStat) FindDeckCodeUsageStat(
 	// (matches 側は記録後にデッキを変更しても更新されないため)。
 	// user_id を必ず条件に含めるのは、デッキIDだけで絞ると他人の非公開記録まで数えてしまうため。
 	// 勝敗は対戦(matches)単位で数えればよく、先攻/後攻は使わないので games は結合しない。
-	query := i.db.Table("matches").
+	query := dbWithDeadline(ctx, i.db).Table("matches").
 		Select("COALESCE(records.deck_code_id, '') AS deck_code_id, COUNT(matches.id) AS count, SUM(CASE WHEN matches.victory_flg THEN 1 ELSE 0 END) AS wins, SUM(CASE WHEN matches.draw_flg THEN 1 ELSE 0 END) AS draws").
 		Joins("JOIN records ON matches.record_id = records.id").
 		Where("records.user_id = ? AND records.deck_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL", userId, deckId)

@@ -5,7 +5,7 @@ package entity
  *
  * メモは1件1万字まで書け、1つの記録に付けられる対戦の数や、デッキのバージョンの数には上限が無い。
  * 上限なしで読むと、作り込んだデータ1件で応答が十数 MB になり、API サーバのメモリの上限
- * (docker-compose.yml の mem_limit 128m)を1回の呼び出しで超える(2026-12-11 の実測:
+ * (docker-compose.yml の mem_limit。当時は 128m、今は 256m)を1回の呼び出しで超える(2026-12-11 の実測:
  * メモを上限まで書いた対戦 100 件の記録を get_record で読むと、常駐メモリが 30MB → 238MB)。
  * API サーバは全利用者で1つなので、落ちれば全員の画面が止まる。
  *
@@ -43,4 +43,11 @@ const (
 
 	// McpOverBudgetMemoMaxLength は、メモの合計が McpMemoBudget に達したあとの、メモ1件の上限(文字数)。
 	McpOverBudgetMemoMaxLength = 200
+
+	// McpMyGymEventsMaxCount は list_my_gym_events が返すイベントの数(開催日の早い順から)。
+	//
+	// Myジムは1人5店舗まで(usecase.MaxUserGymsPerUser)で、期間は最大 62 日。イベントの多い店舗を
+	// 5つ選ぶと、62 日で 500 件を超える(作業機の開発用 DB、2026-12-11)。1件は 300 バイトほどなので、
+	// 全部を返すと AI の文脈を大きく使う。超えたら events_truncated を立て、期間を狭めてもらう。
+	McpMyGymEventsMaxCount = 200
 )

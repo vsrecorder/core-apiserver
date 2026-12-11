@@ -118,6 +118,49 @@ type McpInterface interface {
 	ListPeriods(
 		ctx context.Context,
 	) (*entity.McpPeriods, error)
+
+	// ListMyGymEvents は userId のMyジム(登録した順)と、その店舗で from〜to(両端を含む暦日)に
+	// 開かれる公式イベントを、開催日・開始時刻の順に返す。イベントは entity.McpMyGymEventsMaxCount 件まで。
+	// Myジムが無ければ、どちらも空で返す。期間の検証(前後と長さ)は呼び出し側が済ませる。
+	ListMyGymEvents(
+		ctx context.Context,
+		userId string,
+		from time.Time,
+		to time.Time,
+	) (*entity.McpMyGymEvents, error)
+
+	// GetDesignation は userId の称号とランクを、season(championship_series.id から接頭辞を除いた
+	// 識別子。空文字なら今のシーズン)について返す。画面の称号のパネルと同じ判定(Designation.GetByUserId)。
+	// 指定されたシーズンが無ければ apperror.ErrSeasonNotFound を返す。
+	GetDesignation(
+		ctx context.Context,
+		userId string,
+		season string,
+	) (*McpDesignation, error)
+
+	// GetProfile は userId 本人の利用者の情報(名前と、プレイヤーズクラブと連携しているか)を返す。
+	GetProfile(
+		ctx context.Context,
+		userId string,
+	) (*McpProfile, error)
+}
+
+// McpDesignation は利用者の称号とランク(1シーズン分)。
+type McpDesignation struct {
+	// Season は判定したシーズンの識別子(例: "2027")。指定が無ければ今のシーズンが入る。
+	Season string
+	// PlayersClubLinked は、プレイヤーズクラブと連携しているか。シティリーグの成績で決まる称号
+	// (ベテラン以上)は連携していないと判定されないので、進み具合の説明に使う。
+	PlayersClubLinked bool
+	// View は今の称号と、全段階の達成の状況。
+	View *UserDesignationView
+}
+
+// McpProfile は利用者本人の情報。
+type McpProfile struct {
+	User *entity.User
+	// PlayersClubLinked は、プレイヤーズクラブと連携しているか(プレイヤーIDを登録しているか)。
+	PlayersClubLinked bool
 }
 
 type Mcp struct {
@@ -132,6 +175,11 @@ type Mcp struct {
 	environmentRepository              repository.EnvironmentInterface
 	officialEventEnvironmentRepository repository.OfficialEventEnvironmentInterface
 	championshipSeriesRepository       repository.ChampionshipSeriesInterface
+	userGymRepository                  repository.UserGymInterface
+	officialEventRepository            repository.OfficialEventInterface
+	designationUsecase                 DesignationInterface
+	userRepository                     repository.UserInterface
+	userPlayerRepository               repository.UserPlayerInterface
 }
 
 func NewMcp(
@@ -146,6 +194,11 @@ func NewMcp(
 	environmentRepository repository.EnvironmentInterface,
 	officialEventEnvironmentRepository repository.OfficialEventEnvironmentInterface,
 	championshipSeriesRepository repository.ChampionshipSeriesInterface,
+	userGymRepository repository.UserGymInterface,
+	officialEventRepository repository.OfficialEventInterface,
+	designationUsecase DesignationInterface,
+	userRepository repository.UserInterface,
+	userPlayerRepository repository.UserPlayerInterface,
 ) McpInterface {
 	return &Mcp{
 		recordRepository:                   recordRepository,
@@ -159,6 +212,11 @@ func NewMcp(
 		environmentRepository:              environmentRepository,
 		officialEventEnvironmentRepository: officialEventEnvironmentRepository,
 		championshipSeriesRepository:       championshipSeriesRepository,
+		userGymRepository:                  userGymRepository,
+		officialEventRepository:            officialEventRepository,
+		designationUsecase:                 designationUsecase,
+		userRepository:                     userRepository,
+		userPlayerRepository:               userPlayerRepository,
 	}
 }
 
@@ -759,4 +817,112 @@ func mcpPokemonNames(spriteIds []string, names map[string]string) []string {
 	}
 
 	return ret
+}
+
+func (u *Mcp) ListMyGymEvents(
+	ctx context.Context,
+	userId string,
+	from time.Time,
+	to time.Time,
+) (*entity.McpMyGymEvents, error) {
+	// 画面のMyジムのパネル(UserGym.FindOfficialEvents)と同じ読み取り。店舗はリポジトリが
+	// user_id で絞り、イベントは本人のMyジムの店舗の ID だけで引く。
+	gyms, err := u.userGymRepository.FindByUserId(ctx, userId)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	if len(gyms) == 0 {
+		return &entity.McpMyGymEvents{Gyms: []*entity.UserGymView{}, Events: []*entity.OfficialEvent{}}, nil
+	}
+
+	shopIds := make([]uint, 0, len(gyms))
+	for _, gym := range gyms {
+		shopIds = append(shopIds, gym.Shop.ID)
+	}
+
+	// 店舗は5つまで・期間は 62 日までなので、全件を読んでから切っても数百件で済む。
+	events, err := u.officialEventRepository.FindByShopIds(ctx, shopIds, from, to)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	truncated := len(events) > entity.McpMyGymEventsMaxCount
+	if truncated {
+		events = events[:entity.McpMyGymEventsMaxCount]
+	}
+
+	return &entity.McpMyGymEvents{Gyms: gyms, Events: events, EventsTruncated: truncated}, nil
+}
+
+func (u *Mcp) GetDesignation(
+	ctx context.Context,
+	userId string,
+	season string,
+) (*McpDesignation, error) {
+	// 画面の API(controller.Designation.GetByUserId)と同じく、指定が無ければ今のシーズンの
+	// 識別子を先に決める(どのシーズンの結果かを AI に返すため)。
+	if season == "" {
+		current, err := CurrentSeasonLabel(ctx, u.championshipSeriesRepository, timeNow().Local())
+		if err != nil {
+			logError(ctx, err)
+			return nil, err
+		}
+
+		season = current
+	}
+
+	view, err := u.designationUsecase.GetByUserId(ctx, userId, season)
+	if err != nil {
+		// GetByUserId が「見つからない」を返すのは、シーズンが championship_series に無いときだけ
+		// (プレイヤーズクラブと連携していない・前のシーズンが無いは、エラーにせず扱っている)。
+		if errors.Is(err, apperror.ErrRecordNotFound) {
+			return nil, apperror.ErrSeasonNotFound
+		}
+
+		logError(ctx, err)
+		return nil, err
+	}
+
+	linked, err := u.isPlayersClubLinked(ctx, userId)
+	if err != nil {
+		return nil, err
+	}
+
+	return &McpDesignation{Season: season, PlayersClubLinked: linked, View: view}, nil
+}
+
+func (u *Mcp) GetProfile(
+	ctx context.Context,
+	userId string,
+) (*McpProfile, error) {
+	user, err := u.userRepository.FindById(ctx, userId)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	linked, err := u.isPlayersClubLinked(ctx, userId)
+	if err != nil {
+		return nil, err
+	}
+
+	return &McpProfile{User: user, PlayersClubLinked: linked}, nil
+}
+
+// isPlayersClubLinked は userId がプレイヤーズクラブと連携しているか(有効な紐付けがあるか)を返す。
+// 紐付けが無いのはエラーではない。プレイヤーIDそのものは外へ出さないので、有無だけを返す。
+func (u *Mcp) isPlayersClubLinked(ctx context.Context, userId string) (bool, error) {
+	if _, err := u.userPlayerRepository.FindByUserId(ctx, userId); err != nil {
+		if errors.Is(err, apperror.ErrRecordNotFound) {
+			return false, nil
+		}
+
+		logError(ctx, err)
+		return false, err
+	}
+
+	return true, nil
 }

@@ -27,6 +27,7 @@ import (
 	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 	"github.com/vsrecorder/core-apiserver/internal/mock/mock_usecase"
 	"github.com/vsrecorder/core-apiserver/internal/testutil"
+	"github.com/vsrecorder/core-apiserver/internal/usecase"
 )
 
 const (
@@ -212,6 +213,54 @@ func occupyMcpToolSlots(t *testing.T) {
 			t.Fatal("ツールの実行の枠が返されていない")
 		}
 	}
+}
+
+// occupyMcpUserToolSlots は、uid の利用者がツールを上限まで実行中の状態にする(利用者ごとの枠と、
+// 同じ数だけの全体の枠を埋める)。返す関数は、そのうち1本が終わった状態にする。
+// テストの終わりに、残りをすべて終わった状態に戻す。
+func occupyMcpUserToolSlots(t *testing.T, uid string) (finishOne func()) {
+	t.Helper()
+
+	user := borrowMcpUserToolSlot(uid)
+	running := 0
+
+	finishOne = func() {
+		if running > 0 {
+			<-user.slots
+			<-mcpToolSlots
+			running--
+		}
+	}
+	t.Cleanup(func() {
+		for running > 0 {
+			finishOne()
+		}
+		returnMcpUserToolSlot(uid, user)
+	})
+
+	for range mcpToolConcurrencyPerUser {
+		select {
+		case user.slots <- struct{}{}:
+		default:
+			t.Fatal("利用者ごとの枠が返されていない")
+		}
+		select {
+		case mcpToolSlots <- struct{}{}:
+		default:
+			t.Fatal("ツールの実行の枠が返されていない")
+		}
+		running++
+	}
+
+	return finishOne
+}
+
+// mcpUserToolSlotCount は、利用者ごとの枠の表に残っている利用者の数。
+func mcpUserToolSlotCount() int {
+	mcpUserToolSlotsMu.Lock()
+	defer mcpUserToolSlotsMu.Unlock()
+
+	return len(mcpUserToolSlots)
 }
 
 func TestMcpController(t *testing.T) {
@@ -754,6 +803,9 @@ func TestMcpController(t *testing.T) {
 			isError, text, _ = callMcpTool(t, r, testMcpToken, "list_environments", nil)
 			require.False(t, isError, text)
 			require.EqualValues(t, 1, calls.Load())
+
+			// 全体の枠で断られた呼び出しも、利用者ごとの枠を返している
+			require.Zero(t, mcpUserToolSlotCount())
 		})
 
 		t.Run("正常系_枠が埋まっていても待っているあいだに空けば実行する", func(t *testing.T) {
@@ -807,6 +859,168 @@ func TestMcpController(t *testing.T) {
 			}
 
 			require.Empty(t, mcpToolSlots)
+			// 利用者ごとの枠は、使う呼び出しが無くなれば表から消える(利用者の数だけ溜まらない)
+			require.Zero(t, mcpUserToolSlotCount())
+		})
+
+		t.Run("異常系_1人の利用者が上限まで実行中ならその利用者の次の呼び出しは断りほかの利用者は待たせない", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			var calls atomic.Int32
+			mockUsecase.EXPECT().ListPeriods(gomock.Any()).DoAndReturn(func(context.Context) (*entity.McpPeriods, error) {
+				calls.Add(1)
+				return &entity.McpPeriods{}, nil
+			}).AnyTimes()
+
+			wait := mcpToolSlotWait
+			mcpToolSlotWait = 20 * time.Millisecond
+			t.Cleanup(func() { mcpToolSlotWait = wait })
+
+			// 全体の枠は半分空いている
+			finishOne := occupyMcpUserToolSlots(t, testMcpUID)
+			require.Less(t, mcpToolConcurrencyPerUser, mcpToolConcurrency)
+
+			// 本人の次の呼び出しは、待っても空かないので断る(HTTP は 200 のまま、ツールのエラー)
+			isError, text, _ := callMcpTool(t, r, testMcpToken, "list_environments", nil)
+			require.True(t, isError)
+			require.Equal(t, mcpBusyMessage, text)
+			require.Zero(t, calls.Load())
+			// 断った呼び出しは全体の枠を持っていかない
+			require.Len(t, mcpToolSlots, mcpToolConcurrencyPerUser)
+
+			// ほかの利用者は、待たずに呼べる
+			isError, text, _ = callMcpTool(t, r, testMcpOtherToken, "list_environments", nil)
+			require.False(t, isError, text)
+			require.EqualValues(t, 1, calls.Load())
+
+			// 本人も、実行中の1本が終われば呼べる
+			finishOne()
+			isError, text, _ = callMcpTool(t, r, testMcpToken, "list_environments", nil)
+			require.False(t, isError, text)
+			require.EqualValues(t, 2, calls.Load())
+		})
+
+		t.Run("正常系_自分の順番を待っている呼び出しは全体の枠を塞がない", func(t *testing.T) {
+			// 全体の枠を先に取る作りだと、1人が上限を超えて並べた呼び出しが全体の枠を持ったまま待ち、
+			// ほかの利用者が待たされる(利用者ごとの上限を置いた意味が無くなる)。
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().ListPeriods(gomock.Any()).Return(&entity.McpPeriods{}, nil).AnyTimes()
+
+			finishOne := occupyMcpUserToolSlots(t, testMcpUID)
+
+			// 本人が、全体の残りの枠の数だけ、さらに並べて呼ぶ(どれも自分の順番を待つ)
+			body := mcpRequestBody(t, "tools/call", map[string]any{"name": "list_environments", "arguments": map[string]any{}})
+			waiting := mcpToolConcurrency - mcpToolConcurrencyPerUser
+			responses := make(chan string, waiting)
+			for range waiting {
+				go func() {
+					req := httptest.NewRequest("POST", McpPath, strings.NewReader(body))
+					req.Header.Set("Content-Type", "application/json")
+					req.Header.Set("Accept", "application/json, text/event-stream")
+					req.Header.Set("Authorization", "Bearer "+testMcpToken)
+
+					w := httptest.NewRecorder()
+					r.ServeHTTP(w, req)
+					responses <- w.Body.String()
+				}()
+			}
+
+			// 待ちに入るまで待つ(表の参照の数で見る。実行中の分を数える補助関数の 1 と、待っている分)
+			require.Eventually(t, func() bool {
+				mcpUserToolSlotsMu.Lock()
+				defer mcpUserToolSlotsMu.Unlock()
+
+				slot, ok := mcpUserToolSlots[testMcpUID]
+
+				return ok && slot.refs == 1+waiting
+			}, time.Second, time.Millisecond)
+
+			// ほかの利用者は、待たずに呼べる
+			startedAt := time.Now()
+			isError, text, _ := callMcpTool(t, r, testMcpOtherToken, "list_environments", nil)
+			require.False(t, isError, text)
+			require.Less(t, time.Since(startedAt), mcpToolSlotWait/2)
+
+			// 実行中の分が終われば、待っていた呼び出しも成功する
+			for range waiting {
+				finishOne()
+			}
+			for range waiting {
+				response := <-responses
+				require.NotContains(t, response, `"isError":true`)
+				require.Contains(t, response, `\"environments\"`)
+			}
+		})
+
+		t.Run("正常系_並べて呼んでも同時に実行するのは利用者ごとと全体の上限までで全部が成功する", func(t *testing.T) {
+			// AI エージェントは1回の質問でツールを並べて呼ぶことがある。上限を超えた分は断らず、順番を待たせる。
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			var (
+				mu         sync.Mutex
+				running    = map[string]int{}
+				maxPerUser = map[string]int{}
+				maxAll     int
+			)
+			mockUsecase.EXPECT().ListRecords(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, uid string, _ *entity.McpRecordFilter) ([]*entity.McpRecord, *entity.McpRecordCursor, error) {
+					mu.Lock()
+					running[uid]++
+					maxPerUser[uid] = max(maxPerUser[uid], running[uid])
+					maxAll = max(maxAll, running[testMcpUID]+running[testMcpOtherUID])
+					mu.Unlock()
+
+					time.Sleep(10 * time.Millisecond)
+
+					mu.Lock()
+					running[uid]--
+					mu.Unlock()
+
+					return []*entity.McpRecord{}, nil, nil
+				},
+			).AnyTimes()
+
+			const callsPerUser = 8
+			body := mcpRequestBody(t, "tools/call", map[string]any{"name": "list_records", "arguments": map[string]any{}})
+
+			// テストの失敗は元のゴルーチンで報告する(ここでは応答を集めるだけ)
+			responses := make(chan string, callsPerUser*2)
+			var wg sync.WaitGroup
+			for _, token := range []string{testMcpToken, testMcpOtherToken} {
+				for range callsPerUser {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+
+						req := httptest.NewRequest("POST", McpPath, strings.NewReader(body))
+						req.Header.Set("Content-Type", "application/json")
+						req.Header.Set("Accept", "application/json, text/event-stream")
+						req.Header.Set("Authorization", "Bearer "+token)
+
+						w := httptest.NewRecorder()
+						r.ServeHTTP(w, req)
+						responses <- w.Body.String()
+					}()
+				}
+			}
+			wg.Wait()
+			close(responses)
+
+			succeeded := 0
+			for response := range responses {
+				require.NotContains(t, response, `"isError":true`)
+				require.Contains(t, response, `\"records\":[]`)
+				succeeded++
+			}
+			require.Equal(t, callsPerUser*2, succeeded)
+
+			require.LessOrEqual(t, maxPerUser[testMcpUID], mcpToolConcurrencyPerUser)
+			require.LessOrEqual(t, maxPerUser[testMcpOtherUID], mcpToolConcurrencyPerUser)
+			require.LessOrEqual(t, maxAll, mcpToolConcurrency)
+
+			require.Empty(t, mcpToolSlots)
+			require.Zero(t, mcpUserToolSlotCount())
 		})
 
 		t.Run("正常系_ツールに渡す文脈には処理の時間の上限が付いている", func(t *testing.T) {
@@ -894,7 +1108,7 @@ func TestMcpController(t *testing.T) {
 	})
 
 	t.Run("tools/list", func(t *testing.T) {
-		t.Run("正常系_読み取りのツール9本だけを返し引数に利用者を指す項目が無い", func(t *testing.T) {
+		t.Run("正常系_読み取りのツール12本だけを返し引数に利用者を指す項目が無い", func(t *testing.T) {
 			r, _ := setup4TestMcpController(t, true)
 
 			res := decodeMcpResponse(t, doMcp(t, r, "POST", mcpRequestBody(t, "tools/list", nil), testMcpToken))
@@ -945,7 +1159,7 @@ func TestMcpController(t *testing.T) {
 
 			// ツールを足したら、ここと ADR の D4 を揃えること。
 			// 誰のデータを読むかはアクセスキーだけで決まり、引数では指定できない。
-			require.Len(t, result.Tools, 9)
+			require.Len(t, result.Tools, 12)
 			require.ElementsMatch(t, []string{"from", "to", "deck_id", "event_type", "limit", "cursor"}, properties[mcpToolListRecords])
 			require.ElementsMatch(t, []string{"record_id"}, properties[mcpToolGetRecord])
 			require.ElementsMatch(t, []string{
@@ -959,10 +1173,15 @@ func TestMcpController(t *testing.T) {
 			require.ElementsMatch(t, period, properties[mcpToolGetDeckStats])
 			require.ElementsMatch(t, append([]string{"deck_id", "limit"}, period...), properties[mcpToolGetOpponentDeckStats])
 			require.Empty(t, properties[mcpToolListEnvironments])
+			require.ElementsMatch(t, []string{"from", "to"}, properties[mcpToolListMyGymEvents])
+			require.ElementsMatch(t, []string{"season"}, properties[mcpToolGetDesignation])
+			require.Empty(t, properties[mcpToolGetProfile])
 
 			// 定義の大きさ。AI エージェントは会話のたびに(Muse はコネクタを作るときに)これを読む。
-			// 出力のスキーマを載せていた頃は 38KB あった。説明を足すときは、ここが落ちない範囲で。
-			require.Less(t, len(res.Result), 20*1024, "tools/list の応答が大きすぎる")
+			// 出力のスキーマを載せていた頃は 38KB あった(ツール 9 本)。いまはツール 12 本で 22KB 台。
+			// 説明を足すときは、ここが落ちない範囲で。
+			require.Less(t, len(res.Result), 24*1024, "tools/list の応答が大きすぎる")
+			t.Logf("tools/list の応答: %d バイト", len(res.Result))
 
 			// list_matches の対戦は、記録の情報と対戦の中身(get_record の matches と同じ項目)が
 			// 同じ階層に並ぶ。構造体の埋め込みが入れ子として出ていないことを確かめる。
@@ -2477,5 +2696,385 @@ func TestDropNullMcpArguments(t *testing.T) {
 		for _, arguments := range []string{`{"limit": 5}`, `{}`, ``, `null`, `[null]`, `"x"`, `5`, `{"from":`, "{\"a\":1}\n"} {
 			require.Equal(t, arguments, string(dropNullMcpArguments(json.RawMessage(arguments))), arguments)
 		}
+	})
+}
+
+func TestMcpControllerMyGymEvents(t *testing.T) {
+	// 「今日」を決める時計を止める。時刻は日本時間の夜(UTC ではもう翌日にならない範囲)にしておく
+	now := time.Date(2026, 12, 11, 22, 0, 0, 0, time.Local)
+	nowFunc := mcpNow
+	mcpNow = func() time.Time { return now }
+	t.Cleanup(func() { mcpNow = nowFunc })
+
+	day := func(month time.Month, d int) time.Time {
+		return time.Date(2026, month, d, 0, 0, 0, 0, time.Local)
+	}
+
+	gyms := []*entity.UserGymView{
+		{Shop: &entity.Shop{ID: 101, Name: "カードショップA", PrefectureName: "東京都", Address: "東京都千代田区1-1", Tel: "03-0000-0000", URL: "https://shop-a.example"}},
+		{Shop: &entity.Shop{ID: 202, Name: "カードショップB", PrefectureName: "神奈川県", Address: "神奈川県横浜市2-2"}},
+	}
+
+	t.Run("list_my_gym_events", func(t *testing.T) {
+		t.Run("正常系_期間を省略すると今日から14日間のMyジムとイベントを返す", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().ListMyGymEvents(gomock.Any(), testMcpUID, day(12, 11), day(12, 24)).Return(&entity.McpMyGymEvents{
+				Gyms: gyms,
+				Events: []*entity.OfficialEvent{
+					{
+						// 開催日(DATE)は UTC の 0 時で届く。日本時間に直すと前日にずれてはいけない
+						ID: 912345, Title: "ジムバトル", Date: time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC),
+						StartedAt: time.Date(2026, 12, 13, 10, 30, 0, 0, time.Local), EndedAt: time.Date(2026, 12, 13, 12, 0, 0, 0, time.Local),
+						TypeName: "ジムイベント", LeagueTitle: "その他", RegulationTitle: "スタンダード", Capacity: 16,
+						ShopId: 101, ShopName: "カードショップA", Address: "東京都千代田区1-1",
+					},
+					{
+						// 終了時刻が無い(00:00)イベントは end_time を省く
+						ID: 912346, Title: "シティリーグ2027 シーズン2", Date: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC),
+						StartedAt: time.Date(2026, 12, 20, 9, 0, 0, 0, time.Local), EndedAt: time.Date(2026, 12, 20, 0, 0, 0, 0, time.Local),
+						TypeName: "シティリーグ", LeagueTitle: "マスター", RegulationTitle: "スタンダード", Capacity: 64,
+						ShopId: 202, ShopName: "カードショップB",
+					},
+					{
+						// 時刻が入っていない(00:00)イベントは、開始も終了も省く
+						ID: 912347, Title: "ジムバトル", Date: time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC),
+						StartedAt: time.Date(2026, 12, 24, 0, 0, 0, 0, time.Local), EndedAt: time.Date(2026, 12, 24, 18, 0, 0, 0, time.Local),
+						TypeName: "ジムイベント", ShopId: 101, ShopName: "カードショップA",
+					},
+				},
+			}, nil)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "list_my_gym_events", nil)
+
+			require.False(t, isError, text)
+			// 店舗の電話番号・営業時間・サイトは返さない(予定を探すのに要らない)
+			require.JSONEq(t, `{
+				"from": "2026-12-11",
+				"to": "2026-12-24",
+				"my_gyms": [
+					{"shop_id": 101, "name": "カードショップA", "prefecture": "東京都", "address": "東京都千代田区1-1"},
+					{"shop_id": 202, "name": "カードショップB", "prefecture": "神奈川県", "address": "神奈川県横浜市2-2"}
+				],
+				"events": [
+					{
+						"date": "2026-12-13", "start_time": "10:30", "end_time": "12:00", "title": "ジムバトル",
+						"category": "ジムイベント", "league": "その他", "regulation": "スタンダード", "capacity": 16,
+						"shop_id": 101, "shop_name": "カードショップA", "url": "https://players.pokemon-card.com/event/detail/912345"
+					},
+					{
+						"date": "2026-12-20", "start_time": "09:00", "title": "シティリーグ2027 シーズン2",
+						"category": "シティリーグ", "league": "マスター", "regulation": "スタンダード", "capacity": 64,
+						"shop_id": 202, "shop_name": "カードショップB", "url": "https://players.pokemon-card.com/event/detail/912346"
+					},
+					{
+						"date": "2026-12-24", "title": "ジムバトル", "category": "ジムイベント",
+						"shop_id": 101, "shop_name": "カードショップA", "url": "https://players.pokemon-card.com/event/detail/912347"
+					}
+				]
+			}`, string(structured))
+		})
+
+		t.Run("正常系_期間の指定どおりに引く", func(t *testing.T) {
+			tests := []struct {
+				name     string
+				args     map[string]any
+				from, to time.Time
+			}{
+				{"両方を指定", map[string]any{"from": "2026-12-01", "to": "2026-12-07"}, day(12, 1), day(12, 7)},
+				{"1日だけ", map[string]any{"from": "2026-12-19", "to": "2026-12-19"}, day(12, 19), day(12, 19)},
+				{"fromだけならそこから14日間", map[string]any{"from": "2026-12-20"}, day(12, 20), time.Date(2027, 1, 2, 0, 0, 0, 0, time.Local)},
+				{"toだけなら今日から", map[string]any{"to": "2026-12-31"}, day(12, 11), day(12, 31)},
+				{"ちょうど62日間", map[string]any{"from": "2026-12-01", "to": "2027-01-31"}, day(12, 1), time.Date(2027, 1, 31, 0, 0, 0, 0, time.Local)},
+				// AI エージェントは指定しない引数を null で送ることがある
+				{"nullは省略と同じ", map[string]any{"from": nil, "to": nil}, day(12, 11), day(12, 24)},
+			}
+
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					r, mockUsecase := setup4TestMcpController(t, true)
+
+					mockUsecase.EXPECT().ListMyGymEvents(gomock.Any(), testMcpUID, tt.from, tt.to).Return(
+						&entity.McpMyGymEvents{Gyms: gyms, Events: []*entity.OfficialEvent{}}, nil,
+					)
+
+					isError, text, structured := callMcpTool(t, r, testMcpToken, "list_my_gym_events", tt.args)
+
+					require.False(t, isError, text)
+					var got dto.McpListMyGymEventsOutput
+					require.NoError(t, json.Unmarshal(structured, &got))
+					require.Equal(t, tt.from.Format(time.DateOnly), got.From)
+					require.Equal(t, tt.to.Format(time.DateOnly), got.To)
+				})
+			}
+		})
+
+		t.Run("異常系_期間の誤りはデータを引かずに直し方を返す", func(t *testing.T) {
+			tests := []struct {
+				name string
+				args map[string]any
+				want string
+			}{
+				{"fromの形式", map[string]any{"from": "2026/12/01"}, "from は YYYY-MM-DD"},
+				{"toの形式", map[string]any{"to": "12月31日"}, "to は YYYY-MM-DD"},
+				{"存在しない日付", map[string]any{"from": "2026-02-30"}, "from は YYYY-MM-DD"},
+				{"fromがtoより後", map[string]any{"from": "2026-12-10", "to": "2026-12-01"}, "from は to と同じか"},
+				{"toだけで今日より前", map[string]any{"to": "2026-12-01"}, "from を省略すると今日"},
+				{"63日間", map[string]any{"from": "2026-12-01", "to": "2027-02-01"}, "62 日間まで"},
+			}
+
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					r, mockUsecase := setup4TestMcpController(t, true)
+
+					// モックの回数の指定に任せると、失敗が SDK のゴルーチンの中で起きて固まる
+					var calls atomic.Int32
+					mockUsecase.EXPECT().ListMyGymEvents(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+						func(context.Context, string, time.Time, time.Time) (*entity.McpMyGymEvents, error) {
+							calls.Add(1)
+							return &entity.McpMyGymEvents{}, nil
+						},
+					).AnyTimes()
+
+					isError, text, _ := callMcpTool(t, r, testMcpToken, "list_my_gym_events", tt.args)
+
+					require.True(t, isError)
+					require.Contains(t, text, tt.want)
+					require.Zero(t, calls.Load())
+				})
+			}
+		})
+
+		t.Run("正常系_Myジムが未登録なら空の一覧を返す", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().ListMyGymEvents(gomock.Any(), testMcpUID, gomock.Any(), gomock.Any()).Return(
+				&entity.McpMyGymEvents{Gyms: []*entity.UserGymView{}, Events: []*entity.OfficialEvent{}}, nil,
+			)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "list_my_gym_events", nil)
+
+			require.False(t, isError, text)
+			// null ではなく空の配列で返す(AI が「未登録」と読めるように)
+			require.JSONEq(t, `{"from": "2026-12-11", "to": "2026-12-24", "my_gyms": [], "events": []}`, string(structured))
+		})
+
+		t.Run("正常系_イベントを上限で省いたことを知らせる", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().ListMyGymEvents(gomock.Any(), testMcpUID, gomock.Any(), gomock.Any()).Return(
+				&entity.McpMyGymEvents{Gyms: gyms, Events: []*entity.OfficialEvent{}, EventsTruncated: true}, nil,
+			)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "list_my_gym_events", nil)
+
+			require.False(t, isError, text)
+			require.Contains(t, string(structured), `"events_truncated":true`)
+		})
+
+		t.Run("異常系_利用者は引数で指定できず内部のエラーは原因を出さない", func(t *testing.T) {
+			r, _ := setup4TestMcpController(t, true)
+			isError, text, _ := callMcpTool(t, r, testMcpToken, "list_my_gym_events", map[string]any{"user_id": testMcpOtherUID})
+			require.True(t, isError)
+			require.Contains(t, text, "user_id")
+
+			r, mockUsecase := setup4TestMcpController(t, true)
+			mockUsecase.EXPECT().ListMyGymEvents(gomock.Any(), testMcpUID, gomock.Any(), gomock.Any()).Return(nil, errors.New("pq: connection refused"))
+			isError, text, _ = callMcpTool(t, r, testMcpToken, "list_my_gym_events", nil)
+			require.True(t, isError)
+			require.Equal(t, mcpInternalErrorMessage, text)
+		})
+
+		t.Run("正常系_別のアクセスキーではその持ち主のMyジムを引く", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().ListMyGymEvents(gomock.Any(), testMcpOtherUID, gomock.Any(), gomock.Any()).Return(
+				&entity.McpMyGymEvents{Gyms: []*entity.UserGymView{}, Events: []*entity.OfficialEvent{}}, nil,
+			)
+
+			isError, text, _ := callMcpTool(t, r, testMcpOtherToken, "list_my_gym_events", nil)
+			require.False(t, isError, text)
+		})
+	})
+}
+
+func TestMcpControllerDesignationAndProfile(t *testing.T) {
+	definitions := []*entity.Designation{
+		{ID: "01KGDESIGNATION00000000001", Tier: 1, Code: "beginner", Emoji: "🌱", Name: "駆け出し", Description: "記録を作成した", CriteriaType: usecase.DesignationCriteriaTypeRecord, CriteriaValue: 1},
+		{ID: "01KGDESIGNATION00000000002", Tier: 2, Code: "novice", Emoji: "🔰", Name: "見習い", Description: "記録を3つ以上作成した", CriteriaType: usecase.DesignationCriteriaTypeRecord, CriteriaValue: 3},
+		{ID: "01KGDESIGNATION00000000005", Tier: 5, Code: "veteran", Emoji: "💪", Name: "ベテラン", Description: "シティリーグで入賞した", CriteriaType: usecase.DesignationCriteriaTypeOfficialCityLeaguePlacement, CriteriaValue: 1},
+		{ID: "01KGDESIGNATION00000000009", Tier: 9, Code: "legend", Emoji: "💎", Name: "レジェンド", Description: "準備中", CriteriaType: "unimplemented", CriteriaValue: 0},
+	}
+
+	designation := func(season string) *usecase.McpDesignation {
+		return &usecase.McpDesignation{
+			Season:            season,
+			PlayersClubLinked: false,
+			View: &usecase.UserDesignationView{
+				Current: definitions[0],
+				Ladder: []*usecase.DesignationLadderItem{
+					{Designation: definitions[0], Achieved: true, CurrentValue: 2},
+					{Designation: definitions[1], CurrentValue: 2},
+					{Designation: definitions[2], CityLeagueRecordWithoutPlayerLink: true},
+					{Designation: definitions[3]},
+				},
+			},
+		}
+	}
+
+	t.Run("get_designation", func(t *testing.T) {
+		t.Run("正常系_シーズンを省略すると今のシーズンの称号とランクと全段階を返す", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			// シーズンは空のまま渡す(今のシーズンは usecase が決める)。誰の称号かはアクセスキーで決まる
+			mockUsecase.EXPECT().GetDesignation(gomock.Any(), testMcpUID, "").Return(designation("2027"), nil)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "get_designation", nil)
+
+			require.False(t, isError, text)
+			// 称号の内部の ID・コード・条件の種類は返さない
+			require.JSONEq(t, `{
+				"season": "2027",
+				"current": {"tier": 1, "emoji": "🌱", "name": "駆け出し", "rank": "モンスターボール級"},
+				"players_club_linked": false,
+				"designations": [
+					{"tier": 1, "emoji": "🌱", "name": "駆け出し", "rank": "モンスターボール級", "condition": "記録を作成した", "achieved": true},
+					{
+						"tier": 2, "emoji": "🔰", "name": "見習い", "rank": "モンスターボール級", "condition": "記録を3つ以上作成した", "achieved": false,
+						"progress": "このシーズンの、使用デッキを指定して対戦結果を入れた記録は 2 件です(3 件以上が条件)。"
+					},
+					{
+						"tier": 5, "emoji": "💪", "name": "ベテラン", "rank": "ハイパーボール級", "condition": "シティリーグで入賞した", "achieved": false,
+						"note": "シティリーグの記録はありますが、プレイヤーズクラブと連携していないため判定されません。バトレコのトレーナー情報から連携すると、達成できる可能性があります。"
+					},
+					{"tier": 9, "emoji": "💎", "name": "レジェンド", "rank": "ウルトラボール級", "condition": "準備中", "achieved": false}
+				]
+			}`, string(structured))
+		})
+
+		t.Run("正常系_称号がまだ無ければcurrentはnull", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().GetDesignation(gomock.Any(), testMcpUID, "").Return(&usecase.McpDesignation{
+				Season: "2027",
+				View:   &usecase.UserDesignationView{Ladder: []*usecase.DesignationLadderItem{{Designation: definitions[0]}}},
+			}, nil)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "get_designation", nil)
+
+			require.False(t, isError, text)
+
+			var output struct {
+				Current      json.RawMessage   `json:"current"`
+				Designations []json.RawMessage `json:"designations"`
+			}
+			require.NoError(t, json.Unmarshal(structured, &output))
+			require.Equal(t, "null", string(output.Current))
+			require.Len(t, output.Designations, 1)
+		})
+
+		t.Run("正常系_シーズンを指定するとそのまま渡す", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().GetDesignation(gomock.Any(), testMcpUID, "2026").Return(designation("2026"), nil)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "get_designation", map[string]any{"season": "2026"})
+
+			require.False(t, isError, text)
+			require.Contains(t, string(structured), `"season":"2026"`)
+		})
+
+		t.Run("正常系_ほかのアクセスキーではその持ち主の称号を引く", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().GetDesignation(gomock.Any(), testMcpOtherUID, "").Return(designation("2027"), nil)
+
+			isError, text, _ := callMcpTool(t, r, testMcpOtherToken, "get_designation", nil)
+
+			require.False(t, isError, text)
+		})
+
+		t.Run("異常系_シーズンの形が正しくなければ読みに行かずに直し方を返す", func(t *testing.T) {
+			for _, season := range []string{"2026;drop", "20 26", "２０２６", strings.Repeat("9", 200)} {
+				r, _ := setup4TestMcpController(t, true)
+
+				isError, text, _ := callMcpTool(t, r, testMcpToken, "get_designation", map[string]any{"season": season})
+
+				require.True(t, isError, season)
+				require.Contains(t, text, "list_environments", season)
+			}
+		})
+
+		t.Run("異常系_シーズンが無ければ直し方を返し内部のエラーは原因を出さない", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+			mockUsecase.EXPECT().GetDesignation(gomock.Any(), testMcpUID, "1999").Return(nil, apperror.ErrSeasonNotFound)
+
+			isError, text, _ := callMcpTool(t, r, testMcpToken, "get_designation", map[string]any{"season": "1999"})
+
+			require.True(t, isError)
+			require.Contains(t, text, "指定したシーズンが見つかりません")
+			require.Contains(t, text, "list_environments")
+
+			r, mockUsecase = setup4TestMcpController(t, true)
+			mockUsecase.EXPECT().GetDesignation(gomock.Any(), testMcpUID, "").Return(nil, errors.New("pq: connection refused"))
+
+			isError, text, _ = callMcpTool(t, r, testMcpToken, "get_designation", nil)
+
+			require.True(t, isError)
+			require.Equal(t, mcpInternalErrorMessage, text)
+		})
+	})
+
+	t.Run("get_profile", func(t *testing.T) {
+		t.Run("正常系_アクセスキーの持ち主の名前とユーザIDと連携の有無だけを返す", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().GetProfile(gomock.Any(), testMcpUID).Return(&usecase.McpProfile{
+				User: &entity.User{
+					ID: testMcpUID, CreatedAt: time.Date(2025, 4, 1, 9, 0, 0, 0, time.Local),
+					Name: "テスト<トレーナー>", ImageURL: "https://example.com/icon.png",
+				},
+				PlayersClubLinked: true,
+			}, nil)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "get_profile", nil)
+
+			require.False(t, isError, text)
+			// アイコンの画像・登録した日は返さない。プレイヤーIDはそもそも usecase から受け取らない
+			require.JSONEq(t, `{"user_id": "`+testMcpUID+`", "name": "テスト<トレーナー>", "players_club_linked": true}`, string(structured))
+			// 名前の記号を \u003c などに書き換えない
+			require.Contains(t, text, "テスト<トレーナー>")
+		})
+
+		t.Run("正常系_連携していなければfalseで返しほかのアクセスキーではその持ち主を引く", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().GetProfile(gomock.Any(), testMcpOtherUID).Return(&usecase.McpProfile{
+				User: &entity.User{ID: testMcpOtherUID, Name: "ほかの利用者"},
+			}, nil)
+
+			isError, text, structured := callMcpTool(t, r, testMcpOtherToken, "get_profile", nil)
+
+			require.False(t, isError, text)
+			require.JSONEq(t, `{"user_id": "`+testMcpOtherUID+`", "name": "ほかの利用者", "players_club_linked": false}`, string(structured))
+		})
+
+		t.Run("異常系_引数で利用者を指定することはできない", func(t *testing.T) {
+			r, _ := setup4TestMcpController(t, true)
+
+			isError, _, _ := callMcpTool(t, r, testMcpToken, "get_profile", map[string]any{"user_id": testMcpOtherUID})
+
+			require.True(t, isError)
+		})
+
+		t.Run("異常系_内部のエラーは原因を出さない", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+			mockUsecase.EXPECT().GetProfile(gomock.Any(), testMcpUID).Return(nil, errors.New("pq: connection refused"))
+
+			isError, text, _ := callMcpTool(t, r, testMcpToken, "get_profile", nil)
+
+			require.True(t, isError)
+			require.Equal(t, mcpInternalErrorMessage, text)
+		})
 	})
 }

@@ -284,3 +284,82 @@ type McpListEnvironmentsOutput struct {
 	Environments []*McpPeriodOption `json:"environments" jsonschema:"環境(新しい拡張パックが出るごとに区切った期間)。新しい順。成績を environment_id で絞ると、開催日が期間の外でもその環境のカードで行われた大会の記録が入ることがあるので、list_records を from・to で絞った結果と数が合わないことがある"`
 	Seasons      []*McpPeriodOption `json:"seasons" jsonschema:"シーズン(チャンピオンシップシリーズの年度)。新しい順"`
 }
+
+// McpListMyGymEventsInput は list_my_gym_events の引数。
+type McpListMyGymEventsInput struct {
+	From string `json:"from,omitempty" jsonschema:"期間の始まり(YYYY-MM-DD、その日を含む)。省略すると今日"`
+	To   string `json:"to,omitempty" jsonschema:"期間の終わり(YYYY-MM-DD、その日を含む)。省略すると from から14日間。from から最大62日間"`
+}
+
+// McpMyGym はMyジムに登録した店舗。
+type McpMyGym struct {
+	ShopId     uint   `json:"shop_id"`
+	Name       string `json:"name"`
+	Prefecture string `json:"prefecture"`
+	Address    string `json:"address"`
+}
+
+// McpMyGymEvent はMyジムの店舗で開かれる公式イベント1つ。
+type McpMyGymEvent struct {
+	Date       string `json:"date"`
+	StartTime  string `json:"start_time,omitempty"`
+	EndTime    string `json:"end_time,omitempty"`
+	Title      string `json:"title"`
+	Category   string `json:"category"`
+	League     string `json:"league,omitempty"`
+	Regulation string `json:"regulation,omitempty"`
+	Capacity   uint   `json:"capacity,omitempty"`
+	ShopId     uint   `json:"shop_id"`
+	ShopName   string `json:"shop_name"`
+	URL        string `json:"url"`
+}
+
+// McpListMyGymEventsOutput は list_my_gym_events の結果。
+type McpListMyGymEventsOutput struct {
+	From            string           `json:"from"`
+	To              string           `json:"to"`
+	MyGyms          []*McpMyGym      `json:"my_gyms"`
+	Events          []*McpMyGymEvent `json:"events"`
+	EventsTruncated bool             `json:"events_truncated,omitempty"`
+}
+
+// McpGetDesignationInput は get_designation の引数。
+type McpGetDesignationInput struct {
+	Season string `json:"season,omitempty" jsonschema:"シーズン(list_environments の結果の seasons の id)。省略すると今のシーズン"`
+}
+
+// McpDesignation は称号1つ。
+type McpDesignation struct {
+	Tier  int    `json:"tier"`
+	Emoji string `json:"emoji"`
+	Name  string `json:"name"`
+	Rank  string `json:"rank"`
+}
+
+// McpDesignationStep は称号の段階1つと、利用者の達成の状況。
+type McpDesignationStep struct {
+	McpDesignation
+	Condition string `json:"condition"`
+	Achieved  bool   `json:"achieved"`
+	Progress  string `json:"progress,omitempty"`
+	Note      string `json:"note,omitempty"`
+}
+
+// McpGetDesignationOutput は get_designation の結果。
+type McpGetDesignationOutput struct {
+	Season            string                `json:"season"`
+	Current           *McpDesignation       `json:"current"`
+	PlayersClubLinked bool                  `json:"players_club_linked"`
+	Designations      []*McpDesignationStep `json:"designations"`
+}
+
+// McpGetProfileInput は get_profile の引数(無し)。
+type McpGetProfileInput struct{}
+
+// McpGetProfileOutput は get_profile の結果。
+// プレイヤーズクラブのプレイヤーIDそのものは返さない(連携しているかどうかだけ)。
+type McpGetProfileOutput struct {
+	UserId            string `json:"user_id"`
+	Name              string `json:"name"`
+	PlayersClubLinked bool   `json:"players_club_linked"`
+}

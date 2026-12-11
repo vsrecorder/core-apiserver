@@ -379,6 +379,11 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   保存時に検証しているが、それ以前のデータが他人のものを指していても出さないための絞り込みで、
   「保存時に見ているから要らない」と外さない。外へ出す項目は `dto/mcp.go` に書いたものだけで、
   足すときは ADR の D5（返さない項目）に当たらないかを確かめる。
+- **MCP の称号とランク（`get_designation`）は、画面と同じ usecase（`Designation.GetByUserId`）を呼ぶ。**
+  判定を MCP 側へ写さない（条件を変えたときに画面と食い違う）。進み具合と案内は文にして返す
+  （`presenter/mcp.go` の `mcpDesignationProgress`・`mcpDesignationNote`）ので、称号の条件の種類
+  （`criteria_type`）を足したり画面の案内を変えたりしたら、ここも揃える。プレイヤーズクラブの
+  プレイヤーIDは MCP から返さない（`get_profile`・`get_designation` とも、連携しているかどうかだけ）。
 - **MCP が返す「記録の何戦目か」（`order`）は、`infrastructure/mcp_match.go` の1か所で数える。**
   `list_matches` も `get_record` も `McpMatch.FindByUserId` で対戦を引く。本人の・消していない対戦を
   記録ごとに「`position` の順、同じなら最初のゲームを作った順（ゲームの無い対戦は最後）、それも同じなら
@@ -412,14 +417,16 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   相手デッキ別の成績は上位 `limit` 件と切る前の種類の数、`get_record` の対戦と `get_deck` のバージョンは
   100 件まで。メモは1件の長さと1回の応答の合計の両方に上限がある（値と理由は `entity/mcp_limit.go`。
   切ったら `memo_truncated`）。リポジトリは `LEFT(memo, 上限 + 1)` で読む。全文を読んでから切ると、
-  メモを1万字まで書いた記録1件でコンテナのメモリ上限（128MiB）を超える（2026-12-11 に作業機で再現。
+  メモを1万字まで書いた記録1件で当時のコンテナのメモリ上限（128MiB）を超えた（2026-12-11 に作業機で再現。
   `get_record` 1回で 239MB）。メモを返す読み取りを足すときは、同じ形にする。
 - **MCP のツールは `addMcpTool` で足す（SDK の `mcp.AddTool` を直接呼ばない）。** 結果は JSON をテキストに
   1回だけ入れて返す。SDK に出力の型を渡すと、出力のスキーマがツールの定義に載り、結果も
   `structuredContent` とテキストの両方に入って、AI が読む量もメモリも倍になる。出力の `jsonschema` タグは
   AI に渡らないので、AI に伝える必要のある項目の意味はツールの説明に書く。
-- **MCP のツールは、同時に 4 本まで・1本 20 秒まで**（`mcpToolConcurrency`・`mcpRequestTimeout`。
-  受信ミドルウェアで掛ける）。MCP 用の読み取りを足すときは、クエリに `ctx` を渡す（期限でクエリが止まる）。
+- **MCP のツールは、同時に全体で 8 本・1人 2 本まで、1本 20 秒まで**（`mcpToolConcurrency`・
+  `mcpToolConcurrencyPerUser`・`mcpRequestTimeout`。受信ミドルウェアで掛ける）。枠は利用者ごと → 全体の順に
+  取る（逆にすると、自分の順番を待つ呼び出しが全体の枠を塞ぐ）。MCP 用の読み取りを足すときは、
+  クエリに `ctx` を渡す（期限でクエリが止まる）。
 - **MCP のツールの引数は、値が `null` の項目を SDK の検査の前に取り除いている**（`controller/mcp.go` の
   `dropNullMcpArguments`。受信ミドルウェアの中）。AI エージェントは指定しない引数を `null` で送ることがあり、
   SDK は `null` を型の誤りとして断る。引数に入れ子の値（オブジェクト・配列）を足すときは、内側の `null` を
@@ -474,7 +481,7 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   流用しない。** 以前は `GET /matches`（ユーザー横断の最新対戦）を流用しており、対戦結果そのものが
   横断で読めていた（`adr/security-review-2026-09-17.md` の 2）。そのエンドポイントは削除済み。
 - 一覧系の `limit` は `helper.MaxLimit`（100）で頭打ちにする。上限が無いと未認証の公開一覧に
-  巨大な `limit` を渡すだけでコンテナのメモリ上限（128MiB）を超えて落とせる。
+  巨大な `limit` を渡すだけでコンテナのメモリ上限（256MiB。当時は 128MiB）を超えて落とせる。
 - 公式イベントの一覧（`GET /official_events`）は `limit` を持たず、期間と種類で絞る。期間幅の上限
   （`validation.officialEventsRangeMaxDays`）と件数の上限（`infrastructure.officialEventsFindLimit`。
   超えたら `apperror.ErrTooManyResults` → 400）を外さない。official_events は100万行を超えており、

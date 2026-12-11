@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
+	"github.com/vsrecorder/core-apiserver/internal/usecase"
 )
 
 // mcpMemoOf は n 文字のメモを作る。バイトではなく文字で数えていることを確かめるため、日本語にする。
@@ -223,4 +224,266 @@ func TestNewMcpGetDeckOutput_バージョンのメモの上限(t *testing.T) {
 	require.True(t, got.Versions[0].MemoTruncated)
 	require.Equal(t, 120, utf8.RuneCountInString(got.Versions[1].Memo))
 	require.False(t, got.Versions[1].MemoTruncated)
+}
+
+// mcpDesignationDefinitions は称号の定義(db/seed の designations と同じ段階・条件の種類)。
+func mcpDesignationDefinitions() []*entity.Designation {
+	return []*entity.Designation{
+		{Tier: 1, Emoji: "🌱", Name: "駆け出し", Description: "記録を作成した", CriteriaType: usecase.DesignationCriteriaTypeRecord, CriteriaValue: 1},
+		{Tier: 2, Emoji: "🔰", Name: "見習い", Description: "記録を3つ以上作成した", CriteriaType: usecase.DesignationCriteriaTypeRecord, CriteriaValue: 3},
+		{Tier: 3, Emoji: "👍", Name: "一人前", Description: "リーグの記録を作成した", CriteriaType: usecase.DesignationCriteriaTypeOfficialLeagueRecord, CriteriaValue: 1},
+		{Tier: 4, Emoji: "🎫", Name: "レギュラー", Description: "シティリーグの記録を続けている", CriteriaType: usecase.DesignationCriteriaTypeOfficialCityLeagueRecord, CriteriaValue: 1},
+		{Tier: 5, Emoji: "💪", Name: "ベテラン", Description: "シティリーグで入賞した", CriteriaType: usecase.DesignationCriteriaTypeOfficialCityLeaguePlacement, CriteriaValue: 1},
+		{Tier: 6, Emoji: "🎖️", Name: "熟練", Description: "決勝トーナメントに進出した", CriteriaType: usecase.DesignationCriteriaTypeOfficialCityLeagueFinalTournament, CriteriaValue: 1},
+		{Tier: 7, Emoji: "🏆", Name: "達人", Description: "シティリーグで優勝した", CriteriaType: usecase.DesignationCriteriaTypeOfficialCityLeagueChampion, CriteriaValue: 1},
+		{Tier: 8, Emoji: "👑", Name: "名人", Description: "全4大会で入賞し優勝した", CriteriaType: usecase.DesignationCriteriaTypeOfficialCityLeagueGrandmaster, CriteriaValue: 1},
+		{Tier: 9, Emoji: "💎", Name: "レジェンド", Description: "準備中", CriteriaType: "unimplemented", CriteriaValue: 0},
+		{Tier: 10, Emoji: "🏛️", Name: "殿堂入り", Description: "準備中", CriteriaType: "unimplemented", CriteriaValue: 0},
+	}
+}
+
+// mcpDesignationLadder は全段階を未達成・進み具合 0 で作り、edit で段階(tier)ごとに書き換える。
+func mcpDesignationLadder(edit func(tier int, item *usecase.DesignationLadderItem)) []*usecase.DesignationLadderItem {
+	ladder := []*usecase.DesignationLadderItem{}
+	for _, def := range mcpDesignationDefinitions() {
+		item := &usecase.DesignationLadderItem{Designation: def}
+		if def.CriteriaType == usecase.DesignationCriteriaTypeOfficialCityLeagueGrandmaster {
+			// 参加数(入賞の分母)は最低でもシーズンの大会数
+			item.CityLeagueParticipationCount = usecase.DesignationCityLeagueSeasonEventCount
+		}
+		if edit != nil {
+			edit(def.Tier, item)
+		}
+		ladder = append(ladder, item)
+	}
+
+	return ladder
+}
+
+func TestNewMcpGetDesignationOutput(t *testing.T) {
+	t.Run("称号が無い利用者はcurrentがnullで全段階の条件と進み具合を返す", func(t *testing.T) {
+		got := NewMcpGetDesignationOutput(&usecase.McpDesignation{
+			Season:            "2027",
+			PlayersClubLinked: true,
+			View:              &usecase.UserDesignationView{Ladder: mcpDesignationLadder(nil)},
+		})
+
+		require.Equal(t, "2027", got.Season)
+		require.Nil(t, got.Current)
+		require.True(t, got.PlayersClubLinked)
+		require.Len(t, got.Designations, 10)
+
+		first := got.Designations[0]
+		require.Equal(t, 1, first.Tier)
+		require.Equal(t, "🌱", first.Emoji)
+		require.Equal(t, "駆け出し", first.Name)
+		require.Equal(t, "記録を作成した", first.Condition)
+		require.False(t, first.Achieved)
+		require.Equal(t, "このシーズンの、使用デッキを指定して対戦結果を入れた記録は 0 件です(1 件以上が条件)。", first.Progress)
+		require.Empty(t, first.Note)
+
+		// ランクは段階を2つずつまとめたもの
+		ranks := []string{}
+		for _, step := range got.Designations {
+			ranks = append(ranks, step.Rank)
+		}
+		require.Equal(t, []string{
+			"モンスターボール級", "モンスターボール級", "スーパーボール級", "スーパーボール級", "ハイパーボール級",
+			"ハイパーボール級", "マスターボール級", "マスターボール級", "ウルトラボール級", "ウルトラボール級",
+		}, ranks)
+
+		// 連携済みで、入賞したかどうかだけで決まる段階は、進み具合も案内も無い
+		for _, tier := range []int{5, 6, 7} {
+			require.Empty(t, got.Designations[tier-1].Progress, tier)
+			require.Empty(t, got.Designations[tier-1].Note, tier)
+		}
+
+		// 準備中の段階は、条件(準備中)だけ
+		for _, tier := range []int{9, 10} {
+			require.Equal(t, "準備中", got.Designations[tier-1].Condition, tier)
+			require.False(t, got.Designations[tier-1].Achieved, tier)
+			require.Empty(t, got.Designations[tier-1].Progress, tier)
+			require.Empty(t, got.Designations[tier-1].Note, tier)
+		}
+	})
+
+	t.Run("今の称号にランクを付け達成済みの段階には進み具合を付けない", func(t *testing.T) {
+		ladder := mcpDesignationLadder(func(tier int, item *usecase.DesignationLadderItem) {
+			switch tier {
+			case 1, 2:
+				item.Achieved = true
+				item.CurrentValue = 5
+			case 3:
+				item.Achieved = true
+				item.CurrentValue = 2
+			case 4:
+				// シティリーグの記録は、このシーズン1件・前のシーズン0件(続けていないので未達成)
+				item.CurrentValue = 1
+			case 8:
+				item.CityLeagueWinCount = 1
+				item.CityLeaguePlacementCount = 3
+				item.CityLeagueParticipationCount = 5
+			}
+		})
+
+		got := NewMcpGetDesignationOutput(&usecase.McpDesignation{
+			Season:            "2027",
+			PlayersClubLinked: true,
+			View:              &usecase.UserDesignationView{Current: ladder[2].Designation, Ladder: ladder},
+		})
+
+		require.NotNil(t, got.Current)
+		require.Equal(t, 3, got.Current.Tier)
+		require.Equal(t, "👍", got.Current.Emoji)
+		require.Equal(t, "一人前", got.Current.Name)
+		require.Equal(t, "スーパーボール級", got.Current.Rank)
+
+		for _, tier := range []int{1, 2, 3} {
+			require.True(t, got.Designations[tier-1].Achieved, tier)
+			require.Empty(t, got.Designations[tier-1].Progress, tier)
+			require.Empty(t, got.Designations[tier-1].Note, tier)
+		}
+
+		require.Equal(t,
+			"シティリーグの記録は、このシーズンが 1 件、前のシーズンが 0 件です(両方のシーズンで 1 件以上か、このシーズンだけで 2 件以上が条件)。",
+			got.Designations[3].Progress,
+		)
+		require.Empty(t, got.Designations[3].Note)
+
+		require.Equal(t,
+			"このシーズンのシティリーグは、優勝が 1 回(1 回以上が条件)、入賞が 3 大会です(5 大会すべてで入賞が条件)。",
+			got.Designations[7].Progress,
+		)
+	})
+
+	t.Run("トレーナーズリーグ・シティリーグの記録の進み具合", func(t *testing.T) {
+		got := NewMcpGetDesignationOutput(&usecase.McpDesignation{
+			View: &usecase.UserDesignationView{Ladder: mcpDesignationLadder(func(tier int, item *usecase.DesignationLadderItem) {
+				if tier == 1 {
+					item.Achieved = true
+					item.CurrentValue = 2
+				}
+				if tier == 2 {
+					item.CurrentValue = 2
+				}
+			})},
+		})
+
+		require.Equal(t, "このシーズンの、使用デッキを指定して対戦結果を入れた記録は 2 件です(3 件以上が条件)。", got.Designations[1].Progress)
+		require.Equal(t, "このシーズンのトレーナーズリーグ・シティリーグの記録は 0 件です(1 件以上が条件)。", got.Designations[2].Progress)
+	})
+
+	t.Run("プレイヤーズクラブと連携していなければシティリーグの成績で決まる段階に連携の案内を付ける", func(t *testing.T) {
+		const (
+			needLink        = "判定にはプレイヤーズクラブとの連携が必要です。バトレコのトレーナー情報から連携できます。"
+			needLinkHasData = "シティリーグの記録はありますが、プレイヤーズクラブと連携していないため判定されません。バトレコのトレーナー情報から連携すると、達成できる可能性があります。"
+		)
+
+		// シティリーグの記録がまだ無い
+		got := NewMcpGetDesignationOutput(&usecase.McpDesignation{
+			PlayersClubLinked: false,
+			View:              &usecase.UserDesignationView{Ladder: mcpDesignationLadder(nil)},
+		})
+
+		require.False(t, got.PlayersClubLinked)
+		for _, tier := range []int{5, 6, 7, 8} {
+			require.Equal(t, needLink, got.Designations[tier-1].Note, tier)
+		}
+		// 連携が要らない段階には付けない
+		for _, tier := range []int{1, 2, 3, 4, 9, 10} {
+			require.Empty(t, got.Designations[tier-1].Note, tier)
+		}
+
+		// シティリーグの記録はある
+		got = NewMcpGetDesignationOutput(&usecase.McpDesignation{
+			PlayersClubLinked: false,
+			View: &usecase.UserDesignationView{Ladder: mcpDesignationLadder(func(tier int, item *usecase.DesignationLadderItem) {
+				if tier >= 5 && tier <= 8 {
+					item.CityLeagueRecordWithoutPlayerLink = true
+				}
+			})},
+		})
+
+		for _, tier := range []int{5, 6, 7, 8} {
+			require.Equal(t, needLinkHasData, got.Designations[tier-1].Note, tier)
+		}
+	})
+
+	t.Run("公式の結果はあるのに記録が無い段階には記録の作成を案内する", func(t *testing.T) {
+		got := NewMcpGetDesignationOutput(&usecase.McpDesignation{
+			PlayersClubLinked: true,
+			View: &usecase.UserDesignationView{Ladder: mcpDesignationLadder(func(tier int, item *usecase.DesignationLadderItem) {
+				if tier == 5 {
+					item.MissingOfficialEventRecord = true
+				}
+			})},
+		})
+
+		require.Equal(t,
+			"公式サイトの結果は確認できましたが、対応する大会の記録がバトレコにありません。その大会の記録を作成すると条件を満たします。",
+			got.Designations[4].Note,
+		)
+		require.Empty(t, got.Designations[5].Note)
+	})
+
+	t.Run("条件を満たしていても前の段階が未達成なら達成にならない理由を付ける", func(t *testing.T) {
+		const blocked = "この段階の条件は満たしていますが、前の段階の称号をまだ達成していないため、達成になっていません。"
+
+		got := NewMcpGetDesignationOutput(&usecase.McpDesignation{
+			PlayersClubLinked: true,
+			View: &usecase.UserDesignationView{Ladder: mcpDesignationLadder(func(tier int, item *usecase.DesignationLadderItem) {
+				switch tier {
+				case 1:
+					item.Achieved = true
+					item.CurrentValue = 1
+				case 2:
+					// 記録は1件(3件に届かない)
+					item.CurrentValue = 1
+				case 3:
+					// リーグの記録はある
+					item.CurrentValue = 1
+				case 4:
+					// このシーズンだけで2件(単独の条件を満たす)
+					item.CurrentValue = 2
+				case 5:
+					// 入賞している
+					item.CurrentValue = 1
+				}
+			})},
+		})
+
+		require.Empty(t, got.Designations[1].Note)
+		for _, tier := range []int{3, 4, 5} {
+			require.False(t, got.Designations[tier-1].Achieved, tier)
+			require.Equal(t, blocked, got.Designations[tier-1].Note, tier)
+		}
+		// 条件を満たしていない段階・準備中の段階には付けない
+		for _, tier := range []int{6, 7, 8, 9, 10} {
+			require.Empty(t, got.Designations[tier-1].Note, tier)
+		}
+
+		// シティリーグの記録を前のシーズンから続けている場合も、条件を満たしている
+		got = NewMcpGetDesignationOutput(&usecase.McpDesignation{
+			PlayersClubLinked: true,
+			View: &usecase.UserDesignationView{Ladder: mcpDesignationLadder(func(tier int, item *usecase.DesignationLadderItem) {
+				if tier == 4 {
+					item.CurrentValue = 1
+					item.PreviousValue = 1
+				}
+			})},
+		})
+
+		require.Equal(t, blocked, got.Designations[3].Note)
+	})
+}
+
+func TestNewMcpGetProfileOutput(t *testing.T) {
+	got := NewMcpGetProfileOutput(&usecase.McpProfile{
+		User:              &entity.User{ID: "zor5SLfEfwfZ90yRVXzlxBEFARy2", Name: "テストトレーナー", ImageURL: "https://example.com/icon.png"},
+		PlayersClubLinked: true,
+	})
+
+	require.Equal(t, "zor5SLfEfwfZ90yRVXzlxBEFARy2", got.UserId)
+	require.Equal(t, "テストトレーナー", got.Name)
+	require.True(t, got.PlayersClubLinked)
 }

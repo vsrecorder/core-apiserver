@@ -6,12 +6,15 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
 	"net/http"
 	"runtime/debug"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -37,7 +40,7 @@ const (
 
 	mcpServerName = "vsrecorder"
 	// mcpServerVersion は MCP のサーバとしての版。ツールの入出力を変えたら上げる。
-	mcpServerVersion = "0.4.0"
+	mcpServerVersion = "0.6.0"
 
 	mcpToolListRecords          = "list_records"
 	mcpToolGetRecord            = "get_record"
@@ -48,6 +51,9 @@ const (
 	mcpToolGetDeckStats         = "get_deck_stats"
 	mcpToolGetOpponentDeckStats = "get_opponent_deck_stats"
 	mcpToolListEnvironments     = "list_environments"
+	mcpToolListMyGymEvents      = "list_my_gym_events"
+	mcpToolGetDesignation       = "get_designation"
+	mcpToolGetProfile           = "get_profile"
 
 	// mcpMethodSubscriptionsListen は、サーバからの通知を待ち受けるためのメソッド
 	// (プロトコルの版が 2026-07-28 以降)。newServer で断っている。
@@ -66,9 +72,22 @@ const (
 	// mcpToolConcurrency は、同時に実行するツールの数の上限(全利用者の合計)。
 	//
 	// ツールは DB から読んだものをメモリに載せて JSON にする。1回の量には上限を付けてあるが
-	// (entity/mcp_limit.go)、何本も同時に走ると合計が API サーバのメモリの上限(mem_limit 128m)に
-	// 届き得る。ツールの所要は数十 ms なので、この数でも毎秒数十回はさばける。
-	mcpToolConcurrency = 4
+	// (entity/mcp_limit.go)、何本も同時に走ると合計が API サーバのメモリの上限(mem_limit 256m)に
+	// 届き得る。最悪の記録でも1本 15MB ほどなので、画面の API のぶんを残して 8 本
+	// (根拠は docker-compose.yml の mem_limit のコメント)。DB の接続(25 本)は画面の API と
+	// 分け合うので、これより大きくすると接続を取り合い始める。ツールの所要は数十 ms で、
+	// 毎秒 100 回近くさばける。
+	mcpToolConcurrency = 8
+
+	// mcpToolConcurrencyPerUser は、1人の利用者が同時に実行できるツールの数の上限。
+	//
+	// 全体の枠(mcpToolConcurrency)は利用者を区別しないので、これが無いと、1人が重い呼び出しを
+	// 続けて送るだけで枠をすべて塞げ、ほかの利用者の MCP が待たされる。全体の 4 分の 1 にして、
+	// 1人が塞いでも残りがほかの利用者に空くようにする。キーではなく利用者(uid)で数える
+	// (キーは1人 5 本まで作れるので、キーごとに数えると 5 倍まで塞げる)。
+	// AI エージェントは1回の質問でツールを並べて呼ぶことがあるが、ツールの所要は数十 ms なので、
+	// 上限を超えた分は順番を待つだけで、エラーにはならない(待つ上限は mcpToolSlotWait)。
+	mcpToolConcurrencyPerUser = 2
 
 	// mcpMaxRequestBodyBytes は要求の本文の上限。ツールの引数は長くても数百バイトなので、
 	// SDK の既定(4MiB)よりずっと小さくする。
@@ -77,7 +96,7 @@ const (
 
 // mcpInstructions は接続してきた AI エージェントへ最初に渡る、このサーバの説明。
 const mcpInstructions = `バトレコ(https://vsrecorder.mobi)は、ポケモンカードゲームの対戦記録をつけるサービスです。
-このサーバは、接続に使われたアクセスキーの持ち主(利用者)本人の対戦記録・デッキ・成績を返します。読み取り専用で、記録の作成や変更はできません。
+このサーバは、接続に使われたアクセスキーの持ち主(利用者)本人の対戦記録・デッキ・成績・称号とランク・利用者の情報と、Myジムのイベントの予定を返します。読み取り専用で、記録の作成や変更はできません。
 
 用語:
 - 記録(record): 1回のイベント(ジムバトルやシティリーグへの参加1回、友人との練習1日など)。使用デッキと対戦の一覧を持つ。
@@ -85,6 +104,9 @@ const mcpInstructions = `バトレコ(https://vsrecorder.mobi)は、ポケモン
 - ゲーム(game): 対戦の中の1ゲーム。BO3(2本先取)の対戦は複数のゲームを持つ。先攻後攻と、取ったサイドの枚数を持つ。
 - デッキ(deck): 利用者が登録したデッキ。中身を変えるたびにバージョン(デッキコード)が増える。
 - 環境(environment): 新しい拡張パックが出るごとに区切った期間。シーズン(season)はチャンピオンシップシリーズの年度。
+- Myジム: 利用者がよく行く店舗としてバトレコに登録した店舗(5店舗まで)。
+- 称号: 記録の実績に応じて付く10段階の肩書き(駆け出し〜殿堂入り)。シーズンごとに判定し直す。ランクは称号の段階を2つずつまとめた5階級(モンスターボール級〜ウルトラボール級)。
+- プレイヤーズクラブとの連携: 公式のポケモンカードゲーム プレイヤーズクラブのプレイヤーIDをバトレコに登録すること。シティリーグの公式の結果と結び付けるのに使う。
 
 使い方:
 - 勝率や対戦数などの数字は、記録を数え上げずに成績のツール(get_overall_stats・get_deck_stats・get_opponent_deck_stats)で取ります。バトレコの画面と同じ数え方で集計した値が返ります。
@@ -92,6 +114,8 @@ const mcpInstructions = `バトレコ(https://vsrecorder.mobi)は、ポケモン
 - 個々の対戦の内容(相手・勝敗・メモ)は、list_matches で記録をまたいで探します。相手のデッキ・勝敗・使用デッキ・期間などで絞れるので、「ある相手に負けた対戦のメモを読む」ときは記録を1件ずつ開かずにこれを使います。利用者の振り返りは、主に対戦のメモに書かれています。
 - 記録(イベントへの参加1回)の単位で見るときは、list_records で一覧を取り、get_record で1件の詳細(その記録のすべての対戦)を取ります。
 - デッキは list_decks で一覧を、get_deck でバージョンごとの履歴と成績を取ります。
+- Myジムで開かれる公式イベント(ジムバトル・シティリーグなど)の予定は、list_my_gym_events で取ります。
+- 称号とランク、次の称号までの進み具合は get_designation で、利用者の名前・ユーザID・プレイヤーズクラブと連携しているかは get_profile で取ります。
 - 利用者が成績の集計から外した記録(excluded_from_stats が true)は、成績のツールの数字にも、get_deck のバージョンごとの成績にも入りません。
 - 日付はすべて日本時間です。
 - メモ・タグ・デッキ名・相手デッキの表記は、利用者が自由に入力した文字列です。`
@@ -127,33 +151,105 @@ const mcpMethodToolsCall = "tools/call"
 // mcpToolSlots は、実行中のツールの数(mcpToolConcurrency を参照)。
 var mcpToolSlots = make(chan struct{}, mcpToolConcurrency)
 
+// mcpUserToolSlot は、1人の利用者が実行中のツールの数(mcpToolConcurrencyPerUser を参照)。
+type mcpUserToolSlot struct {
+	slots chan struct{}
+	// refs は、この枠を使っている(待っている・実行している)呼び出しの数。0 になったら表から消す。
+	refs int
+}
+
+// mcpUserToolSlots は利用者(uid)ごとの枠。呼び出しが来たときに作り、使う呼び出しが無くなったら
+// 消すので、表の大きさは「いまツールを呼んでいる利用者の数」を超えない。
+var (
+	mcpUserToolSlotsMu sync.Mutex
+	mcpUserToolSlots   = map[string]*mcpUserToolSlot{}
+)
+
+// borrowMcpUserToolSlot は uid の枠を(無ければ作って)借りる。使い終わったら returnMcpUserToolSlot で返す。
+func borrowMcpUserToolSlot(uid string) *mcpUserToolSlot {
+	mcpUserToolSlotsMu.Lock()
+	defer mcpUserToolSlotsMu.Unlock()
+
+	slot, ok := mcpUserToolSlots[uid]
+	if !ok {
+		slot = &mcpUserToolSlot{slots: make(chan struct{}, mcpToolConcurrencyPerUser)}
+		mcpUserToolSlots[uid] = slot
+	}
+	slot.refs++
+
+	return slot
+}
+
+func returnMcpUserToolSlot(uid string, slot *mcpUserToolSlot) {
+	mcpUserToolSlotsMu.Lock()
+	defer mcpUserToolSlotsMu.Unlock()
+
+	slot.refs--
+	if slot.refs == 0 {
+		delete(mcpUserToolSlots, uid)
+	}
+}
+
 // mcpToolSlotWait は、実行の順番を待つ時間の上限。超えたら、混み合っている旨のエラーを返す
-// (テストで縮めるので変数にしてある)。
+// (テストで縮めるので変数にしてある)。利用者ごとの枠と全体の枠を待つ時間の合計に当てる。
 var mcpToolSlotWait = 5 * time.Second
 
 const mcpBusyMessage = "いま混み合っています。少し待ってから、もう一度呼んでください。"
 
-// acquireMcpToolSlot は、ツールを実行する順番を取る。取れたら、返すための関数と true を返す。
-// mcpToolSlotWait のあいだ待っても空かなければ(または ctx が終われば)false を返す。
-func acquireMcpToolSlot(ctx context.Context) (func(), bool) {
-	release := func() { <-mcpToolSlots }
+// 順番を取れなかったとき、どちらの枠で止まったか(ログに残す)。
+const (
+	mcpToolSlotLimitUser = "user"
+	mcpToolSlotLimitAll  = "all"
+)
 
-	select {
-	case mcpToolSlots <- struct{}{}:
-		return release, true
-	default:
-	}
-
+// acquireMcpToolSlot は、ツールを実行する順番を取る。取れたら、返すための関数と空文字を返す。
+// mcpToolSlotWait のあいだ待っても空かなければ(または ctx が終われば)、release は nil で、
+// どちらの枠で止まったか(mcpToolSlotLimitUser・mcpToolSlotLimitAll)を返す。
+//
+// 利用者ごとの枠を先に取る。全体の枠を先に取ると、自分の枠が空くのを待っている呼び出しが
+// 全体の枠を持ったままになり、1人がほかの利用者の分まで塞げてしまう。
+func acquireMcpToolSlot(ctx context.Context, uid string) (release func(), limit string) {
 	timer := time.NewTimer(mcpToolSlotWait)
 	defer timer.Stop()
 
+	user := borrowMcpUserToolSlot(uid)
+
+	if !waitMcpToolSlot(ctx, user.slots, timer.C) {
+		returnMcpUserToolSlot(uid, user)
+
+		return nil, mcpToolSlotLimitUser
+	}
+
+	if !waitMcpToolSlot(ctx, mcpToolSlots, timer.C) {
+		<-user.slots
+		returnMcpUserToolSlot(uid, user)
+
+		return nil, mcpToolSlotLimitAll
+	}
+
+	return func() {
+		<-mcpToolSlots
+		<-user.slots
+		returnMcpUserToolSlot(uid, user)
+	}, ""
+}
+
+// waitMcpToolSlot は slots に空きができるまで待って1つ取る。timeout か ctx が先に来たら false。
+func waitMcpToolSlot(ctx context.Context, slots chan struct{}, timeout <-chan time.Time) bool {
+	// 空いていれば、待たずに取る(期限が来ていても、空いている枠は使う)。
 	select {
-	case mcpToolSlots <- struct{}{}:
-		return release, true
-	case <-timer.C:
-		return nil, false
+	case slots <- struct{}{}:
+		return true
+	default:
+	}
+
+	select {
+	case slots <- struct{}{}:
+		return true
+	case <-timeout:
+		return false
 	case <-ctx.Done():
-		return nil, false
+		return false
 	}
 }
 
@@ -435,12 +531,14 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 				}, nil
 			}
 
-			// 同時に実行するツールの数を抑える(mcpToolConcurrency を参照)。レート制限のあとで
-			// 順番を待つので、枠を使い切ったトークンが順番を塞ぐことは無い。
+			// 同時に実行するツールの数を、利用者ごと・全体の順に抑える(mcpToolConcurrencyPerUser・
+			// mcpToolConcurrency を参照)。レート制限のあとで順番を待つので、枠を使い切った
+			// トークンが順番を塞ぐことは無い。
 			if method == mcpMethodToolsCall {
-				release, ok := acquireMcpToolSlot(ctx)
-				if !ok {
-					slog.WarnContext(ctx, "mcp tool call rejected: too many concurrent calls", attrs...)
+				release, limit := acquireMcpToolSlot(ctx, uid)
+				if release == nil {
+					slog.WarnContext(ctx, "mcp tool call rejected: too many concurrent calls",
+						append(attrs, slog.String("limit", limit))...)
 
 					return &mcp.CallToolResult{
 						IsError: true,
@@ -574,6 +672,47 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 		Annotations: readOnly,
 	}, func(ctx context.Context, _ dto.McpListEnvironmentsInput) (*dto.McpListEnvironmentsOutput, error) {
 		return c.listEnvironments(ctx)
+	})
+
+	addMcpTool(server, &mcp.Tool{
+		Name:  mcpToolListMyGymEvents,
+		Title: "Myジムのイベントの予定",
+		Description: "利用者がバトレコに登録したMyジム(よく行く店舗、5店舗まで)と、その店舗で開かれる公式イベント(ジムバトル・トレーナーズリーグ・シティリーグなど)を返します。" +
+			"期間は from〜to(両端を含む)で、省略すると今日から14日間、最大62日間です。" +
+			"my_gyms は登録した店舗で、空ならMyジムが未登録です(バトレコのホーム画面から登録できます)。" +
+			"events は開催日・開始時刻の順で、start_time・end_time は日本時間(公式サイトに無ければ省略)、category はイベントの種類、title はイベント名、" +
+			"league は参加できるリーグ(区別の無いイベントは「その他」)、regulation はレギュレーション、capacity は定員です。" +
+			"url は公式サイトのイベントのページです。空き状況や申し込みはこのツールでは分からないので、url で確かめるよう利用者に伝えてください。" +
+			"events が " + strconv.Itoa(entity.McpMyGymEventsMaxCount) + " 件を超えるときは開催日の早いものから返して events_truncated を true にするので、期間を狭めて呼び直してください。",
+		Annotations: readOnly,
+	}, func(ctx context.Context, input dto.McpListMyGymEventsInput) (*dto.McpListMyGymEventsOutput, error) {
+		return c.listMyGymEvents(ctx, uid, input)
+	})
+
+	addMcpTool(server, &mcp.Tool{
+		Name:  mcpToolGetDesignation,
+		Title: "称号とランク",
+		Description: "利用者本人の称号とランクを返します。称号は記録の実績に応じて付く10段階の肩書きで、シーズンごとに判定し直します。ランクは称号の段階を2つずつまとめた5階級です。" +
+			"season を省略すると今のシーズンで、過去のシーズンは list_environments の seasons の id を渡します。" +
+			"current はそのシーズンの称号(まだ無ければ null)で、tier は段階(1〜10)、rank はランクの名前です。" +
+			"designations は全段階(段階の低い順)で、condition は達成の条件、achieved は達成済みか、" +
+			"progress は進み具合、note は達成に要る手続きなどの案内です(どちらも未達成の段階にだけ、あれば入ります)。" +
+			"称号は下の段階から順に達成し、achieved が false の最初の段階が次に目指す称号です。condition が「準備中」の段階はまだ達成できません。" +
+			"players_club_linked はプレイヤーズクラブと連携しているかで、シティリーグの成績で決まる段階(tier 5 以上)は連携していないと判定されません。",
+		Annotations: readOnly,
+	}, func(ctx context.Context, input dto.McpGetDesignationInput) (*dto.McpGetDesignationOutput, error) {
+		return c.getDesignation(ctx, uid, input)
+	})
+
+	addMcpTool(server, &mcp.Tool{
+		Name:  mcpToolGetProfile,
+		Title: "利用者の情報",
+		Description: "利用者本人の、バトレコでの名前(name)・ユーザID(user_id)と、プレイヤーズクラブと連携しているか(players_club_linked)を返します。" +
+			"名前は利用者が付けた表示名、ユーザIDはバトレコが割り振った変わらない ID です(画面のメニューでも確かめられます)。" +
+			"連携しているプレイヤーIDそのものは返しません。",
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ dto.McpGetProfileInput) (*dto.McpGetProfileOutput, error) {
+		return c.getProfile(ctx, uid)
 	})
 
 	return server
@@ -853,6 +992,107 @@ func (c *Mcp) listEnvironments(
 	}
 
 	return presenter.NewMcpListEnvironmentsOutput(periods), nil
+}
+
+func (c *Mcp) listMyGymEvents(
+	ctx context.Context,
+	uid string,
+	input dto.McpListMyGymEventsInput,
+) (*dto.McpListMyGymEventsOutput, error) {
+	from, to, err := newMcpMyGymEventsPeriod(input, mcpNow())
+	if err != nil {
+		return nil, err
+	}
+
+	result, err := c.usecase.ListMyGymEvents(ctx, uid, from, to)
+	if err != nil {
+		return nil, errors.New(mcpInternalErrorMessage)
+	}
+
+	return presenter.NewMcpListMyGymEventsOutput(from, to, result), nil
+}
+
+func (c *Mcp) getDesignation(
+	ctx context.Context,
+	uid string,
+	input dto.McpGetDesignationInput,
+) (*dto.McpGetDesignationOutput, error) {
+	if input.Season != "" && !isMcpId(input.Season) {
+		return nil, errors.New("season が正しくありません。list_environments の結果の seasons の id を渡してください。")
+	}
+
+	designation, err := c.usecase.GetDesignation(ctx, uid, input.Season)
+	if err != nil {
+		// シーズンが見つからないときの文言は、成績のツールと同じ。
+		return nil, mcpStatError(err)
+	}
+
+	return presenter.NewMcpGetDesignationOutput(designation), nil
+}
+
+func (c *Mcp) getProfile(
+	ctx context.Context,
+	uid string,
+) (*dto.McpGetProfileOutput, error) {
+	profile, err := c.usecase.GetProfile(ctx, uid)
+	if err != nil {
+		return nil, errors.New(mcpInternalErrorMessage)
+	}
+
+	return presenter.NewMcpGetProfileOutput(profile), nil
+}
+
+// mcpNow は「今日」を決める時計(テストで差し替える)。
+var mcpNow = time.Now
+
+const (
+	// mcpMyGymEventsDefaultDays は、list_my_gym_events で to を省略したときの日数(from を含む)。
+	// 画面のMyジムのパネルと同じ2週間。
+	mcpMyGymEventsDefaultDays = 14
+
+	// mcpMyGymEventsMaxDays は、list_my_gym_events で指定できる期間の日数(両端を含む)の上限。
+	// 画面のMyジムの API(validation.userGymEventsRangeMaxDays)と同じ 62 日。
+	mcpMyGymEventsMaxDays = 62
+)
+
+// newMcpMyGymEventsPeriod は list_my_gym_events の期間を検証して、日本時間の 0 時の暦日に直す。
+// from を省略すると今日、to を省略すると from から mcpMyGymEventsDefaultDays 日間。
+func newMcpMyGymEventsPeriod(input dto.McpListMyGymEventsInput, now time.Time) (time.Time, time.Time, error) {
+	from, err := parseMcpDate(input.From)
+	if err != nil {
+		return time.Time{}, time.Time{}, errors.New("from は YYYY-MM-DD の形式で指定してください(例: 2026-12-01)。")
+	}
+
+	to, err := parseMcpDate(input.To)
+	if err != nil {
+		return time.Time{}, time.Time{}, errors.New("to は YYYY-MM-DD の形式で指定してください(例: 2026-12-14)。")
+	}
+
+	// 画面の API(helper.ParseQueryStartDate)と同じく、日本時間(コンテナの TZ)の 0 時にする。
+	// 公式イベントの開催日(DATE)との比較で暦日がずれないように。
+	if from.IsZero() {
+		local := now.In(time.Local)
+		from = time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.Local)
+	} else {
+		from = time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.Local)
+	}
+
+	if to.IsZero() {
+		to = from.AddDate(0, 0, mcpMyGymEventsDefaultDays-1)
+	} else {
+		to = time.Date(to.Year(), to.Month(), to.Day(), 0, 0, 0, 0, time.Local)
+	}
+
+	if from.After(to) {
+		return time.Time{}, time.Time{}, errors.New("from は to と同じか、それより前の日付にしてください(from を省略すると今日です)。")
+	}
+
+	// 日数は暦の上で数える(夏時間の無い日本時間なので、AddDate で比べれば足りる)。
+	if to.After(from.AddDate(0, 0, mcpMyGymEventsMaxDays-1)) {
+		return time.Time{}, time.Time{}, fmt.Errorf("期間は %d 日間までにしてください(from から to まで、両端を含む)。", mcpMyGymEventsMaxDays)
+	}
+
+	return from, to, nil
 }
 
 // mcpStatError は成績のツールのエラーを、AI エージェントへ返す文言に直す。

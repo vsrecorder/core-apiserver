@@ -30,6 +30,36 @@ type mcpUsecaseMocks struct {
 	environment              *mock_repository.MockEnvironmentInterface
 	officialEventEnvironment *mock_repository.MockOfficialEventEnvironmentInterface
 	championshipSeries       *mock_repository.MockChampionshipSeriesInterface
+	userGym                  *mock_repository.MockUserGymInterface
+	officialEvent            *mock_repository.MockOfficialEventInterface
+	designation              *mcpFakeDesignation
+	user                     *mock_repository.MockUserInterface
+	userPlayer               *mock_repository.MockUserPlayerInterface
+}
+
+// mcpFakeDesignation は称号の usecase の代わり。mock_usecase はこのパッケージを import するので
+// ここでは使えない。getByUserId を入れていないテストで呼ばれたら失敗させる。
+type mcpFakeDesignation struct {
+	t           *testing.T
+	getByUserId func(userId string, season string) (*UserDesignationView, error)
+}
+
+func (f *mcpFakeDesignation) GetAllDefinitions(context.Context) ([]*entity.Designation, error) {
+	f.t.Fatal("GetAllDefinitions は MCP から呼ばない")
+	return nil, nil
+}
+
+func (f *mcpFakeDesignation) GetByUserId(_ context.Context, userId string, season string) (*UserDesignationView, error) {
+	if f.getByUserId == nil {
+		f.t.Fatal("想定していない GetByUserId の呼び出し")
+	}
+
+	return f.getByUserId(userId, season)
+}
+
+func (f *mcpFakeDesignation) GetRankStats(context.Context, string) (*DesignationRankStatsView, error) {
+	f.t.Fatal("GetRankStats は MCP から呼ばない")
+	return nil, nil
 }
 
 func newMcpUsecase(t *testing.T) (McpInterface, *mcpUsecaseMocks) {
@@ -48,12 +78,19 @@ func newMcpUsecase(t *testing.T) (McpInterface, *mcpUsecaseMocks) {
 		environment:              mock_repository.NewMockEnvironmentInterface(mockCtrl),
 		officialEventEnvironment: mock_repository.NewMockOfficialEventEnvironmentInterface(mockCtrl),
 		championshipSeries:       mock_repository.NewMockChampionshipSeriesInterface(mockCtrl),
+		userGym:                  mock_repository.NewMockUserGymInterface(mockCtrl),
+		officialEvent:            mock_repository.NewMockOfficialEventInterface(mockCtrl),
+		designation:              &mcpFakeDesignation{t: t},
+		user:                     mock_repository.NewMockUserInterface(mockCtrl),
+		userPlayer:               mock_repository.NewMockUserPlayerInterface(mockCtrl),
 	}
 
 	return NewMcp(
 		m.record, m.deck, m.matchSearch, m.match, m.spriteName,
 		m.userStat, m.deckUsageStat, m.opponentDeckUsageStat,
 		m.environment, m.officialEventEnvironment, m.championshipSeries,
+		m.userGym, m.officialEvent,
+		m.designation, m.user, m.userPlayer,
 	), m
 }
 
@@ -1107,6 +1144,217 @@ func TestMcpUsecase_Matches(t *testing.T) {
 		m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return(mcpMatchHits(1), nil, nil)
 		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(nil, dbDown)
 		_, _, err = u.ListMatches(context.Background(), uid, &entity.McpMatchFilter{})
+		require.ErrorIs(t, err, dbDown)
+	})
+}
+
+func TestMcpUsecase_MyGymEvents(t *testing.T) {
+	const uid = "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+
+	from := time.Date(2026, 12, 11, 0, 0, 0, 0, time.Local)
+	to := time.Date(2026, 12, 24, 0, 0, 0, 0, time.Local)
+
+	gyms := []*entity.UserGymView{
+		{Shop: &entity.Shop{ID: 202, Name: "カードショップB"}},
+		{Shop: &entity.Shop{ID: 101, Name: "カードショップA"}},
+	}
+
+	events := func(n int) []*entity.OfficialEvent {
+		ret := make([]*entity.OfficialEvent, 0, n)
+		for i := range n {
+			ret = append(ret, &entity.OfficialEvent{ID: uint(900000 + i)})
+		}
+		return ret
+	}
+
+	t.Run("ListMyGymEvents_正常系_本人のMyジムの店舗だけでその期間のイベントを引く", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		// 店舗は uid を添えて引く(持ち主の絞り込みはリポジトリが受け持つ)
+		m.userGym.EXPECT().FindByUserId(gomock.Any(), uid).Return(gyms, nil)
+		// イベントは、Myジムの店舗の ID(登録した順)と期間だけで引く
+		m.officialEvent.EXPECT().FindByShopIds(gomock.Any(), []uint{202, 101}, from, to).Return(events(3), nil)
+
+		got, err := u.ListMyGymEvents(context.Background(), uid, from, to)
+
+		require.NoError(t, err)
+		require.Equal(t, gyms, got.Gyms)
+		require.Len(t, got.Events, 3)
+		require.False(t, got.EventsTruncated)
+	})
+
+	t.Run("ListMyGymEvents_正常系_Myジムが無ければイベントを引かずに空で返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.userGym.EXPECT().FindByUserId(gomock.Any(), uid).Return([]*entity.UserGymView{}, nil)
+
+		got, err := u.ListMyGymEvents(context.Background(), uid, from, to)
+
+		require.NoError(t, err)
+		require.NotNil(t, got.Gyms)
+		require.Empty(t, got.Gyms)
+		require.NotNil(t, got.Events)
+		require.Empty(t, got.Events)
+	})
+
+	t.Run("ListMyGymEvents_正常系_イベントが上限を超えたら早いものから上限までにして省いたことを知らせる", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.userGym.EXPECT().FindByUserId(gomock.Any(), uid).Return(gyms, nil)
+		m.officialEvent.EXPECT().FindByShopIds(gomock.Any(), gomock.Any(), from, to).Return(events(entity.McpMyGymEventsMaxCount+1), nil)
+
+		got, err := u.ListMyGymEvents(context.Background(), uid, from, to)
+
+		require.NoError(t, err)
+		require.Len(t, got.Events, entity.McpMyGymEventsMaxCount)
+		// リポジトリは開催日の早い順に返すので、先頭から残す
+		require.EqualValues(t, 900000, got.Events[0].ID)
+		require.True(t, got.EventsTruncated)
+
+		// ちょうど上限なら省かない
+		m.userGym.EXPECT().FindByUserId(gomock.Any(), uid).Return(gyms, nil)
+		m.officialEvent.EXPECT().FindByShopIds(gomock.Any(), gomock.Any(), from, to).Return(events(entity.McpMyGymEventsMaxCount), nil)
+
+		got, err = u.ListMyGymEvents(context.Background(), uid, from, to)
+
+		require.NoError(t, err)
+		require.Len(t, got.Events, entity.McpMyGymEventsMaxCount)
+		require.False(t, got.EventsTruncated)
+	})
+
+	t.Run("ListMyGymEvents_異常系_店舗やイベントの取得エラーをそのまま返す", func(t *testing.T) {
+		dbDown := errors.New("db down")
+
+		u, m := newMcpUsecase(t)
+		m.userGym.EXPECT().FindByUserId(gomock.Any(), uid).Return(nil, dbDown)
+		_, err := u.ListMyGymEvents(context.Background(), uid, from, to)
+		require.ErrorIs(t, err, dbDown)
+
+		m.userGym.EXPECT().FindByUserId(gomock.Any(), uid).Return(gyms, nil)
+		m.officialEvent.EXPECT().FindByShopIds(gomock.Any(), gomock.Any(), from, to).Return(nil, dbDown)
+		_, err = u.ListMyGymEvents(context.Background(), uid, from, to)
+		require.ErrorIs(t, err, dbDown)
+	})
+}
+
+func TestMcpUsecase_DesignationAndProfile(t *testing.T) {
+	const uid = "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+
+	view := &UserDesignationView{
+		Current: &entity.Designation{Tier: 2, Name: "見習い"},
+		Ladder:  []*DesignationLadderItem{{Designation: &entity.Designation{Tier: 1, Name: "駆け出し"}, Achieved: true}},
+	}
+	link := &entity.UserPlayer{ID: "01KGLINK000000000000000000", UserId: uid, PlayerId: "1234567890"}
+	dbDown := errors.New("db down")
+
+	t.Run("GetDesignation_正常系_シーズンを指定するとそのシーズンを本人について判定する", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		// シーズンが決まっているので、今のシーズンは引かない(championshipSeries の想定なし)
+		calls := 0
+		m.designation.getByUserId = func(userId string, season string) (*UserDesignationView, error) {
+			calls++
+			require.Equal(t, uid, userId)
+			require.Equal(t, "2026", season)
+			return view, nil
+		}
+		m.userPlayer.EXPECT().FindByUserId(gomock.Any(), uid).Return(link, nil)
+
+		got, err := u.GetDesignation(context.Background(), uid, "2026")
+
+		require.NoError(t, err)
+		require.Equal(t, 1, calls)
+		require.Equal(t, "2026", got.Season)
+		require.True(t, got.PlayersClubLinked)
+		require.Same(t, view, got.View)
+	})
+
+	t.Run("GetDesignation_正常系_シーズンを省略すると今のシーズンで判定してその識別子を返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.championshipSeries.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(&entity.ChampionshipSeries{ID: "series_2027"}, nil)
+		m.designation.getByUserId = func(userId string, season string) (*UserDesignationView, error) {
+			require.Equal(t, uid, userId)
+			// 接頭辞を除いた識別子で渡す
+			require.Equal(t, "2027", season)
+			return view, nil
+		}
+		// 連携が無いのはエラーではない
+		m.userPlayer.EXPECT().FindByUserId(gomock.Any(), uid).Return(nil, apperror.ErrRecordNotFound)
+
+		got, err := u.GetDesignation(context.Background(), uid, "")
+
+		require.NoError(t, err)
+		require.Equal(t, "2027", got.Season)
+		require.False(t, got.PlayersClubLinked)
+		require.Same(t, view, got.View)
+	})
+
+	t.Run("GetDesignation_異常系_シーズンが無ければErrSeasonNotFoundを返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.designation.getByUserId = func(string, string) (*UserDesignationView, error) {
+			return nil, fmt.Errorf("find season: %w", apperror.ErrRecordNotFound)
+		}
+
+		_, err := u.GetDesignation(context.Background(), uid, "1999")
+
+		require.ErrorIs(t, err, apperror.ErrSeasonNotFound)
+	})
+
+	t.Run("GetDesignation_異常系_今のシーズン・判定・連携の取得エラーをそのまま返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+		m.championshipSeries.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(nil, dbDown)
+		_, err := u.GetDesignation(context.Background(), uid, "")
+		require.ErrorIs(t, err, dbDown)
+
+		u, m = newMcpUsecase(t)
+		m.designation.getByUserId = func(string, string) (*UserDesignationView, error) { return nil, dbDown }
+		_, err = u.GetDesignation(context.Background(), uid, "2027")
+		require.ErrorIs(t, err, dbDown)
+		require.NotErrorIs(t, err, apperror.ErrSeasonNotFound)
+
+		u, m = newMcpUsecase(t)
+		m.designation.getByUserId = func(string, string) (*UserDesignationView, error) { return view, nil }
+		m.userPlayer.EXPECT().FindByUserId(gomock.Any(), uid).Return(nil, dbDown)
+		_, err = u.GetDesignation(context.Background(), uid, "2027")
+		require.ErrorIs(t, err, dbDown)
+	})
+
+	t.Run("GetProfile_正常系_本人の利用者の情報と連携の有無を返す", func(t *testing.T) {
+		user := &entity.User{ID: uid, Name: "テストトレーナー"}
+
+		u, m := newMcpUsecase(t)
+		m.user.EXPECT().FindById(gomock.Any(), uid).Return(user, nil)
+		m.userPlayer.EXPECT().FindByUserId(gomock.Any(), uid).Return(link, nil)
+
+		got, err := u.GetProfile(context.Background(), uid)
+
+		require.NoError(t, err)
+		require.Same(t, user, got.User)
+		require.True(t, got.PlayersClubLinked)
+
+		// 連携していない利用者
+		u, m = newMcpUsecase(t)
+		m.user.EXPECT().FindById(gomock.Any(), uid).Return(user, nil)
+		m.userPlayer.EXPECT().FindByUserId(gomock.Any(), uid).Return(nil, apperror.ErrRecordNotFound)
+
+		got, err = u.GetProfile(context.Background(), uid)
+
+		require.NoError(t, err)
+		require.False(t, got.PlayersClubLinked)
+	})
+
+	t.Run("GetProfile_異常系_利用者や連携の取得エラーをそのまま返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+		m.user.EXPECT().FindById(gomock.Any(), uid).Return(nil, dbDown)
+		_, err := u.GetProfile(context.Background(), uid)
+		require.ErrorIs(t, err, dbDown)
+
+		u, m = newMcpUsecase(t)
+		m.user.EXPECT().FindById(gomock.Any(), uid).Return(&entity.User{ID: uid}, nil)
+		m.userPlayer.EXPECT().FindByUserId(gomock.Any(), uid).Return(nil, dbDown)
+		_, err = u.GetProfile(context.Background(), uid)
 		require.ErrorIs(t, err, dbDown)
 	})
 }

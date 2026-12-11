@@ -12,7 +12,17 @@ services:
     # memswap_limit を mem_limit と同値にしてスワップへの逃げを塞ぐ
     # (未指定だと docker は「メモリ+スワップ」を mem_limit の2倍まで許す)。
     #
-    # 128m の根拠: 2026-08-16 の本番実測(docker stats)で 12MiB。
+    # 256m の根拠(2026-12-11 に 128m から引き上げ):
+    # - 平常時は 18MiB 前後(本番の docker stats)。上限は平常時には当たらない
+    # - 作り込んだ記録(メモを上限まで書いた対戦 100 件・ゲーム 300 件)を、画面の API
+    #   (GET /records/{id}/matches)で1回開くと 107MB まで膨らむ(作業機で実測)。128m では
+    #   その1回でコンテナが落ち得た
+    # - MCP のツールは同時に 8 本まで(controller.mcpToolConcurrency)で、最悪の記録でも
+    #   1本 15MB ほど。平常 30MB + 画面の API の最悪 107MB + 8 本 × 15MB ≒ 257MB
+    # - ホストの上限の合計は 2.1GB ほどになる(webapp 1GiB・deckcard 768MiB・sprites 64MiB)。
+    #   コンテナの外の PostgreSQL・Grafana などを足しても、4GiB の VM に収まる
+    #
+    # 当初の 128m の根拠: 2026-08-16 の本番実測(docker stats)で 12MiB。
     # Go のランタイムは解放したメモリをすぐOSへ返さないため実測より膨らむ余地があり、
     # 約10倍を取っている。上限を実測から離しすぎると「暴走の隔離」として働かない
     # (上限に達する前にホスト側が枯渇する)ため、意図的に低く抑えている。
@@ -20,8 +30,8 @@ services:
     # 大きなクエリ結果をメモリに載せる経路を足す場合はこの値も見直すこと。
     # mem_reservation は実測値に合わせている。
     #
-    mem_limit: 128m
-    memswap_limit: 128m
+    mem_limit: 256m
+    memswap_limit: 256m
     mem_reservation: 32m
     #
     # 応答できる状態になったかの判定。

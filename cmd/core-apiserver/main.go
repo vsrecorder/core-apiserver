@@ -489,7 +489,7 @@ func main() {
 			infrastructure.NewTransactionManager(db),
 		),
 		infrastructure.NewChampionshipSeries(db),
-		os.Getenv("USERS_PLAYERS_LINKING_ENABLED") != "false",
+		playersClubLinkingEnabled(),
 	).RegisterRoute(relativePath)
 
 	controller.NewRecord(
@@ -639,6 +639,8 @@ func main() {
 			infrastructure.NewUserPlayer(db),
 		),
 		mcpAccess,
+		// 連携を止めている間は、称号の案内で「連携できます」と言わない
+		playersClubLinkingEnabled(),
 	).RegisterRoute(relativePath)
 
 	controller.NewPushDelivery(
@@ -819,4 +821,11 @@ func main() {
 
 		os.Exit(ExitCodeOK)
 	}
+}
+
+// playersClubLinkingEnabled は、プレイヤーズクラブとの連携(プレイヤーIDの登録)を受け付けているかを返す。
+// 運用者が USERS_PLAYERS_LINKING_ENABLED=false で一時的に止められる(悪用が続いたときのため)。
+// 連携の API(controller.UserPlayer)と、MCP の称号の案内(controller.Mcp)が同じ値を見る。
+func playersClubLinkingEnabled() bool {
+	return os.Getenv("USERS_PLAYERS_LINKING_ENABLED") != "false"
 }

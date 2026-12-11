@@ -595,16 +595,28 @@ func mcpDesignationProgress(item *usecase.DesignationLadderItem) string {
 
 // mcpDesignationNote は、まだ達成していない段階について、達成に要る手続きや、条件を満たしているのに
 // 達成になっていない理由を文にする(画面の称号の詳細に出る案内と同じ出し分け)。無ければ空文字。
-func mcpDesignationNote(item *usecase.DesignationLadderItem, playersClubLinked bool) string {
+//
+// playersClubLinkingEnabled が false(運用者が連携の受け付けを止めている)の間は、連携していない
+// 利用者に「連携できます」とは言わず、止まっていることを伝える。判定そのものは、止めている間も
+// 保存済みの連携で行われるので、連携が要ることは変わらず伝える。
+func mcpDesignationNote(item *usecase.DesignationLadderItem, playersClubLinked bool, playersClubLinkingEnabled bool) string {
 	def := item.Designation
 
 	switch {
 	case mcpDesignationRequiresPlayersClub(def.CriteriaType) && !playersClubLinked:
+		reason := "判定にはプレイヤーズクラブとの連携が必要です。"
 		if item.CityLeagueRecordWithoutPlayerLink {
-			return "シティリーグの記録はありますが、プレイヤーズクラブと連携していないため判定されません。バトレコのトレーナー情報から連携すると、達成できる可能性があります。"
+			reason = "シティリーグの記録はありますが、プレイヤーズクラブと連携していないため判定されません。"
 		}
 
-		return "判定にはプレイヤーズクラブとの連携が必要です。バトレコのトレーナー情報から連携できます。"
+		switch {
+		case !playersClubLinkingEnabled:
+			return reason + "連携の受け付けは、いま一時的に止まっています。"
+		case item.CityLeagueRecordWithoutPlayerLink:
+			return reason + "バトレコのトレーナー情報から連携すると、達成できる可能性があります。"
+		}
+
+		return reason + "バトレコのトレーナー情報から連携できます。"
 	case item.MissingOfficialEventRecord:
 		return "公式サイトの結果は確認できましたが、対応する大会の記録がバトレコにありません。その大会の記録を作成すると条件を満たします。"
 	case mcpDesignationConditionMet(item):
@@ -615,8 +627,10 @@ func mcpDesignationNote(item *usecase.DesignationLadderItem, playersClubLinked b
 }
 
 // NewMcpGetDesignationOutput は get_designation の結果を作る。
+// playersClubLinkingEnabled は、プレイヤーズクラブとの連携を受け付けているか(mcpDesignationNote を参照)。
 func NewMcpGetDesignationOutput(
 	result *usecase.McpDesignation,
+	playersClubLinkingEnabled bool,
 ) *dto.McpGetDesignationOutput {
 	var current *dto.McpDesignation
 	if result.View.Current != nil {
@@ -634,7 +648,7 @@ func NewMcpGetDesignationOutput(
 
 		if !item.Achieved {
 			step.Progress = mcpDesignationProgress(item)
-			step.Note = mcpDesignationNote(item, result.PlayersClubLinked)
+			step.Note = mcpDesignationNote(item, result.PlayersClubLinked, playersClubLinkingEnabled)
 		}
 
 		steps = append(steps, step)

@@ -52,6 +52,14 @@ func setup4TestMcpController(t *testing.T, enabled bool) (*gin.Engine, *mock_use
 func setup4TestMcpControllerWithAccess(t *testing.T, access McpAccess) (*gin.Engine, *mock_usecase.MockMcpInterface) {
 	t.Helper()
 
+	return setup4TestMcpControllerWithLinking(t, access, true)
+}
+
+// setup4TestMcpControllerWithLinking は、プレイヤーズクラブとの連携を受け付けているか
+// (USERS_PLAYERS_LINKING_ENABLED)まで指定して MCP のエンドポイントを立てる。
+func setup4TestMcpControllerWithLinking(t *testing.T, access McpAccess, playersClubLinkingEnabled bool) (*gin.Engine, *mock_usecase.MockMcpInterface) {
+	t.Helper()
+
 	gin.SetMode(gin.TestMode)
 
 	authentication.SetApiTokenVerifier(authentication.ApiTokenVerifierFunc(
@@ -72,7 +80,7 @@ func setup4TestMcpControllerWithAccess(t *testing.T, access McpAccess) (*gin.Eng
 	mockUsecase := mock_usecase.NewMockMcpInterface(mockCtrl)
 
 	r := gin.New()
-	NewMcp(r, mockUsecase, access).RegisterRoute("")
+	NewMcp(r, mockUsecase, access, playersClubLinkingEnabled).RegisterRoute("")
 
 	return r, mockUsecase
 }
@@ -485,7 +493,7 @@ func TestMcpController(t *testing.T) {
 
 			r := gin.New()
 			r.Use(internal.CORSMiddleware(McpPaths("")...))
-			NewMcp(r, mockUsecase, testMcpAccess(true)).RegisterRoute("")
+			NewMcp(r, mockUsecase, testMcpAccess(true), true).RegisterRoute("")
 
 			return r
 		}
@@ -2950,6 +2958,34 @@ func TestMcpControllerDesignationAndProfile(t *testing.T) {
 					{"tier": 9, "emoji": "💎", "name": "レジェンド", "rank": "ウルトラボール級", "condition": "準備中", "achieved": false}
 				]
 			}`, string(structured))
+		})
+
+		t.Run("正常系_連携の受け付けを止めている間は連携を勧めない", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpControllerWithLinking(t, testMcpAccess(true), false)
+
+			mockUsecase.EXPECT().GetDesignation(gomock.Any(), testMcpUID, "").Return(designation("2027"), nil)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "get_designation", nil)
+
+			require.False(t, isError, text)
+
+			var output struct {
+				PlayersClubLinked bool `json:"players_club_linked"`
+				Designations      []struct {
+					Tier int    `json:"tier"`
+					Note string `json:"note"`
+				} `json:"designations"`
+			}
+			require.NoError(t, json.Unmarshal(structured, &output))
+			// 連携しているかどうかは、止めている間もそのまま返す
+			require.False(t, output.PlayersClubLinked)
+			require.Equal(t, 5, output.Designations[2].Tier)
+			require.Equal(t,
+				"シティリーグの記録はありますが、プレイヤーズクラブと連携していないため判定されません。連携の受け付けは、いま一時的に止まっています。",
+				output.Designations[2].Note,
+			)
+			require.NotContains(t, text, "連携すると")
+			require.NotContains(t, text, "連携できます")
 		})
 
 		t.Run("正常系_称号がまだ無ければcurrentはnull", func(t *testing.T) {

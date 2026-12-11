@@ -266,7 +266,7 @@ func TestNewMcpGetDesignationOutput(t *testing.T) {
 			Season:            "2027",
 			PlayersClubLinked: true,
 			View:              &usecase.UserDesignationView{Ladder: mcpDesignationLadder(nil)},
-		})
+		}, true)
 
 		require.Equal(t, "2027", got.Season)
 		require.Nil(t, got.Current)
@@ -330,7 +330,7 @@ func TestNewMcpGetDesignationOutput(t *testing.T) {
 			Season:            "2027",
 			PlayersClubLinked: true,
 			View:              &usecase.UserDesignationView{Current: ladder[2].Designation, Ladder: ladder},
-		})
+		}, true)
 
 		require.NotNil(t, got.Current)
 		require.Equal(t, 3, got.Current.Tier)
@@ -367,7 +367,7 @@ func TestNewMcpGetDesignationOutput(t *testing.T) {
 					item.CurrentValue = 2
 				}
 			})},
-		})
+		}, true)
 
 		require.Equal(t, "このシーズンの、使用デッキを指定して対戦結果を入れた記録は 2 件です(3 件以上が条件)。", got.Designations[1].Progress)
 		require.Equal(t, "このシーズンのトレーナーズリーグ・シティリーグの記録は 0 件です(1 件以上が条件)。", got.Designations[2].Progress)
@@ -383,7 +383,7 @@ func TestNewMcpGetDesignationOutput(t *testing.T) {
 		got := NewMcpGetDesignationOutput(&usecase.McpDesignation{
 			PlayersClubLinked: false,
 			View:              &usecase.UserDesignationView{Ladder: mcpDesignationLadder(nil)},
-		})
+		}, true)
 
 		require.False(t, got.PlayersClubLinked)
 		for _, tier := range []int{5, 6, 7, 8} {
@@ -402,11 +402,52 @@ func TestNewMcpGetDesignationOutput(t *testing.T) {
 					item.CityLeagueRecordWithoutPlayerLink = true
 				}
 			})},
-		})
+		}, true)
 
 		for _, tier := range []int{5, 6, 7, 8} {
 			require.Equal(t, needLinkHasData, got.Designations[tier-1].Note, tier)
 		}
+	})
+
+	t.Run("連携の受け付けを止めている間は連携を勧めず止まっていることを伝える", func(t *testing.T) {
+		const (
+			stopped        = "判定にはプレイヤーズクラブとの連携が必要です。連携の受け付けは、いま一時的に止まっています。"
+			stoppedHasData = "シティリーグの記録はありますが、プレイヤーズクラブと連携していないため判定されません。連携の受け付けは、いま一時的に止まっています。"
+		)
+
+		// 連携していない利用者
+		got := NewMcpGetDesignationOutput(&usecase.McpDesignation{
+			PlayersClubLinked: false,
+			View: &usecase.UserDesignationView{Ladder: mcpDesignationLadder(func(tier int, item *usecase.DesignationLadderItem) {
+				if tier == 7 || tier == 8 {
+					item.CityLeagueRecordWithoutPlayerLink = true
+				}
+			})},
+		}, false)
+
+		require.Equal(t, stopped, got.Designations[4].Note)
+		require.Equal(t, stopped, got.Designations[5].Note)
+		require.Equal(t, stoppedHasData, got.Designations[6].Note)
+		require.Equal(t, stoppedHasData, got.Designations[7].Note)
+		for _, step := range got.Designations {
+			require.NotContains(t, step.Note, "連携できます", step.Tier)
+			require.NotContains(t, step.Note, "連携すると", step.Tier)
+		}
+		// 連携が要らない段階には付けない
+		for _, tier := range []int{1, 2, 3, 4, 9, 10} {
+			require.Empty(t, got.Designations[tier-1].Note, tier)
+		}
+
+		// 連携済みの利用者は、止めている間も保存済みの連携で判定されるので、案内は変わらない
+		linked := &usecase.McpDesignation{
+			PlayersClubLinked: true,
+			View: &usecase.UserDesignationView{Ladder: mcpDesignationLadder(func(tier int, item *usecase.DesignationLadderItem) {
+				if tier == 5 {
+					item.MissingOfficialEventRecord = true
+				}
+			})},
+		}
+		require.Equal(t, NewMcpGetDesignationOutput(linked, true), NewMcpGetDesignationOutput(linked, false))
 	})
 
 	t.Run("公式の結果はあるのに記録が無い段階には記録の作成を案内する", func(t *testing.T) {
@@ -417,7 +458,7 @@ func TestNewMcpGetDesignationOutput(t *testing.T) {
 					item.MissingOfficialEventRecord = true
 				}
 			})},
-		})
+		}, true)
 
 		require.Equal(t,
 			"公式サイトの結果は確認できましたが、対応する大会の記録がバトレコにありません。その大会の記録を作成すると条件を満たします。",
@@ -450,7 +491,7 @@ func TestNewMcpGetDesignationOutput(t *testing.T) {
 					item.CurrentValue = 1
 				}
 			})},
-		})
+		}, true)
 
 		require.Empty(t, got.Designations[1].Note)
 		for _, tier := range []int{3, 4, 5} {
@@ -471,7 +512,7 @@ func TestNewMcpGetDesignationOutput(t *testing.T) {
 					item.PreviousValue = 1
 				}
 			})},
-		})
+		}, true)
 
 		require.Equal(t, blocked, got.Designations[3].Note)
 	})

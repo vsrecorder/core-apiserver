@@ -271,21 +271,27 @@ type Mcp struct {
 	usecase usecase.McpInterface
 	access  McpAccess
 	handler http.Handler
+	// playersClubLinkingEnabled は、プレイヤーズクラブとの連携を受け付けているか。
+	playersClubLinkingEnabled bool
 	// schemaCache はツールの入出力の JSON Schema を使い回すためのもの。
 	// 要求ごとにサーバを作るので、無いと毎回 Go の型からスキーマを作り直す。
 	schemaCache *mcp.SchemaCache
 }
 
+// NewMcp の playersClubLinkingEnabled は、プレイヤーズクラブとの連携を受け付けているか
+// (USERS_PLAYERS_LINKING_ENABLED が false でないか)。止めている間は、称号の案内で連携を勧めない。
 func NewMcp(
 	router *gin.Engine,
 	usecase usecase.McpInterface,
 	access McpAccess,
+	playersClubLinkingEnabled bool,
 ) *Mcp {
 	c := &Mcp{
-		router:      router,
-		usecase:     usecase,
-		access:      access,
-		schemaCache: mcp.NewSchemaCache(),
+		router:                    router,
+		usecase:                   usecase,
+		access:                    access,
+		playersClubLinkingEnabled: playersClubLinkingEnabled,
+		schemaCache:               mcp.NewSchemaCache(),
 	}
 
 	c.handler = mcp.NewStreamableHTTPHandler(
@@ -1027,7 +1033,7 @@ func (c *Mcp) getDesignation(
 		return nil, mcpStatError(err)
 	}
 
-	return presenter.NewMcpGetDesignationOutput(designation), nil
+	return presenter.NewMcpGetDesignationOutput(designation, c.playersClubLinkingEnabled), nil
 }
 
 func (c *Mcp) getProfile(

@@ -384,6 +384,8 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   （`presenter/mcp.go` の `mcpDesignationProgress`・`mcpDesignationNote`）ので、称号の条件の種類
   （`criteria_type`）を足したり画面の案内を変えたりしたら、ここも揃える。プレイヤーズクラブの
   プレイヤーIDは MCP から返さない（`get_profile`・`get_designation` とも、連携しているかどうかだけ）。
+  連携の受け付けを止めている間（`USERS_PLAYERS_LINKING_ENABLED=false`）は、連携を勧める文を出さない
+  （`mcpDesignationNote` の `playersClubLinkingEnabled`）。連携を勧める案内を足すときは、ここを通す。
 - **MCP が返す「記録の何戦目か」（`order`）は、`infrastructure/mcp_match.go` の1か所で数える。**
   `list_matches` も `get_record` も `McpMatch.FindByUserId` で対戦を引く。本人の・消していない対戦を
   記録ごとに「`position` の順、同じなら最初のゲームを作った順（ゲームの無い対戦は最後）、それも同じなら

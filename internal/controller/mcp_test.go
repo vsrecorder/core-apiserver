@@ -22,6 +22,7 @@ import (
 
 	"github.com/vsrecorder/core-apiserver/internal"
 	"github.com/vsrecorder/core-apiserver/internal/controller/auth/authentication"
+	"github.com/vsrecorder/core-apiserver/internal/controller/dto"
 	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
 	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 	"github.com/vsrecorder/core-apiserver/internal/mock/mock_usecase"
@@ -152,6 +153,10 @@ func decodeMcpResponse(t *testing.T, w *httptest.ResponseRecorder) *mcpResponse 
 
 // callMcpTool はツールを呼び、結果を返す。引数の検証で SDK が断った場合も含めて、
 // 「エラーとして AI に届いたか」と「その文言」を同じ形で見られるようにする。
+//
+// 結果はテキストに JSON で1回だけ入る(addMcpTool)。structured は、そのテキストを JSON として
+// 返したもの(エラーのときは nil)。同じ JSON を structuredContent にも入れると応答が倍になるので、
+// 入っていないことをここで毎回確かめる。
 func callMcpTool(t *testing.T, r *gin.Engine, token string, name string, arguments map[string]any) (isError bool, text string, structured json.RawMessage) {
 	t.Helper()
 
@@ -173,7 +178,40 @@ func callMcpTool(t *testing.T, r *gin.Engine, token string, name string, argumen
 		text = result.Content[0].Text
 	}
 
-	return result.IsError, text, result.StructuredContent
+	require.Empty(t, result.StructuredContent, "結果を structuredContent に入れてはいけない(テキストと二重になる)")
+	require.LessOrEqual(t, len(result.Content), 1)
+
+	if result.IsError {
+		return true, text, nil
+	}
+
+	require.True(t, json.Valid([]byte(text)), text)
+
+	return false, text, json.RawMessage(text)
+}
+
+// occupyMcpToolSlots は、ツールの実行の枠(mcpToolSlots)をすべて実行中にする。テストの終わりに空に戻す。
+// 前のテストが枠を返し忘れていたら、待たずに失敗させる(枠はプロセスに1つなので、待つと固まる)。
+func occupyMcpToolSlots(t *testing.T) {
+	t.Helper()
+
+	t.Cleanup(func() {
+		for {
+			select {
+			case <-mcpToolSlots:
+			default:
+				return
+			}
+		}
+	})
+
+	for range mcpToolConcurrency {
+		select {
+		case mcpToolSlots <- struct{}{}:
+		default:
+			t.Fatal("ツールの実行の枠が返されていない")
+		}
+	}
 }
 
 func TestMcpController(t *testing.T) {
@@ -368,7 +406,8 @@ func TestMcpController(t *testing.T) {
 
 			require.Equal(t, http.StatusOK, w.Code)
 			require.Empty(t, w.Header().Get("Location"))
-			require.Contains(t, w.Body.String(), `"records":[]`)
+			// 結果は JSON のテキストとして入るので、引用符はエスケープされている
+			require.Contains(t, w.Body.String(), `\"records\":[]`)
 		})
 
 		t.Run("異常系_スラッシュ付きのURLでも認証と無効化の扱いは同じ", func(t *testing.T) {
@@ -676,6 +715,121 @@ func TestMcpController(t *testing.T) {
 		})
 	})
 
+	t.Run("ツールの同時実行と時間の上限", func(t *testing.T) {
+		// 順番の枠(mcpToolSlots)はプロセスに1つ。このファイルのテストは並列に走らせていない。
+
+		t.Run("異常系_実行中のツールが上限に達していれば待ってもデータを引かずにツールのエラーで断る", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			var calls atomic.Int32
+			mockUsecase.EXPECT().ListPeriods(gomock.Any()).DoAndReturn(func(context.Context) (*entity.McpPeriods, error) {
+				calls.Add(1)
+				return &entity.McpPeriods{}, nil
+			}).AnyTimes()
+
+			wait := mcpToolSlotWait
+			mcpToolSlotWait = 20 * time.Millisecond
+			t.Cleanup(func() { mcpToolSlotWait = wait })
+
+			// 枠をすべて実行中にする
+			occupyMcpToolSlots(t)
+
+			// HTTP は 200 のまま、待てば呼べることを文言で伝える
+			w := doMcp(t, r, "POST", mcpRequestBody(t, "tools/call", map[string]any{"name": "list_environments", "arguments": map[string]any{}}), testMcpToken)
+			require.Equal(t, http.StatusOK, w.Code)
+
+			isError, text, _ := callMcpTool(t, r, testMcpToken, "list_environments", nil)
+			require.True(t, isError)
+			require.Equal(t, mcpBusyMessage, text)
+			require.Zero(t, calls.Load())
+
+			// ツールを呼ばない要求(一覧の取得)は、枠が埋まっていても通る
+			w = doMcp(t, r, "POST", mcpRequestBody(t, "tools/list", nil), testMcpToken)
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Nil(t, decodeMcpResponse(t, w).Error)
+
+			// 1つ空けば呼べる
+			<-mcpToolSlots
+
+			isError, text, _ = callMcpTool(t, r, testMcpToken, "list_environments", nil)
+			require.False(t, isError, text)
+			require.EqualValues(t, 1, calls.Load())
+		})
+
+		t.Run("正常系_枠が埋まっていても待っているあいだに空けば実行する", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().ListPeriods(gomock.Any()).Return(&entity.McpPeriods{}, nil).AnyTimes()
+
+			occupyMcpToolSlots(t)
+
+			// 少しあとで1つ空ける(待つ時間の上限 mcpToolSlotWait よりずっと短い)
+			freed := make(chan struct{})
+			go func() {
+				time.Sleep(30 * time.Millisecond)
+				<-mcpToolSlots
+				close(freed)
+			}()
+
+			isError, text, _ := callMcpTool(t, r, testMcpToken, "list_environments", nil)
+			<-freed
+
+			require.False(t, isError, text)
+		})
+
+		t.Run("正常系_終わったツールは成功でも失敗でもパニックでも枠を返す", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().ListPeriods(gomock.Any()).Return(&entity.McpPeriods{}, nil).AnyTimes()
+			mockUsecase.EXPECT().GetRecord(gomock.Any(), testMcpUID, gomock.Any()).Return(nil, apperror.ErrRecordNotFound).AnyTimes()
+			mockUsecase.EXPECT().ListRecords(gomock.Any(), testMcpUID, gomock.Any()).DoAndReturn(
+				func(context.Context, string, *entity.McpRecordFilter) ([]*entity.McpRecord, *entity.McpRecordCursor, error) {
+					panic("boom")
+				},
+			).AnyTimes()
+
+			// 枠を返し忘れると、上限の回数を超えたところで混み合いのエラーになる
+			wait := mcpToolSlotWait
+			mcpToolSlotWait = 20 * time.Millisecond
+			t.Cleanup(func() { mcpToolSlotWait = wait })
+
+			for i := range mcpToolConcurrency * 2 {
+				isError, text, _ := callMcpTool(t, r, testMcpToken, "list_environments", nil)
+				require.False(t, isError, "%d回目: %s", i+1, text)
+
+				isError, text, _ = callMcpTool(t, r, testMcpToken, "get_record", map[string]any{"record_id": "01JZZZZZZZZZZZZZZZZZZZZZZZ"})
+				require.True(t, isError)
+				require.NotEqual(t, mcpBusyMessage, text, "%d回目", i+1)
+
+				isError, text, _ = callMcpTool(t, r, testMcpToken, "list_records", nil)
+				require.True(t, isError)
+				require.Contains(t, text, mcpInternalErrorMessage, "%d回目", i+1)
+			}
+
+			require.Empty(t, mcpToolSlots)
+		})
+
+		t.Run("正常系_ツールに渡す文脈には処理の時間の上限が付いている", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			// SDK は要求の打ち切りを処理へ伝えないので、期限が無いと重いクエリが最後まで走る
+			var remaining atomic.Int64
+			mockUsecase.EXPECT().ListPeriods(gomock.Any()).DoAndReturn(func(ctx context.Context) (*entity.McpPeriods, error) {
+				if deadline, ok := ctx.Deadline(); ok {
+					remaining.Store(int64(time.Until(deadline)))
+				}
+				return &entity.McpPeriods{}, nil
+			})
+
+			isError, text, _ := callMcpTool(t, r, testMcpToken, "list_environments", nil)
+			require.False(t, isError, text)
+
+			got := time.Duration(remaining.Load())
+			require.Positive(t, got)
+			require.LessOrEqual(t, got, mcpRequestTimeout)
+		})
+	})
+
 	t.Run("パニック", func(t *testing.T) {
 		t.Run("異常系_ツールの中でパニックしてもプロセスを落とさず決まった文言を返す", func(t *testing.T) {
 			// SDK は要求を自分のゴルーチンで処理するので、gin の RecoveryMiddleware には届かない。
@@ -767,7 +921,8 @@ func TestMcpController(t *testing.T) {
 			for _, tool := range result.Tools {
 				require.NotEmpty(t, tool.Description, tool.Name)
 				require.True(t, tool.Annotations.ReadOnlyHint, tool.Name)
-				require.NotEmpty(t, tool.OutputSchema, tool.Name)
+				// 出力のスキーマは定義に載せない(載せると定義が倍以上になる。addMcpTool を参照)
+				require.Empty(t, tool.OutputSchema, tool.Name)
 				// 知らない引数は受け付けない
 				require.NotNil(t, tool.InputSchema.AdditionalProperties, tool.Name)
 				require.False(t, *tool.InputSchema.AdditionalProperties, tool.Name)
@@ -805,34 +960,29 @@ func TestMcpController(t *testing.T) {
 			require.ElementsMatch(t, append([]string{"deck_id", "limit"}, period...), properties[mcpToolGetOpponentDeckStats])
 			require.Empty(t, properties[mcpToolListEnvironments])
 
+			// 定義の大きさ。AI エージェントは会話のたびに(Muse はコネクタを作るときに)これを読む。
+			// 出力のスキーマを載せていた頃は 38KB あった。説明を足すときは、ここが落ちない範囲で。
+			require.Less(t, len(res.Result), 20*1024, "tools/list の応答が大きすぎる")
+
 			// list_matches の対戦は、記録の情報と対戦の中身(get_record の matches と同じ項目)が
 			// 同じ階層に並ぶ。構造体の埋め込みが入れ子として出ていないことを確かめる。
-			for _, tool := range result.Tools {
-				if tool.Name != mcpToolListMatches {
-					continue
-				}
+			item, err := marshalMcpOutput(&dto.McpMatchItem{
+				McpMatch: dto.McpMatch{Stage: "final", DefaultResult: "win", TeamResult: "win", MemoTruncated: true},
+			})
+			require.NoError(t, err)
 
-				var schema struct {
-					Properties struct {
-						Matches struct {
-							Items struct {
-								Properties map[string]json.RawMessage `json:"properties"`
-							} `json:"items"`
-						} `json:"matches"`
-					} `json:"properties"`
-				}
-				require.NoError(t, json.Unmarshal(tool.OutputSchema, &schema))
+			var fields map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal([]byte(item), &fields))
 
-				names := []string{}
-				for name := range schema.Properties.Matches.Items.Properties {
-					names = append(names, name)
-				}
-				require.ElementsMatch(t, []string{
-					"record_id", "event_date", "event", "deck", "excluded_from_stats",
-					"order", "result", "opponent_deck", "opponent_pokemon", "stage", "best_of_three",
-					"default_result", "team_match", "team_result", "tags", "memo", "games", "memo_truncated",
-				}, names)
+			names := []string{}
+			for name := range fields {
+				names = append(names, name)
 			}
+			require.ElementsMatch(t, []string{
+				"record_id", "event_date", "event", "deck", "excluded_from_stats",
+				"order", "result", "opponent_deck", "opponent_pokemon", "stage", "best_of_three",
+				"default_result", "team_match", "team_result", "tags", "memo", "games", "memo_truncated",
+			}, names)
 		})
 	})
 
@@ -1017,7 +1167,7 @@ func TestMcpController(t *testing.T) {
 
 			for res := range results {
 				require.Equal(t, http.StatusOK, res.code)
-				require.Contains(t, res.body, `"id":"`+res.want+`"`)
+				require.Contains(t, res.body, `\"id\":\"`+res.want+`\"`)
 				for _, uid := range owners {
 					if uid != res.want {
 						require.NotContains(t, res.body, uid)

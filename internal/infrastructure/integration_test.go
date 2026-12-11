@@ -1468,6 +1468,33 @@ func TestIntegrationMcpMatchRepository(t *testing.T) {
 		require.Empty(t, got)
 		require.Nil(t, next)
 	})
+
+	// データを書き換えるので、最後に置く
+	t.Run("FindByUserId_正常系_長いメモは上限より1文字多いところまでしか読まず記録のメモは読まない", func(t *testing.T) {
+		// メモは1件1万字まで書ける。全文を読んでから切ると、作り込んだ記録1件でメモリを使い切れる。
+		// 上限より1文字多く読むのは、切ったかどうかを呼び出し側が判定するため。バイトではなく文字で数える
+		long := strings.Repeat("あ", 10000)
+		require.NoError(t, db.Exec("UPDATE matches SET memo = ? WHERE id = 'mat-x1a'", long).Error)
+		require.NoError(t, db.Exec("UPDATE games SET memo = ? WHERE id = 'gam-x1a2'", long).Error)
+		require.NoError(t, db.Exec("UPDATE records SET memo = ? WHERE id = 'rec-x1'", long).Error)
+		// 上限ちょうどのメモは欠けない
+		exact := strings.Repeat("い", entity.McpMatchMemoMaxLength)
+		require.NoError(t, db.Exec("UPDATE matches SET memo = ? WHERE id = 'mat-x1b'", exact).Error)
+
+		got := find(entity.McpMatchFilter{RecordId: "rec-x1"})
+
+		require.Equal(t, []string{"mat-x1a", "mat-x1b", "mat-x1e"}, ids(got))
+		require.Equal(t, strings.Repeat("あ", entity.McpMatchMemoMaxLength+1), got[0].Match.Memo)
+		// ゲームは作った順(x1a1 → x1a2)
+		require.Equal(t, strings.Repeat("あ", entity.McpMatchMemoMaxLength+1), got[0].Match.Games[1].Memo)
+		require.Equal(t, exact, got[1].Match.Memo)
+		require.Equal(t, "ベンチを狙われた", got[2].Match.Memo)
+		// 記録のメモは対戦の検索では返さないので、読まない
+		require.Empty(t, got[0].Record.Memo)
+
+		// メモの有無の絞り込みは、切る前の列で判定する
+		require.Contains(t, ids(find(entity.McpMatchFilter{HasMemo: true})), "mat-x1a")
+	})
 }
 
 // AI エージェント向け(MCP)の記録読み取り。JOIN の条件(本人のものだけ繋ぐ・消したものは繋がない)と
@@ -1797,6 +1824,20 @@ func TestIntegrationMcpRecordRepository(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrRecordNotFound, id)
 			require.Nil(t, got, id)
 		}
+	})
+
+	// データを書き換えるので、最後に置く
+	t.Run("正常系_長いメモは一覧でも1件でも上限より1文字多いところまでしか読まない", func(t *testing.T) {
+		long := strings.Repeat("あ", 10000)
+		require.NoError(t, db.Exec("UPDATE records SET memo = ? WHERE id = 'rec-m01'", long).Error)
+
+		// 一覧は先頭だけ(全文は get_record に任せる)
+		listed := byId(find(entity.McpRecordFilter{}), "rec-m01")
+		require.Equal(t, strings.Repeat("あ", entity.McpRecordListMemoMaxLength+1), listed.Memo)
+
+		got, err := r.FindByIdAndUserId(ctx, "rec-m01", uid)
+		require.NoError(t, err)
+		require.Equal(t, strings.Repeat("あ", entity.McpRecordMemoMaxLength+1), got.Memo)
 	})
 }
 
@@ -4549,5 +4590,28 @@ func TestIntegrationMcpDeckRepository(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Equal(t, map[string]string{"deck-d1": "リザードン", "deck-d2": "前の環境のデッキ"}, got)
+	})
+
+	// データを足すので、最後に置く
+	t.Run("正常系_バージョンは新しい順に上限の数までを返しメモは上限より1文字多いところまでしか読まない", func(t *testing.T) {
+		// 1つのデッキに作れるバージョンの数に上限は無い
+		require.NoError(t, db.Create(&model.Deck{ID: "deck-many", CreatedAt: now, UpdatedAt: now, UserId: uid, Name: "作り込んだデッキ"}).Error)
+		require.NoError(t, db.Exec(
+			`INSERT INTO deck_codes (id, created_at, updated_at, user_id, deck_id, memo)
+			 SELECT 'dc-many-' || lpad(i::text, 3, '0'), timestamp '2026-01-01 12:00:00' + i * interval '1 day', now(), ?, 'deck-many', ?
+			 FROM generate_series(1, ?) AS i`,
+			uid, strings.Repeat("あ", 10000), entity.McpDeckVersionsMaxCount+2,
+		).Error)
+
+		got, err := r.FindVersionsByDeckIdAndUserId(ctx, "deck-many", uid)
+
+		require.NoError(t, err)
+		require.Len(t, got, entity.McpDeckVersionsMaxCount)
+		// 新しい順。古い 2 つ(001・002)が外れる
+		require.Equal(t, fmt.Sprintf("dc-many-%03d", entity.McpDeckVersionsMaxCount+2), got[0].ID)
+		require.Equal(t, "dc-many-003", got[len(got)-1].ID)
+		for _, version := range got {
+			require.Equal(t, strings.Repeat("あ", entity.McpDeckVersionMemoMaxLength+1), version.Memo, version.ID)
+		}
 	})
 }

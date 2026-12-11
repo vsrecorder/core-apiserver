@@ -78,7 +78,8 @@ func TestMcpRecordInfrastructure(t *testing.T) {
 					"id": "rec-1", "created_at": createdAt, "ignore_stats_flg": true,
 				})...)
 
-			mock.ExpectQuery(joinPattern+ownerPattern+orderPattern+`2`).
+			// 一覧のメモは先頭 501 文字(上限 + 1)だけを読む(entity/mcp_limit.go)
+			mock.ExpectQuery(`LEFT\(r\.memo, 501\)\s+AS memo,[\s\S]*`+joinPattern+ownerPattern+orderPattern+`2`).
 				WithArgs(uid, 20).
 				WillReturnRows(rows)
 			mock.ExpectQuery(tagPattern+` \(\$1,\$2\) ORDER BY record_tags.position ASC, tags.created_at DESC`).
@@ -294,7 +295,8 @@ func TestMcpRecordInfrastructure(t *testing.T) {
 			r := NewMcpRecord(db)
 
 			// user_id を条件から外すと、記録の ID を知っているだけで他人の記録が読める
-			mock.ExpectQuery(joinPattern+idPattern).
+			// 1件のメモは先頭 2,001 文字(上限 + 1)だけを読む
+			mock.ExpectQuery(`LEFT\(r\.memo, 2001\)\s+AS memo,[\s\S]*`+joinPattern+idPattern).
 				WithArgs("rec-1", uid, 1).
 				WillReturnRows(sqlmock.NewRows(mcpRecordColumns).
 					AddRow(mcpRecordRowValues(map[string]driver.Value{

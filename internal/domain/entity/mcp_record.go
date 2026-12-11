@@ -95,6 +95,9 @@ type McpRecordFilter struct {
 type McpRecordDetail struct {
 	Record  *McpRecord
 	Matches []*Match
+	// MatchesTruncated が true なら、対戦が McpRecordMatchesMaxCount 件を超えていて、
+	// Matches は1戦目からその件数までになっている。
+	MatchesTruncated bool
 	// PokemonSpriteNames は Matches に現れるスプライト ID → ポケモンの名前。
 	// マスタに無い ID は含まれない。
 	PokemonSpriteNames map[string]string

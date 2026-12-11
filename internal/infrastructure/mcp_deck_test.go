@@ -221,9 +221,11 @@ func TestMcpDeckInfrastructure(t *testing.T) {
 	t.Run("FindVersionsByDeckIdAndUserId", func(t *testing.T) {
 		const (
 			// user_id を条件から外すと、他人が同じデッキへ足したバージョンのコードとメモが出る
-			versionPattern = `SELECT dc.id AS id, to_char\(dc.created_at, 'YYYY-MM-DD'\) AS created_on, dc.code AS code, dc.memo AS memo ` +
+			// メモは先頭 2,001 文字(上限 + 1)だけを読み、バージョンは新しい順に 100 件まで
+			// (上限なしで読むと、作り込んだデッキ1件で API サーバのメモリを使い切れる。entity/mcp_limit.go)
+			versionPattern = `SELECT dc.id AS id, to_char\(dc.created_at, 'YYYY-MM-DD'\) AS created_on, dc.code AS code, LEFT\(dc.memo, 2001\) AS memo ` +
 				`FROM deck_codes AS dc WHERE dc.deck_id = \$1 AND dc.user_id = \$2 AND dc.deleted_at IS NULL ` +
-				`ORDER BY dc.created_at DESC, dc.updated_at DESC, dc.id DESC`
+				`ORDER BY dc.created_at DESC, dc.updated_at DESC, dc.id DESC LIMIT \$3$`
 			versionTagPattern    = `FROM "deck_code_tags" JOIN tags ON tags.id = deck_code_tags.tag_id AND tags.deleted_at IS NULL WHERE deck_code_tags.deck_code_id IN`
 			versionSpritePattern = `FROM "deck_code_pokemon_sprites" WHERE deck_code_id IN .* ORDER BY position ASC`
 		)
@@ -233,7 +235,7 @@ func TestMcpDeckInfrastructure(t *testing.T) {
 			r := NewMcpDeck(db)
 
 			mock.ExpectQuery(versionPattern).
-				WithArgs("deck-1", uid).
+				WithArgs("deck-1", uid, 100).
 				WillReturnRows(sqlmock.NewRows(mcpDeckVersionColumns).
 					AddRow("dc-2", "2026-12-05", "aaaaaa-bbbbbb-cccccc", "ボスの指令を3枚に").
 					AddRow("dc-1", "2026-11-01", nil, nil))

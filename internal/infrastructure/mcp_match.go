@@ -2,6 +2,7 @@ package infrastructure
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm"
@@ -43,9 +44,12 @@ type mcpMatchRow struct {
 	EventDate string `gorm:"column:event_date"`
 }
 
+// メモは先頭だけを読む。全文を読んでから切るのでは、読み込んだ分のメモリを使ってしまう
+// (entity/mcp_limit.go)。読む長さは定数なので、引数にせず SQL に書き込む。
+//
 // 対戦の deck_id・deck_code_id・opponents_user_id は引かない。使用デッキは記録の側を正とし
 // (成績の集計と同じ)、対戦相手を指す識別子は外へ出さない(ADR の D5)。
-const mcpMatchSelect = `
+var mcpMatchSelect = fmt.Sprintf(`
 	m.id                                 AS id,
 	m.created_at                         AS created_at,
 	m.record_id                          AS record_id,
@@ -60,10 +64,11 @@ const mcpMatchSelect = `
 	m.draw_flg                           AS draw_flg,
 	m.group_match_victory_flg            AS group_match_victory_flg,
 	COALESCE(m.opponents_deck_info, '')  AS opponents_deck_info,
-	COALESCE(m.memo, '')                 AS memo,
+	LEFT(COALESCE(m.memo, ''), %d)       AS memo,
 	m.position                           AS position,
 	m.match_order                        AS match_order,
-	COALESCE(to_char(r.event_date, 'YYYY-MM-DD'), '') AS event_date`
+	COALESCE(to_char(r.event_date, 'YYYY-MM-DD'), '') AS event_date`,
+	mcpMemoReadLength(entity.McpMatchMemoMaxLength))
 
 /*
  * mcpMatchOrderedSelect は、対戦に「記録の中での並び順」(match_order、1始まり)を付ける。
@@ -102,7 +107,7 @@ type mcpGameRow struct {
 }
 
 // 先攻後攻・勝敗・サイドの列は NULL を許す定義なので、NULL は既定の値(false・0)として受ける。
-const mcpGameSelect = `
+var mcpGameSelect = fmt.Sprintf(`
 	g.id                                    AS id,
 	g.created_at                            AS created_at,
 	g.match_id                              AS match_id,
@@ -111,7 +116,8 @@ const mcpGameSelect = `
 	COALESCE(g.winning_flg, false)          AS winning_flg,
 	COALESCE(g.your_prize_cards, 0)         AS your_prize_cards,
 	COALESCE(g.opponents_prize_cards, 0)    AS opponents_prize_cards,
-	COALESCE(g.memo, '')                    AS memo`
+	LEFT(COALESCE(g.memo, ''), %d)          AS memo`,
+	mcpMemoReadLength(entity.McpMatchMemoMaxLength))
 
 func (i *McpMatch) FindByUserId(
 	ctx context.Context,
@@ -328,7 +334,8 @@ func (i *McpMatch) findRecordsByIds(
 
 	err := i.db.WithContext(ctx).
 		Table("records AS r").
-		Select(mcpRecordSelect).
+		// 対戦の検索では記録のメモを返さないので、読まない(長さ 0)。
+		Select(mcpRecordSelect(0)).
 		Joins(mcpRecordJoins).
 		Where("r.id IN ? AND r.user_id = ? AND r.deleted_at IS NULL", recordIds, userId).
 		Scan(&rows).Error

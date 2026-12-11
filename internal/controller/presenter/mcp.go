@@ -8,10 +8,52 @@ import (
 	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 )
 
-// McpListMemoMaxLength は、記録の一覧(list_records)で返すメモの長さの上限(文字数)。
-// メモは1件 1 万字まで書けるので、そのまま返すと一覧の応答が数十万字になり得る。
-// 一覧では先頭だけを返し、全文は get_record に任せる。
-const McpListMemoMaxLength = 500
+/*
+ * メモの切り方(上限の値と理由は entity/mcp_limit.go)。
+ *
+ * リポジトリは、メモを「上限 + 1 文字」までしか読まない。ここでは上限を超えていれば上限に切り、
+ * 切ったことを memo_truncated で知らせる。加えて、1回の応答に入れるメモの合計が目安
+ * (entity.McpMemoBudget)に達したら、残りのメモは先頭だけにする(mcpMemoBudget)。
+ */
+
+// mcpMemoBudget は、1回の応答に入れたメモの合計を数える。
+type mcpMemoBudget struct {
+	// remaining は、目安までの残り(文字数)。
+	remaining int
+}
+
+func newMcpMemoBudget() *mcpMemoBudget {
+	return &mcpMemoBudget{remaining: entity.McpMemoBudget}
+}
+
+// take は memo を maxLength 文字までに切って返す。メモの合計が目安に達していれば、さらに
+// entity.McpOverBudgetMemoMaxLength 文字までに切る。2つ目の戻り値は、切ったかどうか。
+func (b *mcpMemoBudget) take(memo string, maxLength int) (string, bool) {
+	memo, truncated := truncateMcpMemo(memo, maxLength)
+
+	length := utf8.RuneCountInString(memo)
+	if length > b.remaining && length > entity.McpOverBudgetMemoMaxLength {
+		memo, _ = truncateMcpMemo(memo, entity.McpOverBudgetMemoMaxLength)
+		length = entity.McpOverBudgetMemoMaxLength
+		truncated = true
+	}
+
+	b.remaining = max(b.remaining-length, 0)
+
+	return memo, truncated
+}
+
+// limitMcpMatchMemos は、対戦のメモとゲームのメモを上限までに切る。
+// どれかを切ったら、対戦の memo_truncated を立てる。
+func limitMcpMatchMemos(match *dto.McpMatch, budget *mcpMemoBudget) {
+	match.Memo, match.MemoTruncated = budget.take(match.Memo, entity.McpMatchMemoMaxLength)
+
+	for _, game := range match.Games {
+		var truncated bool
+		game.Memo, truncated = budget.take(game.Memo, entity.McpMatchMemoMaxLength)
+		match.MemoTruncated = match.MemoTruncated || truncated
+	}
+}
 
 func newMcpRecord(record *entity.McpRecord) *dto.McpRecord {
 	res := &dto.McpRecord{
@@ -68,7 +110,7 @@ func NewMcpListRecordsOutput(
 
 	for _, record := range records {
 		res := newMcpRecord(record)
-		res.Memo, res.MemoTruncated = truncateMcpMemo(res.Memo, McpListMemoMaxLength)
+		res.Memo, res.MemoTruncated = truncateMcpMemo(res.Memo, entity.McpRecordListMemoMaxLength)
 		ret = append(ret, res)
 	}
 
@@ -147,26 +189,28 @@ func newMcpMatch(match *entity.Match, order int, pokemonSpriteNames map[string]s
 func NewMcpGetRecordOutput(
 	detail *entity.McpRecordDetail,
 ) *dto.McpGetRecordOutput {
+	budget := newMcpMemoBudget()
+
+	record := newMcpRecord(detail.Record)
+	record.Memo, record.MemoTruncated = budget.take(record.Memo, entity.McpRecordMemoMaxLength)
+
 	matches := []*dto.McpMatch{}
 
 	// 並び順は取得した順(リポジトリが position 順に返す)をそのまま 1 始まりの番号にする。
 	// position の値そのものは並べ替えの内部表現で、欠番があり得るため外へ出さない。
+	// 対戦が上限(entity.McpRecordMatchesMaxCount)を超える記録では、1戦目から上限までが入っている。
 	for i, match := range detail.Matches {
-		matches = append(matches, newMcpMatch(match, i+1, detail.PokemonSpriteNames))
+		res := newMcpMatch(match, i+1, detail.PokemonSpriteNames)
+		limitMcpMatchMemos(res, budget)
+		matches = append(matches, res)
 	}
 
 	return &dto.McpGetRecordOutput{
-		McpRecord: *newMcpRecord(detail.Record),
-		Matches:   matches,
+		McpRecord:        *record,
+		Matches:          matches,
+		MatchesTruncated: detail.MatchesTruncated,
 	}
 }
-
-// McpMatchListMemoMaxLength は、対戦の検索(list_matches)で返すメモ1件の長さの上限(文字数)。
-//
-// 対戦の検索はメモを読むためのものなので、ふつうの長さのメモは切らない(本番の 2026-12-11 時点で、
-// 対戦のメモはいちばん長いもので 1,312 文字)。メモは1件1万字まで書けるので、最大 100 件を返す
-// 一覧で応答が際限なく大きくならないための歯止めとして置く。全文は get_record が返す。
-const McpMatchListMemoMaxLength = 2000
 
 // NewMcpListMatchesOutput は list_matches の結果を作る。
 // nextCursor は続きの位置を文字列にしたもの(続きが無ければ空文字)。
@@ -174,6 +218,7 @@ func NewMcpListMatchesOutput(
 	list *entity.McpMatchList,
 	nextCursor string,
 ) *dto.McpListMatchesOutput {
+	budget := newMcpMemoBudget()
 	ret := []*dto.McpMatchItem{}
 
 	for _, hit := range list.Hits {
@@ -188,12 +233,9 @@ func NewMcpListMatchesOutput(
 			McpMatch:          *newMcpMatch(hit.Match, hit.Order, list.PokemonSpriteNames),
 		}
 
-		item.Memo, item.MemoTruncated = truncateMcpMemo(item.Memo, McpMatchListMemoMaxLength)
-		for _, game := range item.Games {
-			var truncated bool
-			game.Memo, truncated = truncateMcpMemo(game.Memo, McpMatchListMemoMaxLength)
-			item.MemoTruncated = item.MemoTruncated || truncated
-		}
+		// 対戦の検索はメモを読むためのものなので、ふつうの長さのメモは切らない
+		// (本番の 2026-12-11 時点で、対戦のメモはいちばん長いもので 1,312 文字)。
+		limitMcpMatchMemos(&item.McpMatch, budget)
 
 		ret = append(ret, item)
 	}
@@ -285,6 +327,7 @@ func NewMcpListDecksOutput(
 func NewMcpGetDeckOutput(
 	detail *entity.McpDeckDetail,
 ) *dto.McpGetDeckOutput {
+	budget := newMcpMemoBudget()
 	versions := []*dto.McpDeckVersion{}
 
 	for _, version := range detail.Versions {
@@ -293,8 +336,8 @@ func NewMcpGetDeckOutput(
 			DeckCode:  version.DeckCode,
 			Pokemon:   mcpNamesOrEmpty(version.PokemonNames),
 			Tags:      mcpNamesOrEmpty(version.Tags),
-			Memo:      version.Memo,
 		}
+		res.Memo, res.MemoTruncated = budget.take(version.Memo, entity.McpDeckVersionMemoMaxLength)
 
 		// 対戦の無いバージョンの成績は、すべて 0 のまま返す。
 		if usage := version.Usage; usage != nil {

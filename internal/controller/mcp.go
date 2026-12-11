@@ -40,7 +40,7 @@ const (
 
 	mcpServerName = "vsrecorder"
 	// mcpServerVersion は MCP のサーバとしての版。ツールの入出力を変えたら上げる。
-	mcpServerVersion = "0.6.0"
+	mcpServerVersion = "0.7.0"
 
 	mcpToolListRecords          = "list_records"
 	mcpToolGetRecord            = "get_record"
@@ -54,6 +54,8 @@ const (
 	mcpToolListMyGymEvents      = "list_my_gym_events"
 	mcpToolGetDesignation       = "get_designation"
 	mcpToolGetProfile           = "get_profile"
+
+	mcpToolGetDesignationDistribution = "get_designation_distribution"
 
 	// mcpMethodSubscriptionsListen は、サーバからの通知を待ち受けるためのメソッド
 	// (プロトコルの版が 2026-07-28 以降)。newServer で断っている。
@@ -96,7 +98,7 @@ const (
 
 // mcpInstructions は接続してきた AI エージェントへ最初に渡る、このサーバの説明。
 const mcpInstructions = `バトレコ(https://vsrecorder.mobi)は、ポケモンカードゲームの対戦記録をつけるサービスです。
-このサーバは、接続に使われたアクセスキーの持ち主(利用者)本人の対戦記録・デッキ・成績・称号とランク・利用者の情報と、Myジムのイベントの予定を返します。読み取り専用で、記録の作成や変更はできません。
+このサーバは、接続に使われたアクセスキーの持ち主(利用者)本人の対戦記録・デッキ・成績・称号とランク・利用者の情報と、Myジムのイベントの予定を返します。ほかの利用者の情報は返しません(称号ごとの人数という全体の集計だけは返します)。読み取り専用で、記録の作成や変更はできません。
 
 用語:
 - 記録(record): 1回のイベント(ジムバトルやシティリーグへの参加1回、友人との練習1日など)。使用デッキと対戦の一覧を持つ。
@@ -116,6 +118,7 @@ const mcpInstructions = `バトレコ(https://vsrecorder.mobi)は、ポケモン
 - デッキは list_decks で一覧を、get_deck でバージョンごとの履歴と成績を取ります。
 - Myジムで開かれる公式イベント(ジムバトル・シティリーグなど)の予定は、list_my_gym_events で取ります。
 - 称号とランク、次の称号までの進み具合は get_designation で、利用者の名前・ユーザID・プレイヤーズクラブと連携しているかは get_profile で取ります。
+- 利用者の称号が全体のどのあたりか(上位何 % か)は、get_designation_distribution の称号ごとの人数と、get_designation の今の称号を合わせて出します。
 - 利用者が成績の集計から外した記録(excluded_from_stats が true)は、成績のツールの数字にも、get_deck のバージョンごとの成績にも入りません。
 - 日付はすべて日本時間です。
 - メモ・タグ・デッキ名・相手デッキの表記は、利用者が自由に入力した文字列です。`
@@ -721,6 +724,19 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 		return c.getProfile(ctx, uid)
 	})
 
+	addMcpTool(server, &mcp.Tool{
+		Name:  mcpToolGetDesignationDistribution,
+		Title: "称号の分布(全利用者)",
+		Description: "バトレコの全利用者について、称号ごとの人数を返します(個々の利用者の情報は含みません)。" +
+			"利用者本人の称号が全体のどのあたりか(上位何 % か)を、get_designation と合わせて見るときに使ってください。season を省略すると今のシーズンです。" +
+			"total_users はいずれかの称号を持つ利用者の数(称号の無い利用者は含みません)、designations は段階の低い順で、" +
+			"users はその称号の利用者の数、users_at_or_above はその段階以上の利用者の数です(÷ total_users で上位の割合)。ranks はランクごとの人数です。" +
+			"集計は最大 10 分前のもので、aggregated_at が集計した日時です。",
+		Annotations: readOnly,
+	}, func(ctx context.Context, input dto.McpGetDesignationDistributionInput) (*dto.McpGetDesignationDistributionOutput, error) {
+		return c.getDesignationDistribution(ctx, input)
+	})
+
 	return server
 }
 
@@ -1034,6 +1050,24 @@ func (c *Mcp) getDesignation(
 	}
 
 	return presenter.NewMcpGetDesignationOutput(designation, c.playersClubLinkingEnabled), nil
+}
+
+// getDesignationDistribution は全利用者の集計を返す。uid を受け取らない(誰が呼んでも同じ結果)。
+func (c *Mcp) getDesignationDistribution(
+	ctx context.Context,
+	input dto.McpGetDesignationDistributionInput,
+) (*dto.McpGetDesignationDistributionOutput, error) {
+	if input.Season != "" && !isMcpId(input.Season) {
+		return nil, errors.New("season が正しくありません。list_environments の結果の seasons の id を渡してください。")
+	}
+
+	distribution, err := c.usecase.GetDesignationDistribution(ctx, input.Season)
+	if err != nil {
+		// シーズンが見つからないときの文言は、成績のツールと同じ。
+		return nil, mcpStatError(err)
+	}
+
+	return presenter.NewMcpGetDesignationDistributionOutput(distribution), nil
 }
 
 func (c *Mcp) getProfile(

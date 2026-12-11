@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
@@ -32,6 +33,14 @@ const (
 	// 小さいので多めに返す(本番の 2026-12-11 時点で、対戦がいちばん多い利用者でも 461 件)。
 	McpMatchesDefaultLimit = 30
 	McpMatchesMaxLimit     = 100
+
+	// McpDesignationDistributionTTL は、称号の分布(全利用者の集計)の結果を使い回す時間。
+	//
+	// 分布は全利用者の記録を数える集計を 7 本流す(本番で 2026-12-11 に測ると 1 回 0.13〜0.19 秒、
+	// DB のキャッシュが冷えていると約 1.1 秒。ほかのツールは中央値 0.009 秒)。結果は誰が呼んでも
+	// 同じで、数分で大きく変わるものでもないので、シーズンごとに結果を持っておき、集計を
+	// 10 分に 1 回までにする。
+	McpDesignationDistributionTTL = 10 * time.Minute
 )
 
 /*
@@ -143,6 +152,44 @@ type McpInterface interface {
 		ctx context.Context,
 		userId string,
 	) (*McpProfile, error)
+
+	// GetDesignationDistribution は、season(空文字なら今のシーズン)の称号ごとの利用者の数を返す。
+	// 全利用者の集計で、利用者によらない(このインターフェースで唯一、userId を取らない集計)。
+	// 画面の「称号ランク一覧」と同じ集計(Designation.GetRankStats)で、結果は
+	// McpDesignationDistributionTTL の間、使い回す。
+	// 指定されたシーズンが無ければ apperror.ErrSeasonNotFound を返す。
+	GetDesignationDistribution(
+		ctx context.Context,
+		season string,
+	) (*McpDesignationDistribution, error)
+}
+
+// McpDesignationDistribution は、1シーズンの称号ごとの利用者の数。
+// 使い回すので、受け取った側は書き換えないこと。
+type McpDesignationDistribution struct {
+	// Season は集計したシーズンの識別子(例: "2027")。
+	Season string
+	// AggregatedAt は集計した時刻。
+	AggregatedAt time.Time
+	// TotalUsers は、そのシーズンにいずれかの称号を持つ利用者の数(称号の無い利用者は含まない)。
+	TotalUsers int
+	// Tiers は称号の段階の低い順。
+	Tiers []*McpDesignationDistributionTier
+}
+
+// McpDesignationDistributionTier は、称号1つと、それが今の称号である利用者の数。
+type McpDesignationDistributionTier struct {
+	Designation *entity.Designation
+	UserCount   int
+}
+
+// mcpDesignationDistributionEntry は、称号の分布の、1シーズンぶんの持ち置き。
+// ready が閉じるまでは集計中で、閉じたあと distribution か err が入っている。
+type mcpDesignationDistributionEntry struct {
+	ready        chan struct{}
+	distribution *McpDesignationDistribution
+	err          error
+	expiresAt    time.Time
 }
 
 // McpDesignation は利用者の称号とランク(1シーズン分)。
@@ -180,6 +227,10 @@ type Mcp struct {
 	designationUsecase                 DesignationInterface
 	userRepository                     repository.UserInterface
 	userPlayerRepository               repository.UserPlayerInterface
+
+	// 称号の分布の持ち置き(シーズンの識別子ごと)。プロセスに1つで、再起動で消える。
+	designationDistributionMu sync.Mutex
+	designationDistributions  map[string]*mcpDesignationDistributionEntry
 }
 
 func NewMcp(
@@ -217,6 +268,7 @@ func NewMcp(
 		designationUsecase:                 designationUsecase,
 		userRepository:                     userRepository,
 		userPlayerRepository:               userPlayerRepository,
+		designationDistributions:           map[string]*mcpDesignationDistributionEntry{},
 	}
 }
 
@@ -925,4 +977,118 @@ func (u *Mcp) isPlayersClubLinked(ctx context.Context, userId string) (bool, err
 	}
 
 	return true, nil
+}
+
+func (u *Mcp) GetDesignationDistribution(
+	ctx context.Context,
+	season string,
+) (*McpDesignationDistribution, error) {
+	// 持ち置きはシーズンの識別子ごとなので、指定が無ければ今のシーズンを先に決める
+	// (シーズンの変わり目に、前のシーズンの結果を返し続けないため)。
+	if season == "" {
+		current, err := CurrentSeasonLabel(ctx, u.championshipSeriesRepository, timeNow().Local())
+		if err != nil {
+			logError(ctx, err)
+			return nil, err
+		}
+
+		season = current
+	}
+
+	u.designationDistributionMu.Lock()
+	entry := u.designationDistributions[season]
+	if entry != nil {
+		select {
+		case <-entry.ready:
+			// 集計済み。期限が切れていたら捨てて、下で集計し直す。
+			if !timeNow().Before(entry.expiresAt) {
+				entry = nil
+			}
+		default:
+			// ほかの呼び出しが集計中。同じ集計を重ねて流さず、終わるのを待つ。
+		}
+	}
+
+	if entry != nil {
+		u.designationDistributionMu.Unlock()
+
+		select {
+		case <-entry.ready:
+			return entry.distribution, entry.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	entry = &mcpDesignationDistributionEntry{ready: make(chan struct{})}
+	u.designationDistributions[season] = entry
+	u.designationDistributionMu.Unlock()
+
+	// 集計の途中でパニックしても、待っている呼び出しを起こし、集計中のまま残さない
+	// (残ると、そのシーズンの分布がプロセスの再起動まで取れなくなる)。
+	entry.err = errMcpDesignationDistributionAborted
+	defer func() {
+		if entry.err != nil {
+			// 失敗(無いシーズン・DB のエラー)は持ち置かない。待っていた呼び出しには同じ失敗を返し、
+			// 次の呼び出しで集計し直す。無いシーズンの識別子で表が膨らむことも無い。
+			u.designationDistributionMu.Lock()
+			if u.designationDistributions[season] == entry {
+				delete(u.designationDistributions, season)
+			}
+			u.designationDistributionMu.Unlock()
+		}
+
+		close(entry.ready)
+	}()
+
+	distribution, err := u.aggregateDesignationDistribution(ctx, season)
+	entry.expiresAt = timeNow().Add(McpDesignationDistributionTTL)
+	entry.distribution, entry.err = distribution, err
+
+	return distribution, err
+}
+
+// errMcpDesignationDistributionAborted は、称号の分布の集計が終わらずに打ち切られたときに、
+// 同じ集計を待っていた呼び出しへ返すエラー。
+var errMcpDesignationDistributionAborted = errors.New("designation distribution aggregation aborted")
+
+// aggregateDesignationDistribution は、season の称号の分布を集計する(持ち置きを使わない)。
+func (u *Mcp) aggregateDesignationDistribution(
+	ctx context.Context,
+	season string,
+) (*McpDesignationDistribution, error) {
+	stats, err := u.designationUsecase.GetRankStats(ctx, season)
+	if err != nil {
+		// GetRankStats が「見つからない」を返すのは、シーズンが championship_series に無いときだけ。
+		if errors.Is(err, apperror.ErrRecordNotFound) {
+			return nil, apperror.ErrSeasonNotFound
+		}
+
+		logError(ctx, err)
+		return nil, err
+	}
+
+	// 集計の結果には段階の番号しか無いので、称号の名前を引いて付ける。
+	definitions, err := u.designationUsecase.GetAllDefinitions(ctx)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	counts := make(map[int]int, len(stats.Tiers))
+	for _, tier := range stats.Tiers {
+		counts[tier.Tier] = tier.UserCount
+	}
+
+	tiers := make([]*McpDesignationDistributionTier, 0, len(definitions))
+	for _, def := range definitions {
+		tiers = append(tiers, &McpDesignationDistributionTier{Designation: def, UserCount: counts[def.Tier]})
+	}
+
+	return &McpDesignationDistribution{
+		Season:       season,
+		AggregatedAt: timeNow(),
+		TotalUsers:   stats.TotalUsers,
+		Tiers:        tiers,
+	}, nil
 }

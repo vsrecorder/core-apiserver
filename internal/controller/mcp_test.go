@@ -1116,7 +1116,7 @@ func TestMcpController(t *testing.T) {
 	})
 
 	t.Run("tools/list", func(t *testing.T) {
-		t.Run("正常系_読み取りのツール12本だけを返し引数に利用者を指す項目が無い", func(t *testing.T) {
+		t.Run("正常系_読み取りのツール13本だけを返し引数に利用者を指す項目が無い", func(t *testing.T) {
 			r, _ := setup4TestMcpController(t, true)
 
 			res := decodeMcpResponse(t, doMcp(t, r, "POST", mcpRequestBody(t, "tools/list", nil), testMcpToken))
@@ -1167,7 +1167,7 @@ func TestMcpController(t *testing.T) {
 
 			// ツールを足したら、ここと ADR の D4 を揃えること。
 			// 誰のデータを読むかはアクセスキーだけで決まり、引数では指定できない。
-			require.Len(t, result.Tools, 12)
+			require.Len(t, result.Tools, 13)
 			require.ElementsMatch(t, []string{"from", "to", "deck_id", "event_type", "limit", "cursor"}, properties[mcpToolListRecords])
 			require.ElementsMatch(t, []string{"record_id"}, properties[mcpToolGetRecord])
 			require.ElementsMatch(t, []string{
@@ -1184,9 +1184,10 @@ func TestMcpController(t *testing.T) {
 			require.ElementsMatch(t, []string{"from", "to"}, properties[mcpToolListMyGymEvents])
 			require.ElementsMatch(t, []string{"season"}, properties[mcpToolGetDesignation])
 			require.Empty(t, properties[mcpToolGetProfile])
+			require.ElementsMatch(t, []string{"season"}, properties[mcpToolGetDesignationDistribution])
 
 			// 定義の大きさ。AI エージェントは会話のたびに(Muse はコネクタを作るときに)これを読む。
-			// 出力のスキーマを載せていた頃は 38KB あった(ツール 9 本)。いまはツール 12 本で 22KB 台。
+			// 出力のスキーマを載せていた頃は 38KB あった(ツール 9 本)。いまはツール 13 本で 23KB 台。
 			// 説明を足すときは、ここが落ちない範囲で。
 			require.Less(t, len(res.Result), 24*1024, "tools/list の応答が大きすぎる")
 			t.Logf("tools/list の応答: %d バイト", len(res.Result))
@@ -3108,6 +3109,90 @@ func TestMcpControllerDesignationAndProfile(t *testing.T) {
 			mockUsecase.EXPECT().GetProfile(gomock.Any(), testMcpUID).Return(nil, errors.New("pq: connection refused"))
 
 			isError, text, _ := callMcpTool(t, r, testMcpToken, "get_profile", nil)
+
+			require.True(t, isError)
+			require.Equal(t, mcpInternalErrorMessage, text)
+		})
+	})
+}
+
+func TestMcpControllerDesignationDistribution(t *testing.T) {
+	distribution := func(season string) *usecase.McpDesignationDistribution {
+		return &usecase.McpDesignationDistribution{
+			Season:       season,
+			AggregatedAt: time.Date(2026, 12, 11, 15, 4, 5, 0, time.Local),
+			TotalUsers:   12,
+			Tiers: []*usecase.McpDesignationDistributionTier{
+				{Designation: &entity.Designation{ID: "01KGDESIGNATION00000000001", Tier: 1, Code: "beginner", Emoji: "🌱", Name: "駆け出し", CriteriaType: usecase.DesignationCriteriaTypeRecord}, UserCount: 7},
+				{Designation: &entity.Designation{ID: "01KGDESIGNATION00000000002", Tier: 2, Code: "novice", Emoji: "🔰", Name: "見習い", CriteriaType: usecase.DesignationCriteriaTypeRecord}, UserCount: 4},
+				{Designation: &entity.Designation{ID: "01KGDESIGNATION00000000003", Tier: 3, Code: "independent", Emoji: "👍", Name: "一人前", CriteriaType: usecase.DesignationCriteriaTypeOfficialLeagueRecord}, UserCount: 1},
+			},
+		}
+	}
+
+	t.Run("get_designation_distribution", func(t *testing.T) {
+		t.Run("正常系_称号ごとの人数とその段階以上の人数とランクごとの人数を返す", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			// 全利用者の集計なので、利用者(uid)は渡さない
+			mockUsecase.EXPECT().GetDesignationDistribution(gomock.Any(), "").Return(distribution("2027"), nil)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "get_designation_distribution", nil)
+
+			require.False(t, isError, text)
+			require.JSONEq(t, `{
+				"season": "2027",
+				"aggregated_at": "`+time.Date(2026, 12, 11, 15, 4, 5, 0, time.Local).Format(time.RFC3339)+`",
+				"total_users": 12,
+				"designations": [
+					{"tier": 1, "emoji": "🌱", "name": "駆け出し", "rank": "モンスターボール級", "users": 7, "users_at_or_above": 12},
+					{"tier": 2, "emoji": "🔰", "name": "見習い", "rank": "モンスターボール級", "users": 4, "users_at_or_above": 5},
+					{"tier": 3, "emoji": "👍", "name": "一人前", "rank": "スーパーボール級", "users": 1, "users_at_or_above": 1}
+				],
+				"ranks": [
+					{"rank": "モンスターボール級", "users": 11},
+					{"rank": "スーパーボール級", "users": 1}
+				]
+			}`, string(structured))
+		})
+
+		t.Run("正常系_シーズンを指定するとそのまま渡しどのアクセスキーでも同じ集計を引く", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().GetDesignationDistribution(gomock.Any(), "2026").Return(distribution("2026"), nil).Times(2)
+
+			isError, text, mine := callMcpTool(t, r, testMcpToken, "get_designation_distribution", map[string]any{"season": "2026"})
+			require.False(t, isError, text)
+
+			isError, text, others := callMcpTool(t, r, testMcpOtherToken, "get_designation_distribution", map[string]any{"season": "2026"})
+			require.False(t, isError, text)
+			require.JSONEq(t, string(mine), string(others))
+		})
+
+		t.Run("異常系_シーズンの形が正しくなければ読みに行かずに直し方を返す", func(t *testing.T) {
+			for _, season := range []string{"2026;drop", "20 26", strings.Repeat("9", 200)} {
+				r, _ := setup4TestMcpController(t, true)
+
+				isError, text, _ := callMcpTool(t, r, testMcpToken, "get_designation_distribution", map[string]any{"season": season})
+
+				require.True(t, isError, season)
+				require.Contains(t, text, "list_environments", season)
+			}
+		})
+
+		t.Run("異常系_シーズンが無ければ直し方を返し内部のエラーは原因を出さない", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+			mockUsecase.EXPECT().GetDesignationDistribution(gomock.Any(), "1999").Return(nil, apperror.ErrSeasonNotFound)
+
+			isError, text, _ := callMcpTool(t, r, testMcpToken, "get_designation_distribution", map[string]any{"season": "1999"})
+
+			require.True(t, isError)
+			require.Contains(t, text, "指定したシーズンが見つかりません")
+
+			r, mockUsecase = setup4TestMcpController(t, true)
+			mockUsecase.EXPECT().GetDesignationDistribution(gomock.Any(), "").Return(nil, errors.New("pq: connection refused"))
+
+			isError, text, _ = callMcpTool(t, r, testMcpToken, "get_designation_distribution", nil)
 
 			require.True(t, isError)
 			require.Equal(t, mcpInternalErrorMessage, text)

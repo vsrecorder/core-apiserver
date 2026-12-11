@@ -379,6 +379,11 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   保存時に検証しているが、それ以前のデータが他人のものを指していても出さないための絞り込みで、
   「保存時に見ているから要らない」と外さない。外へ出す項目は `dto/mcp.go` に書いたものだけで、
   足すときは ADR の D5（返さない項目）に当たらないかを確かめる。
+- **MCP で本人以外のデータにもとづく結果を返すのは、称号ごとの人数（`get_designation_distribution`）だけ。**
+  返すのは全利用者の人数の集計で、個々の利用者は分からない（認証なしの `GET /designations/stats` と同じ数字）。
+  全利用者を数える重い集計なので、結果をシーズンごとに 10 分使い回す（`usecase/mcp.go` の
+  `GetDesignationDistribution`。集計中の重ねての呼び出しは終わるのを待たせ、失敗は持ち置かない）。
+  全体の集計をほかにも足すときは、同じく個人が分からない形にし、使い回しを付ける。
 - **MCP の称号とランク（`get_designation`）は、画面と同じ usecase（`Designation.GetByUserId`）を呼ぶ。**
   判定を MCP 側へ写さない（条件を変えたときに画面と食い違う）。進み具合と案内は文にして返す
   （`presenter/mcp.go` の `mcpDesignationProgress`・`mcpDesignationNote`）ので、称号の条件の種類

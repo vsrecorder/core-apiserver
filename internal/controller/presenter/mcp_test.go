@@ -3,10 +3,12 @@ package presenter
 import (
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vsrecorder/core-apiserver/internal/controller/dto"
 	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 	"github.com/vsrecorder/core-apiserver/internal/usecase"
 )
@@ -527,4 +529,61 @@ func TestNewMcpGetProfileOutput(t *testing.T) {
 	require.Equal(t, "zor5SLfEfwfZ90yRVXzlxBEFARy2", got.UserId)
 	require.Equal(t, "テストトレーナー", got.Name)
 	require.True(t, got.PlayersClubLinked)
+}
+
+func TestNewMcpGetDesignationDistributionOutput(t *testing.T) {
+	counts := []int{94, 44, 102, 9, 2, 7, 2, 0, 0, 0}
+
+	tiers := []*usecase.McpDesignationDistributionTier{}
+	for i, def := range mcpDesignationDefinitions() {
+		tiers = append(tiers, &usecase.McpDesignationDistributionTier{Designation: def, UserCount: counts[i]})
+	}
+
+	distribution := &usecase.McpDesignationDistribution{
+		Season: "2027",
+		// 集計した時刻は日本時間(コンテナの TZ)で書く
+		AggregatedAt: time.Date(2026, 12, 11, 6, 30, 0, 0, time.UTC),
+		TotalUsers:   260,
+		Tiers:        tiers,
+	}
+
+	got := NewMcpGetDesignationDistributionOutput(distribution)
+
+	require.Equal(t, "2027", got.Season)
+	require.Equal(t, time.Date(2026, 12, 11, 6, 30, 0, 0, time.UTC).In(time.Local).Format(time.RFC3339), got.AggregatedAt)
+	require.Equal(t, 260, got.TotalUsers)
+	require.Len(t, got.Designations, 10)
+
+	require.Equal(t, 1, got.Designations[0].Tier)
+	require.Equal(t, "🌱", got.Designations[0].Emoji)
+	require.Equal(t, "駆け出し", got.Designations[0].Name)
+	require.Equal(t, "モンスターボール級", got.Designations[0].Rank)
+
+	users := []int{}
+	atOrAbove := []int{}
+	for _, tier := range got.Designations {
+		users = append(users, tier.Users)
+		atOrAbove = append(atOrAbove, tier.UsersAtOrAbove)
+	}
+	require.Equal(t, counts, users)
+	// その段階以上の人数。いちばん下の段階は、称号を持つ利用者の全員
+	require.Equal(t, []int{260, 166, 122, 20, 11, 9, 2, 0, 0, 0}, atOrAbove)
+
+	// ランクごとの人数は、段階を2つずつまとめたもの
+	require.Equal(t, []*dto.McpDesignationDistributionRank{
+		{Rank: "モンスターボール級", Users: 138},
+		{Rank: "スーパーボール級", Users: 111},
+		{Rank: "ハイパーボール級", Users: 9},
+		{Rank: "マスターボール級", Users: 2},
+		{Rank: "ウルトラボール級", Users: 0},
+	}, got.Ranks)
+
+	// 使い回される集計の結果を書き換えない
+	require.Equal(t, 94, distribution.Tiers[0].UserCount)
+	require.Equal(t, 260, distribution.TotalUsers)
+
+	// 称号の定義が無くても、空の配列で返す(null にしない)
+	empty := NewMcpGetDesignationDistributionOutput(&usecase.McpDesignationDistribution{Season: "2027"})
+	require.NotNil(t, empty.Designations)
+	require.NotNil(t, empty.Ranks)
 }

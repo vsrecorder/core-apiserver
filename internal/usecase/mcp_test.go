@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,13 +42,19 @@ type mcpUsecaseMocks struct {
 // mcpFakeDesignation は称号の usecase の代わり。mock_usecase はこのパッケージを import するので
 // ここでは使えない。getByUserId を入れていないテストで呼ばれたら失敗させる。
 type mcpFakeDesignation struct {
-	t           *testing.T
-	getByUserId func(userId string, season string) (*UserDesignationView, error)
+	t                 *testing.T
+	getByUserId       func(userId string, season string) (*UserDesignationView, error)
+	getRankStats      func(season string) (*DesignationRankStatsView, error)
+	getAllDefinitions func() ([]*entity.Designation, error)
 }
 
 func (f *mcpFakeDesignation) GetAllDefinitions(context.Context) ([]*entity.Designation, error) {
-	f.t.Fatal("GetAllDefinitions は MCP から呼ばない")
-	return nil, nil
+	if f.getAllDefinitions == nil {
+		f.t.Error("想定していない GetAllDefinitions の呼び出し")
+		return nil, errors.New("unexpected call")
+	}
+
+	return f.getAllDefinitions()
 }
 
 func (f *mcpFakeDesignation) GetByUserId(_ context.Context, userId string, season string) (*UserDesignationView, error) {
@@ -57,9 +65,14 @@ func (f *mcpFakeDesignation) GetByUserId(_ context.Context, userId string, seaso
 	return f.getByUserId(userId, season)
 }
 
-func (f *mcpFakeDesignation) GetRankStats(context.Context, string) (*DesignationRankStatsView, error) {
-	f.t.Fatal("GetRankStats は MCP から呼ばない")
-	return nil, nil
+func (f *mcpFakeDesignation) GetRankStats(_ context.Context, season string) (*DesignationRankStatsView, error) {
+	if f.getRankStats == nil {
+		// 別のゴルーチンから呼ばれることがあるので、Fatal ではなく Error にする
+		f.t.Error("想定していない GetRankStats の呼び出し")
+		return nil, errors.New("unexpected call")
+	}
+
+	return f.getRankStats(season)
 }
 
 func newMcpUsecase(t *testing.T) (McpInterface, *mcpUsecaseMocks) {
@@ -1356,5 +1369,232 @@ func TestMcpUsecase_DesignationAndProfile(t *testing.T) {
 		m.userPlayer.EXPECT().FindByUserId(gomock.Any(), uid).Return(nil, dbDown)
 		_, err = u.GetProfile(context.Background(), uid)
 		require.ErrorIs(t, err, dbDown)
+	})
+}
+
+func TestMcpUsecase_DesignationDistribution(t *testing.T) {
+	definitions := []*entity.Designation{
+		{Tier: 1, Emoji: "🌱", Name: "駆け出し"},
+		{Tier: 2, Emoji: "🔰", Name: "見習い"},
+		{Tier: 3, Emoji: "👍", Name: "一人前"},
+	}
+	stats := func(total int, counts ...int) *DesignationRankStatsView {
+		view := &DesignationRankStatsView{TotalUsers: total}
+		for i, count := range counts {
+			view.Tiers = append(view.Tiers, &DesignationTierStat{Tier: i + 1, UserCount: count})
+		}
+		return view
+	}
+	dbDown := errors.New("db down")
+
+	// 時計を止める(持ち置きの期限を確かめるため)
+	now := time.Date(2026, 12, 11, 15, 0, 0, 0, time.Local)
+	original := timeNow
+	timeNow = func() time.Time { return now }
+	t.Cleanup(func() { timeNow = original })
+
+	// setup は、集計(GetRankStats)が呼ばれた回数を数える usecase を作る
+	setup := func(t *testing.T) (McpInterface, *mcpUsecaseMocks, *atomic.Int32) {
+		u, m := newMcpUsecase(t)
+		calls := &atomic.Int32{}
+		m.designation.getRankStats = func(string) (*DesignationRankStatsView, error) {
+			calls.Add(1)
+			return stats(10, 5, 3, 2), nil
+		}
+		m.designation.getAllDefinitions = func() ([]*entity.Designation, error) { return definitions, nil }
+		return u, m, calls
+	}
+
+	t.Run("正常系_称号の名前を付けて返し期限のうちは集計し直さない", func(t *testing.T) {
+		now = time.Date(2026, 12, 11, 15, 0, 0, 0, time.Local)
+		u, m, calls := setup(t)
+
+		seasons := []string{}
+		m.designation.getRankStats = func(season string) (*DesignationRankStatsView, error) {
+			calls.Add(1)
+			seasons = append(seasons, season)
+			return stats(10, 5, 3, 2), nil
+		}
+
+		got, err := u.GetDesignationDistribution(context.Background(), "2027")
+
+		require.NoError(t, err)
+		require.Equal(t, "2027", got.Season)
+		require.Equal(t, now, got.AggregatedAt)
+		require.Equal(t, 10, got.TotalUsers)
+		require.Len(t, got.Tiers, 3)
+		require.Equal(t, "駆け出し", got.Tiers[0].Designation.Name)
+		require.Equal(t, 5, got.Tiers[0].UserCount)
+		require.Equal(t, "一人前", got.Tiers[2].Designation.Name)
+		require.Equal(t, 2, got.Tiers[2].UserCount)
+
+		// 期限の直前までは、同じ結果を使い回す
+		now = now.Add(McpDesignationDistributionTTL - time.Second)
+		again, err := u.GetDesignationDistribution(context.Background(), "2027")
+
+		require.NoError(t, err)
+		require.Same(t, got, again)
+		require.EqualValues(t, 1, calls.Load())
+
+		// 期限が来たら集計し直す
+		now = now.Add(time.Second)
+		fresh, err := u.GetDesignationDistribution(context.Background(), "2027")
+
+		require.NoError(t, err)
+		require.NotSame(t, got, fresh)
+		require.Equal(t, now, fresh.AggregatedAt)
+		require.EqualValues(t, 2, calls.Load())
+		require.Equal(t, []string{"2027", "2027"}, seasons)
+	})
+
+	t.Run("正常系_シーズンを省略すると今のシーズンで同じ持ち置きを使いシーズンごとに分けて持つ", func(t *testing.T) {
+		u, m, calls := setup(t)
+
+		// 今のシーズンは毎回確かめる(シーズンの変わり目に前のシーズンを返さないため)
+		m.championshipSeries.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(&entity.ChampionshipSeries{ID: "series_2027"}, nil).Times(2)
+
+		omitted, err := u.GetDesignationDistribution(context.Background(), "")
+		require.NoError(t, err)
+		require.Equal(t, "2027", omitted.Season)
+
+		named, err := u.GetDesignationDistribution(context.Background(), "2027")
+		require.NoError(t, err)
+		require.Same(t, omitted, named)
+
+		omitted, err = u.GetDesignationDistribution(context.Background(), "")
+		require.NoError(t, err)
+		require.Same(t, named, omitted)
+		require.EqualValues(t, 1, calls.Load())
+
+		// 別のシーズンは別に集計して持つ
+		previous, err := u.GetDesignationDistribution(context.Background(), "2026")
+		require.NoError(t, err)
+		require.Equal(t, "2026", previous.Season)
+		require.NotSame(t, named, previous)
+		require.EqualValues(t, 2, calls.Load())
+
+		_, err = u.GetDesignationDistribution(context.Background(), "2026")
+		require.NoError(t, err)
+		require.EqualValues(t, 2, calls.Load())
+	})
+
+	t.Run("正常系_同時に呼ばれても集計は1回で全員に同じ結果を返す", func(t *testing.T) {
+		u, m, calls := setup(t)
+
+		started := make(chan struct{})
+		release := make(chan struct{})
+		m.designation.getRankStats = func(string) (*DesignationRankStatsView, error) {
+			if calls.Add(1) == 1 {
+				close(started)
+			}
+			<-release
+			return stats(10, 5, 3, 2), nil
+		}
+
+		const callers = 8
+		results := make([]*McpDesignationDistribution, callers)
+		errs := make([]error, callers)
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[0], errs[0] = u.GetDesignationDistribution(context.Background(), "2027")
+		}()
+
+		// 1本目が集計を始めてから、残りを呼ぶ
+		<-started
+		for i := 1; i < callers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				results[i], errs[i] = u.GetDesignationDistribution(context.Background(), "2027")
+			}()
+		}
+
+		// 待っている呼び出しは、自分の期限が来たら待つのをやめる(集計は続く)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := u.GetDesignationDistribution(ctx, "2027")
+		require.ErrorIs(t, err, context.Canceled)
+
+		close(release)
+		wg.Wait()
+
+		require.EqualValues(t, 1, calls.Load())
+		for i := range callers {
+			require.NoError(t, errs[i], i)
+			require.Same(t, results[0], results[i], i)
+		}
+	})
+
+	t.Run("異常系_シーズンが無ければErrSeasonNotFoundを返し失敗は持ち置かない", func(t *testing.T) {
+		u, m, calls := setup(t)
+
+		m.designation.getRankStats = func(string) (*DesignationRankStatsView, error) {
+			calls.Add(1)
+			return nil, fmt.Errorf("find season: %w", apperror.ErrRecordNotFound)
+		}
+
+		for range 2 {
+			_, err := u.GetDesignationDistribution(context.Background(), "1999")
+			require.ErrorIs(t, err, apperror.ErrSeasonNotFound)
+		}
+		// 2回とも確かめに行く(失敗を持ち置くと、無いシーズンの数だけ表が膨らむ)
+		require.EqualValues(t, 2, calls.Load())
+		require.Empty(t, u.(*Mcp).designationDistributions)
+	})
+
+	t.Run("異常系_集計や称号の定義の取得エラーをそのまま返し次の呼び出しで集計し直す", func(t *testing.T) {
+		u, m, calls := setup(t)
+
+		m.designation.getRankStats = func(string) (*DesignationRankStatsView, error) {
+			if calls.Add(1) == 1 {
+				return nil, dbDown
+			}
+			return stats(10, 5, 3, 2), nil
+		}
+
+		_, err := u.GetDesignationDistribution(context.Background(), "2027")
+		require.ErrorIs(t, err, dbDown)
+		require.NotErrorIs(t, err, apperror.ErrSeasonNotFound)
+
+		got, err := u.GetDesignationDistribution(context.Background(), "2027")
+		require.NoError(t, err)
+		require.Equal(t, 10, got.TotalUsers)
+		require.EqualValues(t, 2, calls.Load())
+
+		// 称号の定義が引けないとき
+		u, m, _ = setup(t)
+		m.designation.getAllDefinitions = func() ([]*entity.Designation, error) { return nil, dbDown }
+		_, err = u.GetDesignationDistribution(context.Background(), "2027")
+		require.ErrorIs(t, err, dbDown)
+		require.Empty(t, u.(*Mcp).designationDistributions)
+
+		// 今のシーズンが引けないとき
+		u, m, calls = setup(t)
+		m.championshipSeries.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(nil, dbDown)
+		_, err = u.GetDesignationDistribution(context.Background(), "")
+		require.ErrorIs(t, err, dbDown)
+		require.Zero(t, calls.Load())
+	})
+
+	t.Run("異常系_集計の途中でパニックしても集計中のまま残さない", func(t *testing.T) {
+		u, m, calls := setup(t)
+
+		m.designation.getRankStats = func(string) (*DesignationRankStatsView, error) {
+			if calls.Add(1) == 1 {
+				panic("boom")
+			}
+			return stats(10, 5, 3, 2), nil
+		}
+
+		require.Panics(t, func() { _, _ = u.GetDesignationDistribution(context.Background(), "2027") })
+		require.Empty(t, u.(*Mcp).designationDistributions)
+
+		// 次の呼び出しは、待たされずに集計し直せる
+		got, err := u.GetDesignationDistribution(context.Background(), "2027")
+		require.NoError(t, err)
+		require.Equal(t, 10, got.TotalUsers)
 	})
 }

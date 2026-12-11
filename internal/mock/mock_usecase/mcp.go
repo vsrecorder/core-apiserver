@@ -88,6 +88,21 @@ func (mr *MockMcpInterfaceMockRecorder) GetDesignation(ctx, userId, season any) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDesignation", reflect.TypeOf((*MockMcpInterface)(nil).GetDesignation), ctx, userId, season)
 }
 
+// GetDesignationDistribution mocks base method.
+func (m *MockMcpInterface) GetDesignationDistribution(ctx context.Context, season string) (*usecase.McpDesignationDistribution, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetDesignationDistribution", ctx, season)
+	ret0, _ := ret[0].(*usecase.McpDesignationDistribution)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetDesignationDistribution indicates an expected call of GetDesignationDistribution.
+func (mr *MockMcpInterfaceMockRecorder) GetDesignationDistribution(ctx, season any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDesignationDistribution", reflect.TypeOf((*MockMcpInterface)(nil).GetDesignationDistribution), ctx, season)
+}
+
 // GetOpponentDeckStats mocks base method.
 func (m *MockMcpInterface) GetOpponentDeckStats(ctx context.Context, userId string, filter *entity.McpStatFilter, deckId string, limit int) (*entity.McpOpponentDeckStats, error) {
 	m.ctrl.T.Helper()

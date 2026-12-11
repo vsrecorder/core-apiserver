@@ -284,3 +284,41 @@ type McpListEnvironmentsOutput struct {
 	Environments []*McpPeriodOption `json:"environments" jsonschema:"環境(新しい拡張パックが出るごとに区切った期間)。新しい順。成績を environment_id で絞ると、開催日が期間の外でもその環境のカードで行われた大会の記録が入ることがあるので、list_records を from・to で絞った結果と数が合わないことがある"`
 	Seasons      []*McpPeriodOption `json:"seasons" jsonschema:"シーズン(チャンピオンシップシリーズの年度)。新しい順"`
 }
+
+// McpListMyGymEventsInput は list_my_gym_events の引数。
+type McpListMyGymEventsInput struct {
+	From string `json:"from,omitempty" jsonschema:"期間の始まり(YYYY-MM-DD、その日を含む)。省略すると今日"`
+	To   string `json:"to,omitempty" jsonschema:"期間の終わり(YYYY-MM-DD、その日を含む)。省略すると from から14日間。from から最大62日間"`
+}
+
+// McpMyGym はMyジムに登録した店舗。
+type McpMyGym struct {
+	ShopId     uint   `json:"shop_id"`
+	Name       string `json:"name"`
+	Prefecture string `json:"prefecture"`
+	Address    string `json:"address"`
+}
+
+// McpMyGymEvent はMyジムの店舗で開かれる公式イベント1つ。
+type McpMyGymEvent struct {
+	Date       string `json:"date"`
+	StartTime  string `json:"start_time,omitempty"`
+	EndTime    string `json:"end_time,omitempty"`
+	Title      string `json:"title"`
+	Category   string `json:"category"`
+	League     string `json:"league,omitempty"`
+	Regulation string `json:"regulation,omitempty"`
+	Capacity   uint   `json:"capacity,omitempty"`
+	ShopId     uint   `json:"shop_id"`
+	ShopName   string `json:"shop_name"`
+	URL        string `json:"url"`
+}
+
+// McpListMyGymEventsOutput は list_my_gym_events の結果。
+type McpListMyGymEventsOutput struct {
+	From            string           `json:"from"`
+	To              string           `json:"to"`
+	MyGyms          []*McpMyGym      `json:"my_gyms"`
+	Events          []*McpMyGymEvent `json:"events"`
+	EventsTruncated bool             `json:"events_truncated,omitempty"`
+}

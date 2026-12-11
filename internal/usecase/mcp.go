@@ -118,6 +118,16 @@ type McpInterface interface {
 	ListPeriods(
 		ctx context.Context,
 	) (*entity.McpPeriods, error)
+
+	// ListMyGymEvents は userId のMyジム(登録した順)と、その店舗で from〜to(両端を含む暦日)に
+	// 開かれる公式イベントを、開催日・開始時刻の順に返す。イベントは entity.McpMyGymEventsMaxCount 件まで。
+	// Myジムが無ければ、どちらも空で返す。期間の検証(前後と長さ)は呼び出し側が済ませる。
+	ListMyGymEvents(
+		ctx context.Context,
+		userId string,
+		from time.Time,
+		to time.Time,
+	) (*entity.McpMyGymEvents, error)
 }
 
 type Mcp struct {
@@ -132,6 +142,8 @@ type Mcp struct {
 	environmentRepository              repository.EnvironmentInterface
 	officialEventEnvironmentRepository repository.OfficialEventEnvironmentInterface
 	championshipSeriesRepository       repository.ChampionshipSeriesInterface
+	userGymRepository                  repository.UserGymInterface
+	officialEventRepository            repository.OfficialEventInterface
 }
 
 func NewMcp(
@@ -146,6 +158,8 @@ func NewMcp(
 	environmentRepository repository.EnvironmentInterface,
 	officialEventEnvironmentRepository repository.OfficialEventEnvironmentInterface,
 	championshipSeriesRepository repository.ChampionshipSeriesInterface,
+	userGymRepository repository.UserGymInterface,
+	officialEventRepository repository.OfficialEventInterface,
 ) McpInterface {
 	return &Mcp{
 		recordRepository:                   recordRepository,
@@ -159,6 +173,8 @@ func NewMcp(
 		environmentRepository:              environmentRepository,
 		officialEventEnvironmentRepository: officialEventEnvironmentRepository,
 		championshipSeriesRepository:       championshipSeriesRepository,
+		userGymRepository:                  userGymRepository,
+		officialEventRepository:            officialEventRepository,
 	}
 }
 
@@ -759,4 +775,42 @@ func mcpPokemonNames(spriteIds []string, names map[string]string) []string {
 	}
 
 	return ret
+}
+
+func (u *Mcp) ListMyGymEvents(
+	ctx context.Context,
+	userId string,
+	from time.Time,
+	to time.Time,
+) (*entity.McpMyGymEvents, error) {
+	// 画面のMyジムのパネル(UserGym.FindOfficialEvents)と同じ読み取り。店舗はリポジトリが
+	// user_id で絞り、イベントは本人のMyジムの店舗の ID だけで引く。
+	gyms, err := u.userGymRepository.FindByUserId(ctx, userId)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	if len(gyms) == 0 {
+		return &entity.McpMyGymEvents{Gyms: []*entity.UserGymView{}, Events: []*entity.OfficialEvent{}}, nil
+	}
+
+	shopIds := make([]uint, 0, len(gyms))
+	for _, gym := range gyms {
+		shopIds = append(shopIds, gym.Shop.ID)
+	}
+
+	// 店舗は5つまで・期間は 62 日までなので、全件を読んでから切っても数百件で済む。
+	events, err := u.officialEventRepository.FindByShopIds(ctx, shopIds, from, to)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	truncated := len(events) > entity.McpMyGymEventsMaxCount
+	if truncated {
+		events = events[:entity.McpMyGymEventsMaxCount]
+	}
+
+	return &entity.McpMyGymEvents{Gyms: gyms, Events: events, EventsTruncated: truncated}, nil
 }

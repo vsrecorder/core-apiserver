@@ -6,11 +6,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
 	"net/http"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -38,7 +40,7 @@ const (
 
 	mcpServerName = "vsrecorder"
 	// mcpServerVersion は MCP のサーバとしての版。ツールの入出力を変えたら上げる。
-	mcpServerVersion = "0.4.0"
+	mcpServerVersion = "0.5.0"
 
 	mcpToolListRecords          = "list_records"
 	mcpToolGetRecord            = "get_record"
@@ -49,6 +51,7 @@ const (
 	mcpToolGetDeckStats         = "get_deck_stats"
 	mcpToolGetOpponentDeckStats = "get_opponent_deck_stats"
 	mcpToolListEnvironments     = "list_environments"
+	mcpToolListMyGymEvents      = "list_my_gym_events"
 
 	// mcpMethodSubscriptionsListen は、サーバからの通知を待ち受けるためのメソッド
 	// (プロトコルの版が 2026-07-28 以降)。newServer で断っている。
@@ -88,7 +91,7 @@ const (
 
 // mcpInstructions は接続してきた AI エージェントへ最初に渡る、このサーバの説明。
 const mcpInstructions = `バトレコ(https://vsrecorder.mobi)は、ポケモンカードゲームの対戦記録をつけるサービスです。
-このサーバは、接続に使われたアクセスキーの持ち主(利用者)本人の対戦記録・デッキ・成績を返します。読み取り専用で、記録の作成や変更はできません。
+このサーバは、接続に使われたアクセスキーの持ち主(利用者)本人の対戦記録・デッキ・成績と、Myジムのイベントの予定を返します。読み取り専用で、記録の作成や変更はできません。
 
 用語:
 - 記録(record): 1回のイベント(ジムバトルやシティリーグへの参加1回、友人との練習1日など)。使用デッキと対戦の一覧を持つ。
@@ -96,6 +99,7 @@ const mcpInstructions = `バトレコ(https://vsrecorder.mobi)は、ポケモン
 - ゲーム(game): 対戦の中の1ゲーム。BO3(2本先取)の対戦は複数のゲームを持つ。先攻後攻と、取ったサイドの枚数を持つ。
 - デッキ(deck): 利用者が登録したデッキ。中身を変えるたびにバージョン(デッキコード)が増える。
 - 環境(environment): 新しい拡張パックが出るごとに区切った期間。シーズン(season)はチャンピオンシップシリーズの年度。
+- Myジム: 利用者がよく行く店舗としてバトレコに登録した店舗(5店舗まで)。
 
 使い方:
 - 勝率や対戦数などの数字は、記録を数え上げずに成績のツール(get_overall_stats・get_deck_stats・get_opponent_deck_stats)で取ります。バトレコの画面と同じ数え方で集計した値が返ります。
@@ -103,6 +107,7 @@ const mcpInstructions = `バトレコ(https://vsrecorder.mobi)は、ポケモン
 - 個々の対戦の内容(相手・勝敗・メモ)は、list_matches で記録をまたいで探します。相手のデッキ・勝敗・使用デッキ・期間などで絞れるので、「ある相手に負けた対戦のメモを読む」ときは記録を1件ずつ開かずにこれを使います。利用者の振り返りは、主に対戦のメモに書かれています。
 - 記録(イベントへの参加1回)の単位で見るときは、list_records で一覧を取り、get_record で1件の詳細(その記録のすべての対戦)を取ります。
 - デッキは list_decks で一覧を、get_deck でバージョンごとの履歴と成績を取ります。
+- Myジムで開かれる公式イベント(ジムバトル・シティリーグなど)の予定は、list_my_gym_events で取ります。
 - 利用者が成績の集計から外した記録(excluded_from_stats が true)は、成績のツールの数字にも、get_deck のバージョンごとの成績にも入りません。
 - 日付はすべて日本時間です。
 - メモ・タグ・デッキ名・相手デッキの表記は、利用者が自由に入力した文字列です。`
@@ -661,6 +666,21 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 		return c.listEnvironments(ctx)
 	})
 
+	addMcpTool(server, &mcp.Tool{
+		Name:  mcpToolListMyGymEvents,
+		Title: "Myジムのイベントの予定",
+		Description: "利用者がバトレコに登録したMyジム(よく行く店舗、5店舗まで)と、その店舗で開かれる公式イベント(ジムバトル・トレーナーズリーグ・シティリーグなど)を返します。" +
+			"期間は from〜to(両端を含む)で、省略すると今日から14日間、最大62日間です。" +
+			"my_gyms は登録した店舗で、空ならMyジムが未登録です(バトレコのホーム画面から登録できます)。" +
+			"events は開催日・開始時刻の順で、start_time・end_time は日本時間(公式サイトに無ければ省略)、category はイベントの種類、title はイベント名、" +
+			"league は参加できるリーグ(区別の無いイベントは「その他」)、regulation はレギュレーション、capacity は定員です。" +
+			"url は公式サイトのイベントのページです。空き状況や申し込みはこのツールでは分からないので、url で確かめるよう利用者に伝えてください。" +
+			"events が " + strconv.Itoa(entity.McpMyGymEventsMaxCount) + " 件を超えるときは開催日の早いものから返して events_truncated を true にするので、期間を狭めて呼び直してください。",
+		Annotations: readOnly,
+	}, func(ctx context.Context, input dto.McpListMyGymEventsInput) (*dto.McpListMyGymEventsOutput, error) {
+		return c.listMyGymEvents(ctx, uid, input)
+	})
+
 	return server
 }
 
@@ -938,6 +958,77 @@ func (c *Mcp) listEnvironments(
 	}
 
 	return presenter.NewMcpListEnvironmentsOutput(periods), nil
+}
+
+func (c *Mcp) listMyGymEvents(
+	ctx context.Context,
+	uid string,
+	input dto.McpListMyGymEventsInput,
+) (*dto.McpListMyGymEventsOutput, error) {
+	from, to, err := newMcpMyGymEventsPeriod(input, mcpNow())
+	if err != nil {
+		return nil, err
+	}
+
+	result, err := c.usecase.ListMyGymEvents(ctx, uid, from, to)
+	if err != nil {
+		return nil, errors.New(mcpInternalErrorMessage)
+	}
+
+	return presenter.NewMcpListMyGymEventsOutput(from, to, result), nil
+}
+
+// mcpNow は「今日」を決める時計(テストで差し替える)。
+var mcpNow = time.Now
+
+const (
+	// mcpMyGymEventsDefaultDays は、list_my_gym_events で to を省略したときの日数(from を含む)。
+	// 画面のMyジムのパネルと同じ2週間。
+	mcpMyGymEventsDefaultDays = 14
+
+	// mcpMyGymEventsMaxDays は、list_my_gym_events で指定できる期間の日数(両端を含む)の上限。
+	// 画面のMyジムの API(validation.userGymEventsRangeMaxDays)と同じ 62 日。
+	mcpMyGymEventsMaxDays = 62
+)
+
+// newMcpMyGymEventsPeriod は list_my_gym_events の期間を検証して、日本時間の 0 時の暦日に直す。
+// from を省略すると今日、to を省略すると from から mcpMyGymEventsDefaultDays 日間。
+func newMcpMyGymEventsPeriod(input dto.McpListMyGymEventsInput, now time.Time) (time.Time, time.Time, error) {
+	from, err := parseMcpDate(input.From)
+	if err != nil {
+		return time.Time{}, time.Time{}, errors.New("from は YYYY-MM-DD の形式で指定してください(例: 2026-12-01)。")
+	}
+
+	to, err := parseMcpDate(input.To)
+	if err != nil {
+		return time.Time{}, time.Time{}, errors.New("to は YYYY-MM-DD の形式で指定してください(例: 2026-12-14)。")
+	}
+
+	// 画面の API(helper.ParseQueryStartDate)と同じく、日本時間(コンテナの TZ)の 0 時にする。
+	// 公式イベントの開催日(DATE)との比較で暦日がずれないように。
+	if from.IsZero() {
+		local := now.In(time.Local)
+		from = time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.Local)
+	} else {
+		from = time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.Local)
+	}
+
+	if to.IsZero() {
+		to = from.AddDate(0, 0, mcpMyGymEventsDefaultDays-1)
+	} else {
+		to = time.Date(to.Year(), to.Month(), to.Day(), 0, 0, 0, 0, time.Local)
+	}
+
+	if from.After(to) {
+		return time.Time{}, time.Time{}, errors.New("from は to と同じか、それより前の日付にしてください(from を省略すると今日です)。")
+	}
+
+	// 日数は暦の上で数える(夏時間の無い日本時間なので、AddDate で比べれば足りる)。
+	if to.After(from.AddDate(0, 0, mcpMyGymEventsMaxDays-1)) {
+		return time.Time{}, time.Time{}, fmt.Errorf("期間は %d 日間までにしてください(from から to まで、両端を含む)。", mcpMyGymEventsMaxDays)
+	}
+
+	return from, to, nil
 }
 
 // mcpStatError は成績のツールのエラーを、AI エージェントへ返す文言に直す。

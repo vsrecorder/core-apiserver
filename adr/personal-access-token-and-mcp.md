@@ -121,7 +121,7 @@ CREATE INDEX idx_api_tokens_user_id ON api_tokens (user_id) WHERE revoked_at IS 
 
 **却下案: OAuth 2.1(MCP の標準の認可)。** Muse が API キー前提と報じられており合わない。認可サーバ・クライアントの動的登録・PKCE と作る量も多い。claude.ai や ChatGPT のコネクタは OAuth が前提なので、そちらに対応したくなったら同じエンドポイントに足す(「今後」を参照)。
 
-### D4. ツールは読み取り 9 本
+### D4. ツールは読み取り 10 本
 
 すべて `readOnlyHint: true` を付ける。応答は**ID ではなく名前に直して**返す(イベント名・デッキ名・レギュレーション名・相手デッキのポケモン名)。一覧は N+1 にならないようまとめて引く。
 
@@ -136,6 +136,7 @@ CREATE INDEX idx_api_tokens_user_id ON api_tokens (user_id) WHERE revoked_at IS 
 | `get_deck_stats` | 期間、`exclude_default_results` | 使用デッキ別の対戦の数・勝敗・勝率・使用率、先攻/後攻別のゲームの勝率 | `Mcp.GetDeckStats`(`DeckUsageStat.FindDeckUsageStat`、`McpDeck.FindNamesByIdsAndUserId`) |
 | `get_opponent_deck_stats` | 期間、`deck_id`、`exclude_default_results`、`limit`(既定 30・最大 100) | 相手デッキ別の対戦の数・勝敗・勝率・当たった割合(対戦の多い順)。相手デッキの種類の総数(`total_opponent_decks`) | `Mcp.GetOpponentDeckStats`(`OpponentDeckUsageStat.FindOpponentDeckUsageStat`) |
 | `list_environments` | なし | 環境とシーズンの一覧(ID・名前・期間・今のものか)。成績の期間に指定するため | `Mcp.ListPeriods`(`Environment.Find`・`FindByDate`、`ChampionshipSeries.Find`・`FindByDate`) |
+| `list_my_gym_events` | 期間(`from`・`to`。既定は今日から 14 日間、最大 62 日間) | Myジムに登録した店舗(登録した順。名前・都道府県・住所)と、その店舗で期間内に開かれる公式イベント(開催日・開始/終了時刻・イベント名・種類・リーグ・レギュレーション・定員・店舗・公式サイトのページ)。イベントは 200 件まで | `Mcp.ListMyGymEvents`(`UserGym.FindByUserId`・`OfficialEvent.FindByShopIds`) |
 
 - **成績の「期間」は `year_month`(`YYYY-MM`)・`week`(その週に含まれる日付。月曜始まり)・`season`(シーズンの ID)のどれか 1 つと、`environment_id` で絞る。何も指定しなければ全期間。**
   - `year_month`・`week`・`season` を同時に渡すと引数の誤りとして返す(既存の API は黙って優先順位で 1 つを選ぶが、AI には「どれが効いたか」が分からない)。`environment_id` は併用でき、重なった期間だけを数える。
@@ -151,6 +152,7 @@ CREATE INDEX idx_api_tokens_user_id ON api_tokens (user_id) WHERE revoked_at IS 
 - **`get_deck` のバージョンごとの成績は、全期間・不戦勝敗込み。** ポケモンを設定していないバージョンは、デッキのポケモンで表す。返すバージョンのどれにも当てはまらない成績(削除したバージョンで戦った対戦など)は `unassigned_matches` に数だけ出す。黙って落とすと、バージョンの合計がデッキ別の成績と合わない理由が AI に分からない。
 - **`get_deck_stats` のデッキ名は、集計の結果とは別に、本人の未削除のデッキから引き直す。** 集計のクエリが返す名前は持ち主を確かめていない。削除したデッキや、本人のものでないデッキ(D4 の記録と同じく、古いデータへの備え)は、成績の行は残して名前とポケモンを空にする(デッキを消しても、ポケモンの行は DB に残っている)。全期間のときだけ集計に混ざる「対戦が 0 件のデッキ」の行は落とす(期間を絞ったときと形を揃える)。
 - **`get_opponent_deck_stats` は対戦の多い順に `limit` 件までを返し、切る前の種類の数を `total_opponent_decks` に入れる。** 相手デッキは「表記とポケモンの組み合わせ」ごとに行が分かれるので、長く使っている利用者ほど行が増える。同じ表記が複数の行に分かれ得ることは、ツールの説明にも書いてある(画面と同じ分け方のままにし、足し合わせは AI に任せる)。
+- **`list_my_gym_events` は、Myジムの店舗で開かれる公式イベントを返す(2026-12-11、運営者の依頼で追加)。** 読み取りは画面のMyジムのパネル(`UserGym.FindOfficialEvents`)と同じリポジトリを使い、店舗は `user_id` で絞り、イベントは本人のMyジムの店舗の ID だけで引く。期間の既定(今日から 14 日間)はパネルと、上限(62 日)は画面の API(`validation.userGymEventsRangeMaxDays`)と揃えた。イベントは開催日の早い順に 200 件まで(`entity.McpMyGymEventsMaxCount`)で、超えたら `events_truncated` を立てる(イベントの多い店舗を 5 つ選ぶと、62 日で 500 件を超える)。店舗の電話番号・営業時間・サイトは返さない(予定を探すのに要らない)。イベント名は公式サイトの表記のまま(「【26/12】ポケモンカードジム　ジムバトル」など。画面は接頭辞を取り除いて見せている)。開始・終了時刻が 00:00 のものは、公式サイトに時刻が無いものとして省く(画面と同じ扱い)。開催日(DATE)は UTC の 0 時で届くので、タイムゾーンを変えずに日付の部分を使う。空き状況・申し込みの締め切りは DB に無いので返せない。`url` に公式サイト(プレイヤーズクラブ)のイベントのページを入れ、そこで確かめるよう説明に書いた。Myジムは本人が登録した情報で、店舗とイベントは公式サイトの公開情報なので、規約の文案(「対戦記録、デッキ、メモ等」)の範囲と見ている。
 - **メモには、1 件の長さと、1 回の応答に入れる合計の両方に上限を付ける**(値は `entity/mcp_limit.go`。2026-12-11 の 5 回目の精査で、`get_record`・`get_deck` のメモも切ることにした。下の「5 回目の精査」を参照)。メモは 1 件 1 万字まで書け、対戦・ゲーム・バージョンの数に上限は無い。`list_records` の記録のメモは先頭 500 文字(全文に近いものは `get_record` が返す)、`get_record` の記録のメモ・対戦とゲームのメモ(`list_matches` も同じ)・`get_deck` のバージョンのメモは先頭 2,000 文字。加えて、1 回の応答に入れたメモの合計が 6 万字に達したら、残りのメモは先頭 200 文字にする。切ったときは `memo_truncated: true` を付ける(対戦では、対戦のメモとゲームのメモのどれかを切ったとき)。**DB から読む時点で `LEFT(memo, 上限 + 1)` で切る**(1 文字多く読むのは、切ったかどうかを判定するため)。全文を読んでから切ると、読んだ分のメモリは使ってしまう。本番のメモは最長でも 1,312 字(2026-12-11)なので、ふつうの利用では切られない。
 - **`get_record` が返す対戦は 1 戦目から 100 件まで、`get_deck` が返すバージョンは新しい 100 件まで。** 超えたとき、`get_record` は `matches_truncated: true` を付ける(勝敗の集計 `result` は全対戦のまま)。`get_deck` で外れた古いバージョンの対戦は、`unassigned_matches` に数える(削除したバージョンと同じ扱い)。本番の最大は 26 対戦・45 バージョン(2026-12-11)。
 - **`list_matches` は、記録をまたいで対戦を探す(2026-12-11 に追加)。** 成績のツールで「どの相手に負けているか」は分かるが、その相手との対戦を読むには、記録の一覧の全件に `get_record` を 1 件ずつ呼ぶしかなかった。本番では、振り返りは対戦のメモにだけ書かれている(記録のメモ・ゲームのメモは 1 件も使われていない。「確認したこと」の本番の件数を参照)ので、対戦を直接引ける口が要る。

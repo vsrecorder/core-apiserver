@@ -626,6 +626,8 @@ func main() {
 			infrastructure.NewEnvironment(db),
 			infrastructure.NewOfficialEventEnvironment(db),
 			infrastructure.NewChampionshipSeries(db),
+			infrastructure.NewUserGym(db),
+			infrastructure.NewOfficialEvent(db),
 		),
 		mcpAccess,
 	).RegisterRoute(relativePath)

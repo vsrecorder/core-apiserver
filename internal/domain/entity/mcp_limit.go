@@ -43,4 +43,11 @@ const (
 
 	// McpOverBudgetMemoMaxLength は、メモの合計が McpMemoBudget に達したあとの、メモ1件の上限(文字数)。
 	McpOverBudgetMemoMaxLength = 200
+
+	// McpMyGymEventsMaxCount は list_my_gym_events が返すイベントの数(開催日の早い順から)。
+	//
+	// Myジムは1人5店舗まで(usecase.MaxUserGymsPerUser)で、期間は最大 62 日。イベントの多い店舗を
+	// 5つ選ぶと、62 日で 500 件を超える(作業機の開発用 DB、2026-12-11)。1件は 300 バイトほどなので、
+	// 全部を返すと AI の文脈を大きく使う。超えたら events_truncated を立て、期間を狭めてもらう。
+	McpMyGymEventsMaxCount = 200
 )

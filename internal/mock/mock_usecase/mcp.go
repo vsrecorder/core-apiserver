@@ -12,6 +12,7 @@ package mock_usecase
 import (
 	context "context"
 	reflect "reflect"
+	time "time"
 
 	entity "github.com/vsrecorder/core-apiserver/internal/domain/entity"
 	gomock "go.uber.org/mock/gomock"
@@ -146,6 +147,21 @@ func (m *MockMcpInterface) ListMatches(ctx context.Context, userId string, filte
 func (mr *MockMcpInterfaceMockRecorder) ListMatches(ctx, userId, filter any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListMatches", reflect.TypeOf((*MockMcpInterface)(nil).ListMatches), ctx, userId, filter)
+}
+
+// ListMyGymEvents mocks base method.
+func (m *MockMcpInterface) ListMyGymEvents(ctx context.Context, userId string, from, to time.Time) (*entity.McpMyGymEvents, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListMyGymEvents", ctx, userId, from, to)
+	ret0, _ := ret[0].(*entity.McpMyGymEvents)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListMyGymEvents indicates an expected call of ListMyGymEvents.
+func (mr *MockMcpInterfaceMockRecorder) ListMyGymEvents(ctx, userId, from, to any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListMyGymEvents", reflect.TypeOf((*MockMcpInterface)(nil).ListMyGymEvents), ctx, userId, from, to)
 }
 
 // ListPeriods mocks base method.

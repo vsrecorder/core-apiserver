@@ -30,6 +30,8 @@ type mcpUsecaseMocks struct {
 	environment              *mock_repository.MockEnvironmentInterface
 	officialEventEnvironment *mock_repository.MockOfficialEventEnvironmentInterface
 	championshipSeries       *mock_repository.MockChampionshipSeriesInterface
+	userGym                  *mock_repository.MockUserGymInterface
+	officialEvent            *mock_repository.MockOfficialEventInterface
 }
 
 func newMcpUsecase(t *testing.T) (McpInterface, *mcpUsecaseMocks) {
@@ -48,12 +50,15 @@ func newMcpUsecase(t *testing.T) (McpInterface, *mcpUsecaseMocks) {
 		environment:              mock_repository.NewMockEnvironmentInterface(mockCtrl),
 		officialEventEnvironment: mock_repository.NewMockOfficialEventEnvironmentInterface(mockCtrl),
 		championshipSeries:       mock_repository.NewMockChampionshipSeriesInterface(mockCtrl),
+		userGym:                  mock_repository.NewMockUserGymInterface(mockCtrl),
+		officialEvent:            mock_repository.NewMockOfficialEventInterface(mockCtrl),
 	}
 
 	return NewMcp(
 		m.record, m.deck, m.matchSearch, m.match, m.spriteName,
 		m.userStat, m.deckUsageStat, m.opponentDeckUsageStat,
 		m.environment, m.officialEventEnvironment, m.championshipSeries,
+		m.userGym, m.officialEvent,
 	), m
 }
 
@@ -1107,6 +1112,95 @@ func TestMcpUsecase_Matches(t *testing.T) {
 		m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, gomock.Any()).Return(mcpMatchHits(1), nil, nil)
 		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(nil, dbDown)
 		_, _, err = u.ListMatches(context.Background(), uid, &entity.McpMatchFilter{})
+		require.ErrorIs(t, err, dbDown)
+	})
+}
+
+func TestMcpUsecase_MyGymEvents(t *testing.T) {
+	const uid = "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+
+	from := time.Date(2026, 12, 11, 0, 0, 0, 0, time.Local)
+	to := time.Date(2026, 12, 24, 0, 0, 0, 0, time.Local)
+
+	gyms := []*entity.UserGymView{
+		{Shop: &entity.Shop{ID: 202, Name: "カードショップB"}},
+		{Shop: &entity.Shop{ID: 101, Name: "カードショップA"}},
+	}
+
+	events := func(n int) []*entity.OfficialEvent {
+		ret := make([]*entity.OfficialEvent, 0, n)
+		for i := range n {
+			ret = append(ret, &entity.OfficialEvent{ID: uint(900000 + i)})
+		}
+		return ret
+	}
+
+	t.Run("ListMyGymEvents_正常系_本人のMyジムの店舗だけでその期間のイベントを引く", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		// 店舗は uid を添えて引く(持ち主の絞り込みはリポジトリが受け持つ)
+		m.userGym.EXPECT().FindByUserId(gomock.Any(), uid).Return(gyms, nil)
+		// イベントは、Myジムの店舗の ID(登録した順)と期間だけで引く
+		m.officialEvent.EXPECT().FindByShopIds(gomock.Any(), []uint{202, 101}, from, to).Return(events(3), nil)
+
+		got, err := u.ListMyGymEvents(context.Background(), uid, from, to)
+
+		require.NoError(t, err)
+		require.Equal(t, gyms, got.Gyms)
+		require.Len(t, got.Events, 3)
+		require.False(t, got.EventsTruncated)
+	})
+
+	t.Run("ListMyGymEvents_正常系_Myジムが無ければイベントを引かずに空で返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.userGym.EXPECT().FindByUserId(gomock.Any(), uid).Return([]*entity.UserGymView{}, nil)
+
+		got, err := u.ListMyGymEvents(context.Background(), uid, from, to)
+
+		require.NoError(t, err)
+		require.NotNil(t, got.Gyms)
+		require.Empty(t, got.Gyms)
+		require.NotNil(t, got.Events)
+		require.Empty(t, got.Events)
+	})
+
+	t.Run("ListMyGymEvents_正常系_イベントが上限を超えたら早いものから上限までにして省いたことを知らせる", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.userGym.EXPECT().FindByUserId(gomock.Any(), uid).Return(gyms, nil)
+		m.officialEvent.EXPECT().FindByShopIds(gomock.Any(), gomock.Any(), from, to).Return(events(entity.McpMyGymEventsMaxCount+1), nil)
+
+		got, err := u.ListMyGymEvents(context.Background(), uid, from, to)
+
+		require.NoError(t, err)
+		require.Len(t, got.Events, entity.McpMyGymEventsMaxCount)
+		// リポジトリは開催日の早い順に返すので、先頭から残す
+		require.EqualValues(t, 900000, got.Events[0].ID)
+		require.True(t, got.EventsTruncated)
+
+		// ちょうど上限なら省かない
+		m.userGym.EXPECT().FindByUserId(gomock.Any(), uid).Return(gyms, nil)
+		m.officialEvent.EXPECT().FindByShopIds(gomock.Any(), gomock.Any(), from, to).Return(events(entity.McpMyGymEventsMaxCount), nil)
+
+		got, err = u.ListMyGymEvents(context.Background(), uid, from, to)
+
+		require.NoError(t, err)
+		require.Len(t, got.Events, entity.McpMyGymEventsMaxCount)
+		require.False(t, got.EventsTruncated)
+	})
+
+	t.Run("ListMyGymEvents_異常系_店舗やイベントの取得エラーをそのまま返す", func(t *testing.T) {
+		dbDown := errors.New("db down")
+
+		u, m := newMcpUsecase(t)
+		m.userGym.EXPECT().FindByUserId(gomock.Any(), uid).Return(nil, dbDown)
+		_, err := u.ListMyGymEvents(context.Background(), uid, from, to)
+		require.ErrorIs(t, err, dbDown)
+
+		m.userGym.EXPECT().FindByUserId(gomock.Any(), uid).Return(gyms, nil)
+		m.officialEvent.EXPECT().FindByShopIds(gomock.Any(), gomock.Any(), from, to).Return(nil, dbDown)
+		_, err = u.ListMyGymEvents(context.Background(), uid, from, to)
 		require.ErrorIs(t, err, dbDown)
 	})
 }

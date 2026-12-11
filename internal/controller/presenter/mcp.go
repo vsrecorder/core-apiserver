@@ -1,7 +1,9 @@
 package presenter
 
 import (
+	"fmt"
 	"math"
+	"time"
 	"unicode/utf8"
 
 	"github.com/vsrecorder/core-apiserver/internal/controller/dto"
@@ -450,5 +452,69 @@ func NewMcpListEnvironmentsOutput(
 	return &dto.McpListEnvironmentsOutput{
 		Environments: newMcpPeriodOptions(periods.Environments),
 		Seasons:      newMcpPeriodOptions(periods.Seasons),
+	}
+}
+
+// mcpOfficialEventURL は公式サイトのイベントのページ。
+const mcpOfficialEventURL = "https://players.pokemon-card.com/event/detail/%d"
+
+// mcpEventTime は公式イベントの開催時刻を HH:MM にする。公式サイトに時刻が入っていないイベントは
+// 00:00 で届くので、空文字にする(画面のMyジムのパネルと同じ扱い)。
+// DB の時刻は日本時間の壁時計の値で届くので、タイムゾーンは変えずにそのまま書く。
+func mcpEventTime(t time.Time) string {
+	if t.IsZero() || (t.Hour() == 0 && t.Minute() == 0) {
+		return ""
+	}
+
+	return t.Format("15:04")
+}
+
+// NewMcpListMyGymEventsOutput は list_my_gym_events の結果を作る。from・to は検証済みの期間。
+func NewMcpListMyGymEventsOutput(
+	from time.Time,
+	to time.Time,
+	result *entity.McpMyGymEvents,
+) *dto.McpListMyGymEventsOutput {
+	gyms := make([]*dto.McpMyGym, 0, len(result.Gyms))
+	for _, gym := range result.Gyms {
+		gyms = append(gyms, &dto.McpMyGym{
+			ShopId:     gym.Shop.ID,
+			Name:       gym.Shop.Name,
+			Prefecture: gym.Shop.PrefectureName,
+			Address:    gym.Shop.Address,
+		})
+	}
+
+	events := make([]*dto.McpMyGymEvent, 0, len(result.Events))
+	for _, event := range result.Events {
+		start := mcpEventTime(event.StartedAt)
+
+		end := ""
+		if start != "" {
+			end = mcpEventTime(event.EndedAt)
+		}
+
+		events = append(events, &dto.McpMyGymEvent{
+			// DATE の列は UTC の 0 時で届くので、タイムゾーンを変えずに日付の部分だけを使う。
+			Date:       fmt.Sprintf("%04d-%02d-%02d", event.Date.Year(), event.Date.Month(), event.Date.Day()),
+			StartTime:  start,
+			EndTime:    end,
+			Title:      event.Title,
+			Category:   event.TypeName,
+			League:     event.LeagueTitle,
+			Regulation: event.RegulationTitle,
+			Capacity:   event.Capacity,
+			ShopId:     event.ShopId,
+			ShopName:   event.ShopName,
+			URL:        fmt.Sprintf(mcpOfficialEventURL, event.ID),
+		})
+	}
+
+	return &dto.McpListMyGymEventsOutput{
+		From:            from.Format(time.DateOnly),
+		To:              to.Format(time.DateOnly),
+		MyGyms:          gyms,
+		Events:          events,
+		EventsTruncated: result.EventsTruncated,
 	}
 }

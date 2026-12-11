@@ -1107,7 +1107,7 @@ func TestMcpController(t *testing.T) {
 	})
 
 	t.Run("tools/list", func(t *testing.T) {
-		t.Run("正常系_読み取りのツール9本だけを返し引数に利用者を指す項目が無い", func(t *testing.T) {
+		t.Run("正常系_読み取りのツール10本だけを返し引数に利用者を指す項目が無い", func(t *testing.T) {
 			r, _ := setup4TestMcpController(t, true)
 
 			res := decodeMcpResponse(t, doMcp(t, r, "POST", mcpRequestBody(t, "tools/list", nil), testMcpToken))
@@ -1158,7 +1158,7 @@ func TestMcpController(t *testing.T) {
 
 			// ツールを足したら、ここと ADR の D4 を揃えること。
 			// 誰のデータを読むかはアクセスキーだけで決まり、引数では指定できない。
-			require.Len(t, result.Tools, 9)
+			require.Len(t, result.Tools, 10)
 			require.ElementsMatch(t, []string{"from", "to", "deck_id", "event_type", "limit", "cursor"}, properties[mcpToolListRecords])
 			require.ElementsMatch(t, []string{"record_id"}, properties[mcpToolGetRecord])
 			require.ElementsMatch(t, []string{
@@ -1172,10 +1172,11 @@ func TestMcpController(t *testing.T) {
 			require.ElementsMatch(t, period, properties[mcpToolGetDeckStats])
 			require.ElementsMatch(t, append([]string{"deck_id", "limit"}, period...), properties[mcpToolGetOpponentDeckStats])
 			require.Empty(t, properties[mcpToolListEnvironments])
+			require.ElementsMatch(t, []string{"from", "to"}, properties[mcpToolListMyGymEvents])
 
 			// 定義の大きさ。AI エージェントは会話のたびに(Muse はコネクタを作るときに)これを読む。
-			// 出力のスキーマを載せていた頃は 38KB あった。説明を足すときは、ここが落ちない範囲で。
-			require.Less(t, len(res.Result), 20*1024, "tools/list の応答が大きすぎる")
+			// 出力のスキーマを載せていた頃は 38KB あった(ツール 9 本)。説明を足すときは、ここが落ちない範囲で。
+			require.Less(t, len(res.Result), 22*1024, "tools/list の応答が大きすぎる")
 
 			// list_matches の対戦は、記録の情報と対戦の中身(get_record の matches と同じ項目)が
 			// 同じ階層に並ぶ。構造体の埋め込みが入れ子として出ていないことを確かめる。
@@ -2690,5 +2691,204 @@ func TestDropNullMcpArguments(t *testing.T) {
 		for _, arguments := range []string{`{"limit": 5}`, `{}`, ``, `null`, `[null]`, `"x"`, `5`, `{"from":`, "{\"a\":1}\n"} {
 			require.Equal(t, arguments, string(dropNullMcpArguments(json.RawMessage(arguments))), arguments)
 		}
+	})
+}
+
+func TestMcpControllerMyGymEvents(t *testing.T) {
+	// 「今日」を決める時計を止める。時刻は日本時間の夜(UTC ではもう翌日にならない範囲)にしておく
+	now := time.Date(2026, 12, 11, 22, 0, 0, 0, time.Local)
+	nowFunc := mcpNow
+	mcpNow = func() time.Time { return now }
+	t.Cleanup(func() { mcpNow = nowFunc })
+
+	day := func(month time.Month, d int) time.Time {
+		return time.Date(2026, month, d, 0, 0, 0, 0, time.Local)
+	}
+
+	gyms := []*entity.UserGymView{
+		{Shop: &entity.Shop{ID: 101, Name: "カードショップA", PrefectureName: "東京都", Address: "東京都千代田区1-1", Tel: "03-0000-0000", URL: "https://shop-a.example"}},
+		{Shop: &entity.Shop{ID: 202, Name: "カードショップB", PrefectureName: "神奈川県", Address: "神奈川県横浜市2-2"}},
+	}
+
+	t.Run("list_my_gym_events", func(t *testing.T) {
+		t.Run("正常系_期間を省略すると今日から14日間のMyジムとイベントを返す", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().ListMyGymEvents(gomock.Any(), testMcpUID, day(12, 11), day(12, 24)).Return(&entity.McpMyGymEvents{
+				Gyms: gyms,
+				Events: []*entity.OfficialEvent{
+					{
+						// 開催日(DATE)は UTC の 0 時で届く。日本時間に直すと前日にずれてはいけない
+						ID: 912345, Title: "ジムバトル", Date: time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC),
+						StartedAt: time.Date(2026, 12, 13, 10, 30, 0, 0, time.Local), EndedAt: time.Date(2026, 12, 13, 12, 0, 0, 0, time.Local),
+						TypeName: "ジムイベント", LeagueTitle: "その他", RegulationTitle: "スタンダード", Capacity: 16,
+						ShopId: 101, ShopName: "カードショップA", Address: "東京都千代田区1-1",
+					},
+					{
+						// 終了時刻が無い(00:00)イベントは end_time を省く
+						ID: 912346, Title: "シティリーグ2027 シーズン2", Date: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC),
+						StartedAt: time.Date(2026, 12, 20, 9, 0, 0, 0, time.Local), EndedAt: time.Date(2026, 12, 20, 0, 0, 0, 0, time.Local),
+						TypeName: "シティリーグ", LeagueTitle: "マスター", RegulationTitle: "スタンダード", Capacity: 64,
+						ShopId: 202, ShopName: "カードショップB",
+					},
+					{
+						// 時刻が入っていない(00:00)イベントは、開始も終了も省く
+						ID: 912347, Title: "ジムバトル", Date: time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC),
+						StartedAt: time.Date(2026, 12, 24, 0, 0, 0, 0, time.Local), EndedAt: time.Date(2026, 12, 24, 18, 0, 0, 0, time.Local),
+						TypeName: "ジムイベント", ShopId: 101, ShopName: "カードショップA",
+					},
+				},
+			}, nil)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "list_my_gym_events", nil)
+
+			require.False(t, isError, text)
+			// 店舗の電話番号・営業時間・サイトは返さない(予定を探すのに要らない)
+			require.JSONEq(t, `{
+				"from": "2026-12-11",
+				"to": "2026-12-24",
+				"my_gyms": [
+					{"shop_id": 101, "name": "カードショップA", "prefecture": "東京都", "address": "東京都千代田区1-1"},
+					{"shop_id": 202, "name": "カードショップB", "prefecture": "神奈川県", "address": "神奈川県横浜市2-2"}
+				],
+				"events": [
+					{
+						"date": "2026-12-13", "start_time": "10:30", "end_time": "12:00", "title": "ジムバトル",
+						"category": "ジムイベント", "league": "その他", "regulation": "スタンダード", "capacity": 16,
+						"shop_id": 101, "shop_name": "カードショップA", "url": "https://players.pokemon-card.com/event/detail/912345"
+					},
+					{
+						"date": "2026-12-20", "start_time": "09:00", "title": "シティリーグ2027 シーズン2",
+						"category": "シティリーグ", "league": "マスター", "regulation": "スタンダード", "capacity": 64,
+						"shop_id": 202, "shop_name": "カードショップB", "url": "https://players.pokemon-card.com/event/detail/912346"
+					},
+					{
+						"date": "2026-12-24", "title": "ジムバトル", "category": "ジムイベント",
+						"shop_id": 101, "shop_name": "カードショップA", "url": "https://players.pokemon-card.com/event/detail/912347"
+					}
+				]
+			}`, string(structured))
+		})
+
+		t.Run("正常系_期間の指定どおりに引く", func(t *testing.T) {
+			tests := []struct {
+				name     string
+				args     map[string]any
+				from, to time.Time
+			}{
+				{"両方を指定", map[string]any{"from": "2026-12-01", "to": "2026-12-07"}, day(12, 1), day(12, 7)},
+				{"1日だけ", map[string]any{"from": "2026-12-19", "to": "2026-12-19"}, day(12, 19), day(12, 19)},
+				{"fromだけならそこから14日間", map[string]any{"from": "2026-12-20"}, day(12, 20), time.Date(2027, 1, 2, 0, 0, 0, 0, time.Local)},
+				{"toだけなら今日から", map[string]any{"to": "2026-12-31"}, day(12, 11), day(12, 31)},
+				{"ちょうど62日間", map[string]any{"from": "2026-12-01", "to": "2027-01-31"}, day(12, 1), time.Date(2027, 1, 31, 0, 0, 0, 0, time.Local)},
+				// AI エージェントは指定しない引数を null で送ることがある
+				{"nullは省略と同じ", map[string]any{"from": nil, "to": nil}, day(12, 11), day(12, 24)},
+			}
+
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					r, mockUsecase := setup4TestMcpController(t, true)
+
+					mockUsecase.EXPECT().ListMyGymEvents(gomock.Any(), testMcpUID, tt.from, tt.to).Return(
+						&entity.McpMyGymEvents{Gyms: gyms, Events: []*entity.OfficialEvent{}}, nil,
+					)
+
+					isError, text, structured := callMcpTool(t, r, testMcpToken, "list_my_gym_events", tt.args)
+
+					require.False(t, isError, text)
+					var got dto.McpListMyGymEventsOutput
+					require.NoError(t, json.Unmarshal(structured, &got))
+					require.Equal(t, tt.from.Format(time.DateOnly), got.From)
+					require.Equal(t, tt.to.Format(time.DateOnly), got.To)
+				})
+			}
+		})
+
+		t.Run("異常系_期間の誤りはデータを引かずに直し方を返す", func(t *testing.T) {
+			tests := []struct {
+				name string
+				args map[string]any
+				want string
+			}{
+				{"fromの形式", map[string]any{"from": "2026/12/01"}, "from は YYYY-MM-DD"},
+				{"toの形式", map[string]any{"to": "12月31日"}, "to は YYYY-MM-DD"},
+				{"存在しない日付", map[string]any{"from": "2026-02-30"}, "from は YYYY-MM-DD"},
+				{"fromがtoより後", map[string]any{"from": "2026-12-10", "to": "2026-12-01"}, "from は to と同じか"},
+				{"toだけで今日より前", map[string]any{"to": "2026-12-01"}, "from を省略すると今日"},
+				{"63日間", map[string]any{"from": "2026-12-01", "to": "2027-02-01"}, "62 日間まで"},
+			}
+
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					r, mockUsecase := setup4TestMcpController(t, true)
+
+					// モックの回数の指定に任せると、失敗が SDK のゴルーチンの中で起きて固まる
+					var calls atomic.Int32
+					mockUsecase.EXPECT().ListMyGymEvents(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+						func(context.Context, string, time.Time, time.Time) (*entity.McpMyGymEvents, error) {
+							calls.Add(1)
+							return &entity.McpMyGymEvents{}, nil
+						},
+					).AnyTimes()
+
+					isError, text, _ := callMcpTool(t, r, testMcpToken, "list_my_gym_events", tt.args)
+
+					require.True(t, isError)
+					require.Contains(t, text, tt.want)
+					require.Zero(t, calls.Load())
+				})
+			}
+		})
+
+		t.Run("正常系_Myジムが未登録なら空の一覧を返す", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().ListMyGymEvents(gomock.Any(), testMcpUID, gomock.Any(), gomock.Any()).Return(
+				&entity.McpMyGymEvents{Gyms: []*entity.UserGymView{}, Events: []*entity.OfficialEvent{}}, nil,
+			)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "list_my_gym_events", nil)
+
+			require.False(t, isError, text)
+			// null ではなく空の配列で返す(AI が「未登録」と読めるように)
+			require.JSONEq(t, `{"from": "2026-12-11", "to": "2026-12-24", "my_gyms": [], "events": []}`, string(structured))
+		})
+
+		t.Run("正常系_イベントを上限で省いたことを知らせる", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().ListMyGymEvents(gomock.Any(), testMcpUID, gomock.Any(), gomock.Any()).Return(
+				&entity.McpMyGymEvents{Gyms: gyms, Events: []*entity.OfficialEvent{}, EventsTruncated: true}, nil,
+			)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "list_my_gym_events", nil)
+
+			require.False(t, isError, text)
+			require.Contains(t, string(structured), `"events_truncated":true`)
+		})
+
+		t.Run("異常系_利用者は引数で指定できず内部のエラーは原因を出さない", func(t *testing.T) {
+			r, _ := setup4TestMcpController(t, true)
+			isError, text, _ := callMcpTool(t, r, testMcpToken, "list_my_gym_events", map[string]any{"user_id": testMcpOtherUID})
+			require.True(t, isError)
+			require.Contains(t, text, "user_id")
+
+			r, mockUsecase := setup4TestMcpController(t, true)
+			mockUsecase.EXPECT().ListMyGymEvents(gomock.Any(), testMcpUID, gomock.Any(), gomock.Any()).Return(nil, errors.New("pq: connection refused"))
+			isError, text, _ = callMcpTool(t, r, testMcpToken, "list_my_gym_events", nil)
+			require.True(t, isError)
+			require.Equal(t, mcpInternalErrorMessage, text)
+		})
+
+		t.Run("正常系_別のアクセスキーではその持ち主のMyジムを引く", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().ListMyGymEvents(gomock.Any(), testMcpOtherUID, gomock.Any(), gomock.Any()).Return(
+				&entity.McpMyGymEvents{Gyms: []*entity.UserGymView{}, Events: []*entity.OfficialEvent{}}, nil,
+			)
+
+			isError, text, _ := callMcpTool(t, r, testMcpOtherToken, "list_my_gym_events", nil)
+			require.False(t, isError, text)
+		})
 	})
 }

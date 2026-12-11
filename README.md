@@ -80,7 +80,7 @@ adr/                   # アーキテクチャ・デシジョン・レコード
 | `/notifications`         | 通知                       |
 | `/usersplayers`          | プレイヤーズクラブID連携   |
 | `/users/api_tokens`      | 個人用アクセストークン（AI エージェントなど外部のサービスに預ける読み取り専用の鍵）の発行・一覧・失効 |
-| `/mcp`                   | AI エージェント向けの MCP エンドポイント（streamable HTTP）。個人用アクセストークンで認証し、持ち主本人の対戦記録・デッキ・成績を読み取り専用で返す(ツール 9 本)。設計は `adr/personal-access-token-and-mcp.md` |
+| `/mcp`                   | AI エージェント向けの MCP エンドポイント（streamable HTTP）。個人用アクセストークンで認証し、持ち主本人の対戦記録・デッキ・成績と、Myジムのイベントの予定を読み取り専用で返す(ツール 10 本)。設計は `adr/personal-access-token-and-mcp.md` |
 | `/championship_series`, `/cityleague_schedules`, `/cityleague_results`, `/championsleague_schedules`, `/championsleague_results`, `/standard_regulations`, `/regulations`, `/environments` | マスタ／参照系 |
 
 認証が必要なエンドポイントは `Authorization: Bearer <JWT>` ヘッダを要求します。

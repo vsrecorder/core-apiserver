@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -70,6 +71,16 @@ const (
 	// 届き得る。ツールの所要は数十 ms なので、この数でも毎秒数十回はさばける。
 	mcpToolConcurrency = 4
 
+	// mcpToolConcurrencyPerUser は、1人の利用者が同時に実行できるツールの数の上限。
+	//
+	// 全体の枠(mcpToolConcurrency)は利用者を区別しないので、これが無いと、1人が重い呼び出しを
+	// 続けて送るだけで枠をすべて塞げ、ほかの利用者の MCP が待たされる。全体の半分にして、
+	// 1人が塞いでも残りがほかの利用者に空くようにする。キーではなく利用者(uid)で数える
+	// (キーは1人 5 本まで作れるので、キーごとに数えると 5 倍まで塞げる)。
+	// AI エージェントは1回の質問でツールを並べて呼ぶことがあるが、ツールの所要は数十 ms なので、
+	// 上限を超えた分は順番を待つだけで、エラーにはならない(待つ上限は mcpToolSlotWait)。
+	mcpToolConcurrencyPerUser = 2
+
 	// mcpMaxRequestBodyBytes は要求の本文の上限。ツールの引数は長くても数百バイトなので、
 	// SDK の既定(4MiB)よりずっと小さくする。
 	mcpMaxRequestBodyBytes = 64 << 10
@@ -127,33 +138,105 @@ const mcpMethodToolsCall = "tools/call"
 // mcpToolSlots は、実行中のツールの数(mcpToolConcurrency を参照)。
 var mcpToolSlots = make(chan struct{}, mcpToolConcurrency)
 
+// mcpUserToolSlot は、1人の利用者が実行中のツールの数(mcpToolConcurrencyPerUser を参照)。
+type mcpUserToolSlot struct {
+	slots chan struct{}
+	// refs は、この枠を使っている(待っている・実行している)呼び出しの数。0 になったら表から消す。
+	refs int
+}
+
+// mcpUserToolSlots は利用者(uid)ごとの枠。呼び出しが来たときに作り、使う呼び出しが無くなったら
+// 消すので、表の大きさは「いまツールを呼んでいる利用者の数」を超えない。
+var (
+	mcpUserToolSlotsMu sync.Mutex
+	mcpUserToolSlots   = map[string]*mcpUserToolSlot{}
+)
+
+// borrowMcpUserToolSlot は uid の枠を(無ければ作って)借りる。使い終わったら returnMcpUserToolSlot で返す。
+func borrowMcpUserToolSlot(uid string) *mcpUserToolSlot {
+	mcpUserToolSlotsMu.Lock()
+	defer mcpUserToolSlotsMu.Unlock()
+
+	slot, ok := mcpUserToolSlots[uid]
+	if !ok {
+		slot = &mcpUserToolSlot{slots: make(chan struct{}, mcpToolConcurrencyPerUser)}
+		mcpUserToolSlots[uid] = slot
+	}
+	slot.refs++
+
+	return slot
+}
+
+func returnMcpUserToolSlot(uid string, slot *mcpUserToolSlot) {
+	mcpUserToolSlotsMu.Lock()
+	defer mcpUserToolSlotsMu.Unlock()
+
+	slot.refs--
+	if slot.refs == 0 {
+		delete(mcpUserToolSlots, uid)
+	}
+}
+
 // mcpToolSlotWait は、実行の順番を待つ時間の上限。超えたら、混み合っている旨のエラーを返す
-// (テストで縮めるので変数にしてある)。
+// (テストで縮めるので変数にしてある)。利用者ごとの枠と全体の枠を待つ時間の合計に当てる。
 var mcpToolSlotWait = 5 * time.Second
 
 const mcpBusyMessage = "いま混み合っています。少し待ってから、もう一度呼んでください。"
 
-// acquireMcpToolSlot は、ツールを実行する順番を取る。取れたら、返すための関数と true を返す。
-// mcpToolSlotWait のあいだ待っても空かなければ(または ctx が終われば)false を返す。
-func acquireMcpToolSlot(ctx context.Context) (func(), bool) {
-	release := func() { <-mcpToolSlots }
+// 順番を取れなかったとき、どちらの枠で止まったか(ログに残す)。
+const (
+	mcpToolSlotLimitUser = "user"
+	mcpToolSlotLimitAll  = "all"
+)
 
-	select {
-	case mcpToolSlots <- struct{}{}:
-		return release, true
-	default:
-	}
-
+// acquireMcpToolSlot は、ツールを実行する順番を取る。取れたら、返すための関数と空文字を返す。
+// mcpToolSlotWait のあいだ待っても空かなければ(または ctx が終われば)、release は nil で、
+// どちらの枠で止まったか(mcpToolSlotLimitUser・mcpToolSlotLimitAll)を返す。
+//
+// 利用者ごとの枠を先に取る。全体の枠を先に取ると、自分の枠が空くのを待っている呼び出しが
+// 全体の枠を持ったままになり、1人がほかの利用者の分まで塞げてしまう。
+func acquireMcpToolSlot(ctx context.Context, uid string) (release func(), limit string) {
 	timer := time.NewTimer(mcpToolSlotWait)
 	defer timer.Stop()
 
+	user := borrowMcpUserToolSlot(uid)
+
+	if !waitMcpToolSlot(ctx, user.slots, timer.C) {
+		returnMcpUserToolSlot(uid, user)
+
+		return nil, mcpToolSlotLimitUser
+	}
+
+	if !waitMcpToolSlot(ctx, mcpToolSlots, timer.C) {
+		<-user.slots
+		returnMcpUserToolSlot(uid, user)
+
+		return nil, mcpToolSlotLimitAll
+	}
+
+	return func() {
+		<-mcpToolSlots
+		<-user.slots
+		returnMcpUserToolSlot(uid, user)
+	}, ""
+}
+
+// waitMcpToolSlot は slots に空きができるまで待って1つ取る。timeout か ctx が先に来たら false。
+func waitMcpToolSlot(ctx context.Context, slots chan struct{}, timeout <-chan time.Time) bool {
+	// 空いていれば、待たずに取る(期限が来ていても、空いている枠は使う)。
 	select {
-	case mcpToolSlots <- struct{}{}:
-		return release, true
-	case <-timer.C:
-		return nil, false
+	case slots <- struct{}{}:
+		return true
+	default:
+	}
+
+	select {
+	case slots <- struct{}{}:
+		return true
+	case <-timeout:
+		return false
 	case <-ctx.Done():
-		return nil, false
+		return false
 	}
 }
 
@@ -435,12 +518,14 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 				}, nil
 			}
 
-			// 同時に実行するツールの数を抑える(mcpToolConcurrency を参照)。レート制限のあとで
-			// 順番を待つので、枠を使い切ったトークンが順番を塞ぐことは無い。
+			// 同時に実行するツールの数を、利用者ごと・全体の順に抑える(mcpToolConcurrencyPerUser・
+			// mcpToolConcurrency を参照)。レート制限のあとで順番を待つので、枠を使い切った
+			// トークンが順番を塞ぐことは無い。
 			if method == mcpMethodToolsCall {
-				release, ok := acquireMcpToolSlot(ctx)
-				if !ok {
-					slog.WarnContext(ctx, "mcp tool call rejected: too many concurrent calls", attrs...)
+				release, limit := acquireMcpToolSlot(ctx, uid)
+				if release == nil {
+					slog.WarnContext(ctx, "mcp tool call rejected: too many concurrent calls",
+						append(attrs, slog.String("limit", limit))...)
 
 					return &mcp.CallToolResult{
 						IsError: true,

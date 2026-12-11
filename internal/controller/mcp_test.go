@@ -214,6 +214,54 @@ func occupyMcpToolSlots(t *testing.T) {
 	}
 }
 
+// occupyMcpUserToolSlots は、uid の利用者がツールを上限まで実行中の状態にする(利用者ごとの枠と、
+// 同じ数だけの全体の枠を埋める)。返す関数は、そのうち1本が終わった状態にする。
+// テストの終わりに、残りをすべて終わった状態に戻す。
+func occupyMcpUserToolSlots(t *testing.T, uid string) (finishOne func()) {
+	t.Helper()
+
+	user := borrowMcpUserToolSlot(uid)
+	running := 0
+
+	finishOne = func() {
+		if running > 0 {
+			<-user.slots
+			<-mcpToolSlots
+			running--
+		}
+	}
+	t.Cleanup(func() {
+		for running > 0 {
+			finishOne()
+		}
+		returnMcpUserToolSlot(uid, user)
+	})
+
+	for range mcpToolConcurrencyPerUser {
+		select {
+		case user.slots <- struct{}{}:
+		default:
+			t.Fatal("利用者ごとの枠が返されていない")
+		}
+		select {
+		case mcpToolSlots <- struct{}{}:
+		default:
+			t.Fatal("ツールの実行の枠が返されていない")
+		}
+		running++
+	}
+
+	return finishOne
+}
+
+// mcpUserToolSlotCount は、利用者ごとの枠の表に残っている利用者の数。
+func mcpUserToolSlotCount() int {
+	mcpUserToolSlotsMu.Lock()
+	defer mcpUserToolSlotsMu.Unlock()
+
+	return len(mcpUserToolSlots)
+}
+
 func TestMcpController(t *testing.T) {
 	initializeBody := mcpRequestBody(t, "initialize", map[string]any{
 		"protocolVersion": "2025-06-18",
@@ -754,6 +802,9 @@ func TestMcpController(t *testing.T) {
 			isError, text, _ = callMcpTool(t, r, testMcpToken, "list_environments", nil)
 			require.False(t, isError, text)
 			require.EqualValues(t, 1, calls.Load())
+
+			// 全体の枠で断られた呼び出しも、利用者ごとの枠を返している
+			require.Zero(t, mcpUserToolSlotCount())
 		})
 
 		t.Run("正常系_枠が埋まっていても待っているあいだに空けば実行する", func(t *testing.T) {
@@ -807,6 +858,168 @@ func TestMcpController(t *testing.T) {
 			}
 
 			require.Empty(t, mcpToolSlots)
+			// 利用者ごとの枠は、使う呼び出しが無くなれば表から消える(利用者の数だけ溜まらない)
+			require.Zero(t, mcpUserToolSlotCount())
+		})
+
+		t.Run("異常系_1人の利用者が上限まで実行中ならその利用者の次の呼び出しは断りほかの利用者は待たせない", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			var calls atomic.Int32
+			mockUsecase.EXPECT().ListPeriods(gomock.Any()).DoAndReturn(func(context.Context) (*entity.McpPeriods, error) {
+				calls.Add(1)
+				return &entity.McpPeriods{}, nil
+			}).AnyTimes()
+
+			wait := mcpToolSlotWait
+			mcpToolSlotWait = 20 * time.Millisecond
+			t.Cleanup(func() { mcpToolSlotWait = wait })
+
+			// 全体の枠は半分空いている
+			finishOne := occupyMcpUserToolSlots(t, testMcpUID)
+			require.Less(t, mcpToolConcurrencyPerUser, mcpToolConcurrency)
+
+			// 本人の次の呼び出しは、待っても空かないので断る(HTTP は 200 のまま、ツールのエラー)
+			isError, text, _ := callMcpTool(t, r, testMcpToken, "list_environments", nil)
+			require.True(t, isError)
+			require.Equal(t, mcpBusyMessage, text)
+			require.Zero(t, calls.Load())
+			// 断った呼び出しは全体の枠を持っていかない
+			require.Len(t, mcpToolSlots, mcpToolConcurrencyPerUser)
+
+			// ほかの利用者は、待たずに呼べる
+			isError, text, _ = callMcpTool(t, r, testMcpOtherToken, "list_environments", nil)
+			require.False(t, isError, text)
+			require.EqualValues(t, 1, calls.Load())
+
+			// 本人も、実行中の1本が終われば呼べる
+			finishOne()
+			isError, text, _ = callMcpTool(t, r, testMcpToken, "list_environments", nil)
+			require.False(t, isError, text)
+			require.EqualValues(t, 2, calls.Load())
+		})
+
+		t.Run("正常系_自分の順番を待っている呼び出しは全体の枠を塞がない", func(t *testing.T) {
+			// 全体の枠を先に取る作りだと、1人が上限を超えて並べた呼び出しが全体の枠を持ったまま待ち、
+			// ほかの利用者が待たされる(利用者ごとの上限を置いた意味が無くなる)。
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().ListPeriods(gomock.Any()).Return(&entity.McpPeriods{}, nil).AnyTimes()
+
+			finishOne := occupyMcpUserToolSlots(t, testMcpUID)
+
+			// 本人が、全体の残りの枠の数だけ、さらに並べて呼ぶ(どれも自分の順番を待つ)
+			body := mcpRequestBody(t, "tools/call", map[string]any{"name": "list_environments", "arguments": map[string]any{}})
+			waiting := mcpToolConcurrency - mcpToolConcurrencyPerUser
+			responses := make(chan string, waiting)
+			for range waiting {
+				go func() {
+					req := httptest.NewRequest("POST", McpPath, strings.NewReader(body))
+					req.Header.Set("Content-Type", "application/json")
+					req.Header.Set("Accept", "application/json, text/event-stream")
+					req.Header.Set("Authorization", "Bearer "+testMcpToken)
+
+					w := httptest.NewRecorder()
+					r.ServeHTTP(w, req)
+					responses <- w.Body.String()
+				}()
+			}
+
+			// 待ちに入るまで待つ(表の参照の数で見る。実行中の分を数える補助関数の 1 と、待っている分)
+			require.Eventually(t, func() bool {
+				mcpUserToolSlotsMu.Lock()
+				defer mcpUserToolSlotsMu.Unlock()
+
+				slot, ok := mcpUserToolSlots[testMcpUID]
+
+				return ok && slot.refs == 1+waiting
+			}, time.Second, time.Millisecond)
+
+			// ほかの利用者は、待たずに呼べる
+			startedAt := time.Now()
+			isError, text, _ := callMcpTool(t, r, testMcpOtherToken, "list_environments", nil)
+			require.False(t, isError, text)
+			require.Less(t, time.Since(startedAt), mcpToolSlotWait/2)
+
+			// 実行中の分が終われば、待っていた呼び出しも成功する
+			for range waiting {
+				finishOne()
+			}
+			for range waiting {
+				response := <-responses
+				require.NotContains(t, response, `"isError":true`)
+				require.Contains(t, response, `\"environments\"`)
+			}
+		})
+
+		t.Run("正常系_並べて呼んでも同時に実行するのは利用者ごとと全体の上限までで全部が成功する", func(t *testing.T) {
+			// AI エージェントは1回の質問でツールを並べて呼ぶことがある。上限を超えた分は断らず、順番を待たせる。
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			var (
+				mu         sync.Mutex
+				running    = map[string]int{}
+				maxPerUser = map[string]int{}
+				maxAll     int
+			)
+			mockUsecase.EXPECT().ListRecords(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, uid string, _ *entity.McpRecordFilter) ([]*entity.McpRecord, *entity.McpRecordCursor, error) {
+					mu.Lock()
+					running[uid]++
+					maxPerUser[uid] = max(maxPerUser[uid], running[uid])
+					maxAll = max(maxAll, running[testMcpUID]+running[testMcpOtherUID])
+					mu.Unlock()
+
+					time.Sleep(10 * time.Millisecond)
+
+					mu.Lock()
+					running[uid]--
+					mu.Unlock()
+
+					return []*entity.McpRecord{}, nil, nil
+				},
+			).AnyTimes()
+
+			const callsPerUser = 8
+			body := mcpRequestBody(t, "tools/call", map[string]any{"name": "list_records", "arguments": map[string]any{}})
+
+			// テストの失敗は元のゴルーチンで報告する(ここでは応答を集めるだけ)
+			responses := make(chan string, callsPerUser*2)
+			var wg sync.WaitGroup
+			for _, token := range []string{testMcpToken, testMcpOtherToken} {
+				for range callsPerUser {
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+
+						req := httptest.NewRequest("POST", McpPath, strings.NewReader(body))
+						req.Header.Set("Content-Type", "application/json")
+						req.Header.Set("Accept", "application/json, text/event-stream")
+						req.Header.Set("Authorization", "Bearer "+token)
+
+						w := httptest.NewRecorder()
+						r.ServeHTTP(w, req)
+						responses <- w.Body.String()
+					}()
+				}
+			}
+			wg.Wait()
+			close(responses)
+
+			succeeded := 0
+			for response := range responses {
+				require.NotContains(t, response, `"isError":true`)
+				require.Contains(t, response, `\"records\":[]`)
+				succeeded++
+			}
+			require.Equal(t, callsPerUser*2, succeeded)
+
+			require.LessOrEqual(t, maxPerUser[testMcpUID], mcpToolConcurrencyPerUser)
+			require.LessOrEqual(t, maxPerUser[testMcpOtherUID], mcpToolConcurrencyPerUser)
+			require.LessOrEqual(t, maxAll, mcpToolConcurrency)
+
+			require.Empty(t, mcpToolSlots)
+			require.Zero(t, mcpUserToolSlotCount())
 		})
 
 		t.Run("正常系_ツールに渡す文脈には処理の時間の上限が付いている", func(t *testing.T) {

@@ -418,8 +418,10 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   1回だけ入れて返す。SDK に出力の型を渡すと、出力のスキーマがツールの定義に載り、結果も
   `structuredContent` とテキストの両方に入って、AI が読む量もメモリも倍になる。出力の `jsonschema` タグは
   AI に渡らないので、AI に伝える必要のある項目の意味はツールの説明に書く。
-- **MCP のツールは、同時に 4 本まで・1本 20 秒まで**（`mcpToolConcurrency`・`mcpRequestTimeout`。
-  受信ミドルウェアで掛ける）。MCP 用の読み取りを足すときは、クエリに `ctx` を渡す（期限でクエリが止まる）。
+- **MCP のツールは、同時に全体で 4 本・1人 2 本まで、1本 20 秒まで**（`mcpToolConcurrency`・
+  `mcpToolConcurrencyPerUser`・`mcpRequestTimeout`。受信ミドルウェアで掛ける）。枠は利用者ごと → 全体の順に
+  取る（逆にすると、自分の順番を待つ呼び出しが全体の枠を塞ぐ）。MCP 用の読み取りを足すときは、
+  クエリに `ctx` を渡す（期限でクエリが止まる）。
 - **MCP のツールの引数は、値が `null` の項目を SDK の検査の前に取り除いている**（`controller/mcp.go` の
   `dropNullMcpArguments`。受信ミドルウェアの中）。AI エージェントは指定しない引数を `null` で送ることがあり、
   SDK は `null` を型の誤りとして断る。引数に入れ子の値（オブジェクト・配列）を足すときは、内側の `null` を

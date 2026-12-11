@@ -18,8 +18,8 @@ const (
 )
 
 // notificationLinkUrlForDesignation は称号/ランク通知のリンク先(称号ロードマップがある
-// プロフィールページ)。バッジ通知と同じ遷移先を使う。
-const notificationLinkUrlForDesignation = "/users"
+// ホーム)。バッジ通知と同じ遷移先を使う(経緯は notificationLinkUrlForBadge を参照)。
+const notificationLinkUrlForDesignation = "/"
 
 // rankRange はwebapp/src/app/utils/designationRank.tsのRANKSと同じ、称号tierを
 // まとめた「ランク」のグルーピング。ランク自体は独自の永続データを持たず現在のtierから

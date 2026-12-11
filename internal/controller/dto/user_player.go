@@ -23,7 +23,7 @@ type UserPlayerCreateResponse struct {
 }
 
 // UserPlayerCityleagueResultResponse は連携済みプレイヤーIDの入賞1件。
-// トレーナー情報ページでは入賞1件を1枚のカードとして並べるため、
+// ホームの称号のパネルでは入賞1件を1枚のカードとして並べるため、
 // CityleagueResultGetResponse のようなイベント単位の入れ子にはしない。
 type UserPlayerCityleagueResultResponse struct {
 	OfficialEventId      uint      `json:"official_event_id"`

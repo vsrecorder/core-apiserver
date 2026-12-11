@@ -80,7 +80,9 @@ const (
 	ExitCodeNG
 )
 
-const notificationLinkUrl = "/users"
+// notificationLinkUrl は、ここで作る通知(バッジ・称号・ランク)のリンク先。称号とバッジのパネルが
+// あるホームへ送る(usecase の notificationLinkUrlForBadge / notificationLinkUrlForDesignation と同じ値)。
+const notificationLinkUrl = "/"
 
 // entropy はULID生成用の乱数源。称号・ランクアップ等、同じachievedAtで複数件の
 // 通知を連続作成するケースで生成順とID順を一致させるため、単調増加なDefaultEntropyを使う

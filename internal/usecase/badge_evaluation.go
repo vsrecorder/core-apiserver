@@ -27,8 +27,12 @@ const (
 // webappのNotificationCategoryと一致させる。
 const NotificationCategoryBadge = "badge"
 
-// notificationLinkUrlForBadge はバッジ獲得通知のリンク先(バッジ一覧があるプロフィールページ)。
-const notificationLinkUrlForBadge = "/users"
+// notificationLinkUrlForBadge はバッジ獲得通知のリンク先(バッジの一覧があるホーム)。
+//
+// 以前はトレーナー情報のページ(/users)だったが、webapp がそのページから称号とバッジのパネルを
+// 外した(今はホームにだけある)。保存済みの通知は "/users" を持ったままなので、webapp が
+// 押したときにホームへ読み替える(webapp の utils/notificationLink)。
+const notificationLinkUrlForBadge = "/"
 
 // badgeAchievedNotificationTitle はバッジ獲得通知の見出し。
 const badgeAchievedNotificationTitle = "バッジを獲得しました"

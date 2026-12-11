@@ -1118,7 +1118,7 @@ func TestMcpController(t *testing.T) {
 	})
 
 	t.Run("tools/list", func(t *testing.T) {
-		t.Run("正常系_読み取りのツール13本だけを返し引数に利用者を指す項目が無い", func(t *testing.T) {
+		t.Run("正常系_読み取りのツール14本だけを返し引数に利用者を指す項目が無い", func(t *testing.T) {
 			r, _ := setup4TestMcpController(t, true)
 
 			res := decodeMcpResponse(t, doMcp(t, r, "POST", mcpRequestBody(t, "tools/list", nil), testMcpToken))
@@ -1169,19 +1169,23 @@ func TestMcpController(t *testing.T) {
 
 			// ツールを足したら、ここと ADR の D4 を揃えること。
 			// 誰のデータを読むかはアクセスキーだけで決まり、引数では指定できない。
-			require.Len(t, result.Tools, 13)
-			require.ElementsMatch(t, []string{"from", "to", "deck_id", "event_type", "limit", "cursor"}, properties[mcpToolListRecords])
+			require.Len(t, result.Tools, 14)
+			require.ElementsMatch(t, []string{"from", "to", "deck_id", "event_type", "event_category", "limit", "cursor"}, properties[mcpToolListRecords])
 			require.ElementsMatch(t, []string{"record_id"}, properties[mcpToolGetRecord])
 			require.ElementsMatch(t, []string{
-				"opponent_deck", "result", "deck_id", "from", "to", "event_type", "stage", "has_memo", "limit", "cursor",
+				"opponent_deck", "result", "deck_id", "from", "to", "event_type", "event_category", "stage", "has_memo", "memo_query", "limit", "cursor",
 			}, properties[mcpToolListMatches])
 			require.ElementsMatch(t, []string{"include_archived", "limit", "cursor"}, properties[mcpToolListDecks])
 			require.ElementsMatch(t, []string{"deck_id"}, properties[mcpToolGetDeck])
-			// 成績の3本は、期間の引数が同じ名前・同じ意味で揃っている
-			period := []string{"year_month", "week", "season", "environment_id", "exclude_default_results"}
+			// 成績の3本は、期間とイベントの引数が同じ名前・同じ意味で揃っている
+			period := []string{"year_month", "week", "season", "environment_id", "exclude_default_results", "event_type", "event_category"}
 			require.ElementsMatch(t, period, properties[mcpToolGetOverallStats])
 			require.ElementsMatch(t, period, properties[mcpToolGetDeckStats])
 			require.ElementsMatch(t, append([]string{"deck_id", "limit"}, period...), properties[mcpToolGetOpponentDeckStats])
+			// 推移は期間を日付の範囲で取る(環境・シーズンは取らない)。イベントの引数はほかの成績と同じ
+			require.ElementsMatch(t, []string{
+				"unit", "from", "to", "deck_id", "exclude_default_results", "event_type", "event_category",
+			}, properties[mcpToolGetStatsTrend])
 			require.Empty(t, properties[mcpToolListEnvironments])
 			require.ElementsMatch(t, []string{"from", "to"}, properties[mcpToolListMyGymEvents])
 			require.ElementsMatch(t, []string{"season"}, properties[mcpToolGetDesignation])
@@ -1189,9 +1193,10 @@ func TestMcpController(t *testing.T) {
 			require.ElementsMatch(t, []string{"season"}, properties[mcpToolGetDesignationDistribution])
 
 			// 定義の大きさ。AI エージェントは会話のたびに(Muse はコネクタを作るときに)これを読む。
-			// 出力のスキーマを載せていた頃は 38KB あった(ツール 9 本)。いまはツール 13 本で 23KB 台。
-			// 説明を足すときは、ここが落ちない範囲で。
-			require.Less(t, len(res.Result), 24*1024, "tools/list の応答が大きすぎる")
+			// 出力のスキーマを載せていた頃は 38KB あった(ツール 9 本)。ツール 13 本のときは 23KB 台、14 本で 29.9KB。
+			// 目安は 2026-12-12 に運営者の判断で 24KB から 32KB に上げた(推移のツールと、イベント・メモの
+			// 語での絞り込みを足すため)。説明を足すときは、ここが落ちない範囲で。
+			require.Less(t, len(res.Result), 32*1024, "tools/list の応答が大きすぎる")
 			t.Logf("tools/list の応答: %d バイト", len(res.Result))
 
 			// list_matches の対戦は、記録の情報と対戦の中身(get_record の matches と同じ項目)が
@@ -1281,14 +1286,14 @@ func TestMcpController(t *testing.T) {
 			mockUsecase.EXPECT().ListRecords(gomock.Any(), testMcpUID, gomock.Any()).DoAndReturn(
 				func(_ context.Context, _ string, filter *entity.McpRecordFilter) ([]*entity.McpRecord, *entity.McpRecordCursor, error) {
 					require.Equal(t, &entity.McpRecordFilter{
-						From: "2026-11-01", To: "2026-11-30", DeckId: "deck-1", EventType: entity.McpEventTypeTonamel, Limit: 5,
+						From: "2026-11-01", To: "2026-11-30", DeckId: "deck-1", EventType: entity.McpEventTypeOfficial, EventCategory: "ジムイベント", Limit: 5,
 					}, filter)
 					return []*entity.McpRecord{}, nil, nil
 				},
 			)
 
 			isError, text, structured := callMcpTool(t, r, testMcpToken, "list_records", map[string]any{
-				"from": "2026-11-01", "to": "2026-11-30", "deck_id": "deck-1", "event_type": "tonamel", "limit": 5,
+				"from": "2026-11-01", "to": "2026-11-30", "deck_id": "deck-1", "event_type": "official", "event_category": "ジムイベント", "limit": 5,
 			})
 
 			require.False(t, isError, text)
@@ -1935,6 +1940,89 @@ func TestMcpControllerStats(t *testing.T) {
 		return ret
 	}
 
+	withTurns := func(deck *entity.OpponentDeckUsage, turns *entity.OpponentDeckTurns) *entity.OpponentDeckUsage {
+		deck.Turns = turns
+
+		return deck
+	}
+
+	t.Run("イベントでの絞り込み", func(t *testing.T) {
+		t.Run("正常系_成績の3本とも種類と種別をそのまま条件に直す", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			want := &entity.McpStatFilter{YearMonth: "2026-11", EventType: entity.McpEventTypeOfficial, EventCategory: "シティリーグ"}
+			mockUsecase.EXPECT().GetOverallStats(gomock.Any(), testMcpUID, want).Return(&entity.UserStat{}, nil)
+			mockUsecase.EXPECT().GetDeckStats(gomock.Any(), testMcpUID, want).Return(&entity.McpDeckStats{}, nil)
+			mockUsecase.EXPECT().GetOpponentDeckStats(gomock.Any(), testMcpUID, want, "", 0).Return(&entity.McpOpponentDeckStats{}, nil)
+
+			for _, tool := range []string{"get_overall_stats", "get_deck_stats", "get_opponent_deck_stats"} {
+				isError, text, _ := callMcpTool(t, r, testMcpToken, tool, map[string]any{
+					"year_month": "2026-11", "event_type": "official", "event_category": "シティリーグ",
+				})
+
+				require.False(t, isError, tool+": "+text)
+			}
+		})
+
+		t.Run("正常系_種類だけ・種別だけでも絞れ種別はどの値も通る", func(t *testing.T) {
+			tests := []struct {
+				arguments map[string]any
+				want      *entity.McpStatFilter
+			}{
+				{map[string]any{"event_type": "tonamel"}, &entity.McpStatFilter{EventType: entity.McpEventTypeTonamel}},
+				{map[string]any{"event_type": "unofficial"}, &entity.McpStatFilter{EventType: entity.McpEventTypeUnofficial}},
+			}
+			for _, category := range entity.McpOfficialEventCategories {
+				tests = append(tests, struct {
+					arguments map[string]any
+					want      *entity.McpStatFilter
+				}{map[string]any{"event_category": category}, &entity.McpStatFilter{EventCategory: category}})
+			}
+			require.Len(t, tests, 8)
+
+			for _, tt := range tests {
+				r, mockUsecase := setup4TestMcpController(t, true)
+				mockUsecase.EXPECT().GetOverallStats(gomock.Any(), testMcpUID, tt.want).Return(&entity.UserStat{}, nil)
+
+				isError, text, _ := callMcpTool(t, r, testMcpToken, "get_overall_stats", tt.arguments)
+
+				require.False(t, isError, text)
+			}
+		})
+
+		t.Run("異常系_種類や種別が正しくなければどのツールも集計せずに直し方を返す", func(t *testing.T) {
+			tests := []struct {
+				name      string
+				arguments map[string]any
+				want      string
+			}{
+				{"知らない種類", map[string]any{"event_type": "friend"}, "event_type は official・tonamel・unofficial"},
+				{"知らない種別", map[string]any{"event_category": "ジムバトル"}, "event_category は 大型大会・シティリーグ・トレーナーズリーグ・ジムイベント・オーガナイザーイベント・その他 のいずれか"},
+				{"種別を英語で渡した", map[string]any{"event_category": "city_league"}, "event_category は 大型大会"},
+				{"種別の前後に空白", map[string]any{"event_category": " シティリーグ"}, "event_category は 大型大会"},
+				// 種別を持つのは公式イベントだけ。0 件を返すと「その種類の記録が無い」と読まれる
+				{"Tonamelの大会に種別", map[string]any{"event_type": "tonamel", "event_category": "シティリーグ"}, "event_type は省略するか official"},
+				{"自分で作ったイベントに種別", map[string]any{"event_type": "unofficial", "event_category": "その他"}, "event_type は省略するか official"},
+			}
+
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					// usecase のモックに EXPECT を置いていないので、データを引いたらテストが落ちる
+					r, _ := setup4TestMcpController(t, true)
+
+					for _, tool := range []string{
+						"get_overall_stats", "get_deck_stats", "get_opponent_deck_stats", "get_stats_trend", "list_records", "list_matches",
+					} {
+						isError, text, _ := callMcpTool(t, r, testMcpToken, tool, tt.arguments)
+
+						require.True(t, isError, tool)
+						require.Contains(t, text, tt.want, tool)
+					}
+				})
+			}
+		})
+	})
+
 	t.Run("get_overall_stats", func(t *testing.T) {
 		t.Run("正常系_何も指定しなければ全期間の成績を返す", func(t *testing.T) {
 			r, mockUsecase := setup4TestMcpController(t, true)
@@ -2118,9 +2206,11 @@ func TestMcpControllerStats(t *testing.T) {
 				TotalMatches: 20,
 				TotalDecks:   7,
 				Decks: []*entity.OpponentDeckUsage{
-					// 8 戦 3 勝 4 敗 → 1 分
-					entity.NewOpponentDeckUsage("ドラパルトex", 8, 0.4, 3, 4, 3.0/7.0, sprites("0887")),
-					entity.NewOpponentDeckUsage("サーナイト", 5, 0.25, 5, 0, 1, sprites()),
+					// 8 戦 3 勝 4 敗 → 1 分。ゲームは先攻 6(2 勝)・後攻 3(2 勝)
+					withTurns(entity.NewOpponentDeckUsage("ドラパルトex", 8, 0.4, 3, 4, 3.0/7.0, sprites("0887")),
+						&entity.OpponentDeckTurns{GoFirstCount: 6, GoFirstWins: 2, GoSecondCount: 3, GoSecondWins: 2}),
+					// 先攻後攻を記録したゲームが無い
+					withTurns(entity.NewOpponentDeckUsage("サーナイト", 5, 0.25, 5, 0, 1, sprites()), &entity.OpponentDeckTurns{}),
 				},
 				PokemonSpriteNames: map[string]string{"0887": "ドラパルト"},
 			}, nil)
@@ -2136,11 +2226,15 @@ func TestMcpControllerStats(t *testing.T) {
 				"opponent_decks": [
 					{
 						"opponent_deck": "ドラパルトex", "opponent_pokemon": ["ドラパルト"],
-						"result": {"matches": 8, "wins": 3, "losses": 4, "draws": 1, "win_rate": 0.429}, "share": 0.4
+						"result": {"matches": 8, "wins": 3, "losses": 4, "draws": 1, "win_rate": 0.429}, "share": 0.4,
+						"went_first": {"games": 6, "wins": 2, "win_rate": 0.333},
+						"went_second": {"games": 3, "wins": 2, "win_rate": 0.667}
 					},
 					{
 						"opponent_deck": "サーナイト", "opponent_pokemon": [],
-						"result": {"matches": 5, "wins": 5, "losses": 0, "draws": 0, "win_rate": 1}, "share": 0.25
+						"result": {"matches": 5, "wins": 5, "losses": 0, "draws": 0, "win_rate": 1}, "share": 0.25,
+						"went_first": {"games": 0, "wins": 0, "win_rate": 0},
+						"went_second": {"games": 0, "wins": 0, "win_rate": 0}
 					}
 				]
 			}`, string(structured))
@@ -2360,16 +2454,42 @@ func TestMcpControllerMatches(t *testing.T) {
 			// 相手のデッキの前に半角の空白、後ろに全角の空白を付けて渡す
 			isError, text, structured := callMcpTool(t, r, testMcpToken, "list_matches", map[string]any{
 				"opponent_deck": " ドラパルト ex\u3000", "result": "lose", "deck_id": "deck-1", "from": "2026-11-01", "to": "2026-11-30",
-				"event_type": "official", "stage": "final", "has_memo": true, "limit": 5,
+				"event_type": "official", "event_category": "シティリーグ", "stage": "final", "has_memo": true, "memo_query": " 事故\u3000", "limit": 5,
 			})
 
 			require.False(t, isError, text)
 			require.Equal(t, &entity.McpMatchFilter{
 				OpponentDeck: "ドラパルト ex", Result: "lose", DeckId: "deck-1", From: "2026-11-01", To: "2026-11-30",
-				EventType: entity.McpEventTypeOfficial, Stage: entity.McpMatchStageFinal, HasMemo: true, Limit: 5,
+				EventType: entity.McpEventTypeOfficial, EventCategory: "シティリーグ", Stage: entity.McpMatchStageFinal,
+				HasMemo: true, MemoQuery: "事故", Limit: 5,
 			}, filter.Load())
 			// 対戦が無くても matches は空の配列(null ではない)。続きが無ければ next_cursor は出ない
 			require.JSONEq(t, `{"matches": []}`, string(structured))
+		})
+
+		t.Run("正常系_メモの語は上限の長さまで通り空白だけなら指定なしとして扱う", func(t *testing.T) {
+			tests := []struct {
+				name string
+				arg  string
+				want string
+			}{
+				{"上限ちょうどの100文字", strings.Repeat("あ", 100), strings.Repeat("あ", 100)},
+				{"空白だけ", " \u3000 ", ""},
+				// LIKE の記号はそのまま渡す(エスケープはリポジトリがする)
+				{"LIKEの記号", "100%_\\", "100%_\\"},
+			}
+
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					r, mockUsecase := setup4TestMcpController(t, true)
+					filter := captureListMatches(mockUsecase, testMcpUID, &entity.McpMatchList{})
+
+					isError, text, _ := callMcpTool(t, r, testMcpToken, "list_matches", map[string]any{"memo_query": tt.arg})
+
+					require.False(t, isError, text)
+					require.Equal(t, &entity.McpMatchFilter{MemoQuery: tt.want}, filter.Load())
+				})
+			}
 		})
 
 		t.Run("正常系_結果と段階のどの値も条件に直せる", func(t *testing.T) {
@@ -2592,6 +2712,10 @@ func TestMcpControllerMatches(t *testing.T) {
 				{"fromがtoより後", map[string]any{"from": "2026-12-01", "to": "2026-11-30"}, "from は to と同じか"},
 				{"event_typeが知らない値", map[string]any{"event_type": "friend"}, "event_type は official"},
 				{"stageが知らない値", map[string]any{"stage": "semifinal"}, "stage は qualifying・final"},
+				{"memo_queryが長すぎる", map[string]any{"memo_query": strings.Repeat("あ", 101)}, "memo_query が正しくありません"},
+				// DB が受け付けない文字。SQL のエラー(内部エラーのログ)にする前に断る
+				{"memo_queryにNUL", map[string]any{"memo_query": "事\x00故"}, "memo_query が正しくありません"},
+				{"memo_queryに改行", map[string]any{"memo_query": "事故\nサイド落ち"}, "memo_query が正しくありません"},
 				{"limitが負", map[string]any{"limit": -1}, "limit は 1 以上"},
 				{"cursorがbase64でない", map[string]any{"cursor": "!!!"}, "cursor が正しくありません"},
 				{"cursorがJSONでない", map[string]any{"cursor": garbageCursor("not json")}, "cursor が正しくありません"},
@@ -3213,6 +3337,194 @@ func TestMcpControllerDesignationDistribution(t *testing.T) {
 			mockUsecase.EXPECT().GetDesignationDistribution(gomock.Any(), "").Return(nil, errors.New("pq: connection refused"))
 
 			isError, text, _ = callMcpTool(t, r, testMcpToken, "get_designation_distribution", nil)
+
+			require.True(t, isError)
+			require.Equal(t, mcpInternalErrorMessage, text)
+		})
+	})
+}
+
+func TestMcpControllerStatsTrend(t *testing.T) {
+	// 「今日」を決める時計を止める。2026-12-12 は土曜(その週の月曜は 12/7)
+	now := time.Date(2026, 12, 12, 22, 0, 0, 0, time.Local)
+	nowFunc := mcpNow
+	mcpNow = func() time.Time { return now }
+	t.Cleanup(func() { mcpNow = nowFunc })
+
+	day := func(year int, month time.Month, d int) time.Time {
+		return time.Date(year, month, d, 0, 0, 0, 0, time.Local)
+	}
+
+	// captureTrend は、usecase に渡った条件を控える(返すのは空の推移)
+	captureTrend := func(mockUsecase *mock_usecase.MockMcpInterface, uid string) *atomic.Pointer[entity.McpStatsTrendFilter] {
+		var captured atomic.Pointer[entity.McpStatsTrendFilter]
+		mockUsecase.EXPECT().GetStatsTrend(gomock.Any(), uid, gomock.Any()).DoAndReturn(
+			func(_ context.Context, _ string, filter *entity.McpStatsTrendFilter) ([]*entity.StatTrendBucket, error) {
+				captured.Store(filter)
+				return []*entity.StatTrendBucket{}, nil
+			},
+		)
+
+		return &captured
+	}
+
+	t.Run("get_stats_trend", func(t *testing.T) {
+		t.Run("正常系_月ごとの成績を古い順に返し対戦の無い月も0の行で返す", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().GetStatsTrend(gomock.Any(), testMcpUID, &entity.McpStatsTrendFilter{
+				Unit: entity.McpStatsTrendUnitMonth, From: day(2026, 10, 1), To: day(2027, 1, 1),
+			}).Return([]*entity.StatTrendBucket{
+				// 10 戦 6 勝 3 敗 → 1 分。勝率は 6 ÷ 9
+				{Start: day(2026, 10, 1), TotalMatches: 10, Wins: 6, Losses: 3, WinRate: 6.0 / 9.0},
+				{Start: day(2026, 11, 1)},
+				{Start: day(2026, 12, 1), TotalMatches: 4, Wins: 1, Losses: 3, WinRate: 0.25},
+			}, nil)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "get_stats_trend", map[string]any{
+				"from": "2026-10-20", "to": "2026-12-05",
+			})
+
+			require.False(t, isError, text)
+			// from・to は、指定した日ではなく、返した範囲(月の初日〜月の末日)
+			require.JSONEq(t, `{
+				"unit": "month", "from": "2026-10-01", "to": "2026-12-31",
+				"periods": [
+					{"period": "2026-10", "result": {"matches": 10, "wins": 6, "losses": 3, "draws": 1, "win_rate": 0.667}},
+					{"period": "2026-11", "result": {"matches": 0, "wins": 0, "losses": 0, "draws": 0, "win_rate": 0}},
+					{"period": "2026-12", "result": {"matches": 4, "wins": 1, "losses": 3, "draws": 0, "win_rate": 0.25}}
+				]
+			}`, string(structured))
+			require.JSONEq(t, string(structured), text)
+		})
+
+		t.Run("正常系_週ごとは月曜の日付を区切りの名前にする", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().GetStatsTrend(gomock.Any(), testMcpUID, &entity.McpStatsTrendFilter{
+				Unit: entity.McpStatsTrendUnitWeek, From: day(2026, 11, 30), To: day(2026, 12, 14),
+			}).Return([]*entity.StatTrendBucket{
+				{Start: day(2026, 11, 30), TotalMatches: 3, Wins: 3, WinRate: 1},
+				{Start: day(2026, 12, 7)},
+			}, nil)
+
+			// 12/2 は水曜、12/12 は土曜
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "get_stats_trend", map[string]any{
+				"unit": "week", "from": "2026-12-02", "to": "2026-12-12",
+			})
+
+			require.False(t, isError, text)
+			require.JSONEq(t, `{
+				"unit": "week", "from": "2026-11-30", "to": "2026-12-13",
+				"periods": [
+					{"period": "2026-11-30", "result": {"matches": 3, "wins": 3, "losses": 0, "draws": 0, "win_rate": 1}},
+					{"period": "2026-12-07", "result": {"matches": 0, "wins": 0, "losses": 0, "draws": 0, "win_rate": 0}}
+				]
+			}`, string(structured))
+		})
+
+		t.Run("正常系_期間は月や週の境目に揃え省略すると今日までの12区切りにする", func(t *testing.T) {
+			tests := []struct {
+				name      string
+				arguments map[string]any
+				unit      string
+				from      time.Time
+				to        time.Time
+			}{
+				{"何も指定しなければ今月までの12か月", nil, "month", day(2026, 1, 1), day(2027, 1, 1)},
+				{"週ごとで何も指定しなければ今週までの12週", map[string]any{"unit": "week"}, "week", day(2026, 9, 21), day(2026, 12, 14)},
+				{"fromだけなら今日を含む月まで", map[string]any{"from": "2026-08-31"}, "month", day(2026, 8, 1), day(2027, 1, 1)},
+				{"toだけならその月までの12か月", map[string]any{"to": "2026-03-15"}, "month", day(2025, 4, 1), day(2026, 4, 1)},
+				{"週ごとでtoだけならその週までの12週", map[string]any{"unit": "week", "to": "2026-03-01"}, "week", day(2025, 12, 8), day(2026, 3, 2)},
+				{"同じ日を指定するとその月だけ", map[string]any{"from": "2026-02-10", "to": "2026-02-10"}, "month", day(2026, 2, 1), day(2026, 3, 1)},
+				{"月曜から日曜を指定するとその週だけ", map[string]any{"unit": "week", "from": "2026-12-07", "to": "2026-12-13"}, "week", day(2026, 12, 7), day(2026, 12, 14)},
+				{"日曜と月曜をまたぐと2週", map[string]any{"unit": "week", "from": "2026-12-06", "to": "2026-12-07"}, "week", day(2026, 11, 30), day(2026, 12, 14)},
+				{"年をまたぐ月", map[string]any{"from": "2025-12-31", "to": "2026-01-01"}, "month", day(2025, 12, 1), day(2026, 2, 1)},
+				// 上限ちょうど(120 か月・120 週)は通る
+				{"120か月", map[string]any{"from": "2017-01-31"}, "month", day(2017, 1, 1), day(2027, 1, 1)},
+				{"120週", map[string]any{"unit": "week", "from": "2024-08-26"}, "week", day(2024, 8, 26), day(2026, 12, 14)},
+			}
+
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					r, mockUsecase := setup4TestMcpController(t, true)
+					filter := captureTrend(mockUsecase, testMcpUID)
+
+					isError, text, _ := callMcpTool(t, r, testMcpToken, "get_stats_trend", tt.arguments)
+
+					require.False(t, isError, text)
+					require.Equal(t, &entity.McpStatsTrendFilter{Unit: tt.unit, From: tt.from, To: tt.to}, filter.Load())
+				})
+			}
+		})
+
+		t.Run("正常系_デッキとイベントと不戦の指定をそのまま条件に直しアクセスキーの持ち主で引く", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+			filter := captureTrend(mockUsecase, testMcpOtherUID)
+
+			isError, text, _ := callMcpTool(t, r, testMcpOtherToken, "get_stats_trend", map[string]any{
+				"unit": "month", "from": "2026-11-01", "to": "2026-11-30", "deck_id": "deck-1",
+				"event_type": "official", "event_category": "シティリーグ", "exclude_default_results": true,
+			})
+
+			require.False(t, isError, text)
+			require.Equal(t, &entity.McpStatsTrendFilter{
+				Unit: entity.McpStatsTrendUnitMonth, From: day(2026, 11, 1), To: day(2026, 12, 1), DeckId: "deck-1",
+				ExcludeDefaultMatches: true, EventType: entity.McpEventTypeOfficial, EventCategory: "シティリーグ",
+			}, filter.Load())
+		})
+
+		t.Run("異常系_引数が正しくなければ集計せずに直し方を返す", func(t *testing.T) {
+			tests := []struct {
+				name      string
+				arguments map[string]any
+				want      string
+			}{
+				{"unitが知らない値", map[string]any{"unit": "day"}, "unit は month・week"},
+				{"unitが大文字", map[string]any{"unit": "Month"}, "unit は month・week"},
+				{"fromの形式", map[string]any{"from": "2026-11"}, "from は YYYY-MM-DD"},
+				{"fromが実在しない日", map[string]any{"from": "2026-02-30"}, "from は YYYY-MM-DD"},
+				{"fromが0年", map[string]any{"from": "0000-01-01"}, "from は YYYY-MM-DD"},
+				{"toの形式", map[string]any{"to": "2026/12/31"}, "to は YYYY-MM-DD"},
+				{"toが0年", map[string]any{"to": "0000-12-31"}, "to は YYYY-MM-DD"},
+				{"fromがtoより後", map[string]any{"from": "2026-12-01", "to": "2026-10-31"}, "from は to と同じか"},
+				// 同じ月の中でも、前後が逆なら断る(月に揃えたあとでは見分けられない)
+				{"同じ月の中でfromがtoより後", map[string]any{"from": "2026-11-20", "to": "2026-11-05"}, "from は to と同じか"},
+				{"fromが今日より後でtoを省略", map[string]any{"from": "2026-12-13"}, "to を省略すると今日"},
+				{"121か月", map[string]any{"from": "2016-12-31"}, "期間が長すぎます"},
+				{"121週", map[string]any{"unit": "week", "from": "2024-08-25"}, "期間が長すぎます"},
+				{"とても遠い日付", map[string]any{"from": "0001-01-01", "to": "9999-11-30"}, "期間が長すぎます"},
+				// 区切りに揃えると年が 1〜9999 の外へ出る日付(0000 年の区切りや 5 桁の年を返さない)
+				{"toの月の終わりが10000年", map[string]any{"from": "9999-12-01", "to": "9999-12-31"}, "期間の年が扱える範囲を超えています"},
+				{"toの週の終わりが10000年", map[string]any{"unit": "week", "from": "9999-12-01", "to": "9999-12-31"}, "期間の年が扱える範囲を超えています"},
+				{"fromを省略すると0000年までさかのぼる", map[string]any{"to": "0001-01-15"}, "期間の年が扱える範囲を超えています"},
+				{"fromを省略すると0000年の週までさかのぼる", map[string]any{"unit": "week", "to": "0001-01-15"}, "期間の年が扱える範囲を超えています"},
+				{"deck_idに記号", map[string]any{"deck_id": "deck 1'"}, "deck_id が正しくありません"},
+				{"deck_idが長すぎる", map[string]any{"deck_id": strings.Repeat("a", 27)}, "deck_id が正しくありません"},
+				// ほかの成績のツールの期間の引数は、推移では受けない
+				{"年月で指定しようとした", map[string]any{"year_month": "2026-11"}, "year_month"},
+				{"環境で指定しようとした", map[string]any{"environment_id": "m7"}, "environment_id"},
+				{"利用者を指定しようとした", map[string]any{"user_id": testMcpOtherUID}, "user_id"},
+			}
+
+			for _, tt := range tests {
+				t.Run(tt.name, func(t *testing.T) {
+					// usecase のモックに EXPECT を置いていないので、集計したらテストが落ちる
+					r, _ := setup4TestMcpController(t, true)
+
+					isError, text, _ := callMcpTool(t, r, testMcpToken, "get_stats_trend", tt.arguments)
+
+					require.True(t, isError)
+					require.Contains(t, text, tt.want)
+				})
+			}
+		})
+
+		t.Run("異常系_内部のエラーは原因を出さず決まった文言で返す", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+			mockUsecase.EXPECT().GetStatsTrend(gomock.Any(), testMcpUID, gomock.Any()).Return(nil, errors.New("pq: connection refused"))
+
+			isError, text, _ := callMcpTool(t, r, testMcpToken, "get_stats_trend", nil)
 
 			require.True(t, isError)
 			require.Equal(t, mcpInternalErrorMessage, text)

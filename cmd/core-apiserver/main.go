@@ -623,6 +623,7 @@ func main() {
 			infrastructure.NewUserStat(db),
 			infrastructure.NewDeckUsageStat(db),
 			infrastructure.NewOpponentDeckUsageStat(db),
+			infrastructure.NewUserStatHistory(db),
 			infrastructure.NewEnvironment(db),
 			infrastructure.NewOfficialEventEnvironment(db),
 			infrastructure.NewChampionshipSeries(db),

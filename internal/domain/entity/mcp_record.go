@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"slices"
 	"time"
 )
 
@@ -31,6 +32,43 @@ func IsValidMcpEventType(value string) bool {
 	return false
 }
 
+// McpOfficialEventCategories は、絞り込みに使える公式イベントの種別の名前(official_events.type_name)。
+// 記録の event.category に入る値と同じ。
+// 公式サイトに種別が増えたら、ここと mcpOfficialEventTypeIds へ足すまで絞り込みには使えない(記録には出る)。
+var McpOfficialEventCategories = []string{
+	"大型大会",
+	"シティリーグ",
+	"トレーナーズリーグ",
+	"ジムイベント",
+	"オーガナイザーイベント",
+	"その他",
+}
+
+// mcpOfficialEventTypeIds は、種別の名前から公式の種別の ID(official_events.type_id)を引く表。
+//
+// 引数は名前で受けるが、問い合わせは ID で絞る。名前は公式 API の値をそのまま保存したもので、
+// 公式サイトが表記を変えると、名前で絞っていた場合は新しいイベントに黙って当たらなくなる。
+// ID は webapp の判定(officialEventHelpers)や公式イベントの検索でも使っている、変わらないほうの値。
+var mcpOfficialEventTypeIds = map[string]uint{
+	"大型大会":        1,
+	"シティリーグ":      2,
+	"トレーナーズリーグ":   3,
+	"ジムイベント":      4,
+	"オーガナイザーイベント": 6,
+	"その他":         7,
+}
+
+// IsValidMcpOfficialEventCategory は value が絞り込みに使える公式イベントの種別かを返す。
+func IsValidMcpOfficialEventCategory(value string) bool {
+	return slices.Contains(McpOfficialEventCategories, value)
+}
+
+// McpOfficialEventTypeId は、種別の名前に当たる公式の種別の ID を返す。
+// 知らない名前には 0 を返す(0 の種別は無いので、そのまま絞り込みに使うとどの記録にも当たらない)。
+func McpOfficialEventTypeId(category string) uint {
+	return mcpOfficialEventTypeIds[category]
+}
+
 // McpRecordEvent は記録が紐づくイベント。
 type McpRecordEvent struct {
 	// Type は McpEventTypeOfficial などの種類。
@@ -38,7 +76,7 @@ type McpRecordEvent struct {
 	// Title はイベント名。参照先が見つからない(取り込まれていない・削除された)ときは空文字。
 	Title string
 	// 以下は公式イベントだけが持つ。ほかの種類では空文字。
-	Category string // 種別(ジムバトル・シティリーグなど)
+	Category string // 種別(ジムイベント・シティリーグなど)
 	League   string // リーグ(オープン・ジュニアなど)
 	Place    string // 店舗名。無ければ会場名
 }
@@ -86,7 +124,9 @@ type McpRecordFilter struct {
 	DeckId string
 	// EventType は McpEventTypeOfficial などの種類。
 	EventType string
-	Limit     int
+	// EventCategory は公式イベントの種別(McpOfficialEventCategories の値)。
+	EventCategory string
+	Limit         int
 	// Cursor は続きの位置。先頭からなら nil。
 	Cursor *McpRecordCursor
 }

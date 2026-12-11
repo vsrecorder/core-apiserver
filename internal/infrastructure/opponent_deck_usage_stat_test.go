@@ -2,6 +2,7 @@ package infrastructure
 
 import (
 	"context"
+	"database/sql"
 	"regexp"
 	"strconv"
 	"testing"
@@ -58,6 +59,9 @@ func TestOpponentDeckUsageStatInfrastructure(t *testing.T) {
 		"MatchResultsKeepChronologicalSeqAcrossDecks":            test_OpponentDeckUsageStatInfrastructure_MatchResultsKeepChronologicalSeqAcrossDecks,
 		"TruncatesToNewestMatchesOverLimit":                      test_OpponentDeckUsageStatInfrastructure_TruncatesToNewestMatchesOverLimit,
 		"NotTruncatedAtExactlyLimit":                             test_OpponentDeckUsageStatInfrastructure_NotTruncatedAtExactlyLimit,
+		"WithTurnsCountsGamesPerOpponentDeck":                    test_OpponentDeckUsageStatInfrastructure_WithTurnsCountsGamesPerOpponentDeck,
+		"WithTurnsNoMatchesSkipsGames":                           test_OpponentDeckUsageStatInfrastructure_WithTurnsNoMatchesSkipsGames,
+		"WithTurnsGamesErrorIsReturned":                          test_OpponentDeckUsageStatInfrastructure_WithTurnsGamesErrorIsReturned,
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			fn(t)
@@ -132,6 +136,8 @@ func test_OpponentDeckUsageStatInfrastructure_SameDeckInfoSameSpritesAreAggregat
 	require.Equal(t, 1, stat.Decks[0].Wins)
 	require.Equal(t, 1, stat.Decks[0].Losses)
 	require.InDelta(t, 0.5, stat.Decks[0].WinRate, 0.0001)
+	// 画面向けの集計は先攻・後攻を数えない(ゲームを引く問い合わせを EXPECT していない)。
+	require.Nil(t, stat.Decks[0].Turns)
 }
 
 func test_OpponentDeckUsageStatInfrastructure_NoMatches(t *testing.T) {
@@ -352,4 +358,112 @@ func test_OpponentDeckUsageStatInfrastructure_NotTruncatedAtExactlyLimit(t *test
 	require.NoError(t, mock.ExpectationsWereMet())
 	require.False(t, stat.Truncated)
 	require.Equal(t, 3, stat.TotalMatches)
+}
+
+// opponentTurnsSQL は、対戦ごとに先攻・後攻のゲームを数える問い合わせの全文を返す。
+func opponentTurnsSQL(matchIdArgs string) string {
+	return `SELECT games.match_id AS match_id, COUNT(games.id) AS game_count, ` +
+		`SUM(CASE WHEN games.go_first THEN 1 ELSE 0 END) AS go_first_count, ` +
+		`SUM(CASE WHEN games.go_first AND games.winning_flg THEN 1 ELSE 0 END) AS go_first_wins, ` +
+		`SUM(CASE WHEN games.go_first = false AND games.winning_flg THEN 1 ELSE 0 END) AS go_second_wins ` +
+		`FROM "games" WHERE games.match_id IN (` + matchIdArgs + `) AND games.deleted_at IS NULL GROUP BY "games"."match_id"`
+}
+
+// 先攻・後攻のゲームの成績は MCP の get_opponent_deck_stats だけが使う。対戦ごとに数えたものを、
+// 相手デッキ(デッキ名とスプライトの組)の行へ足し込む。
+func test_OpponentDeckUsageStatInfrastructure_WithTurnsCountsGamesPerOpponentDeck(t *testing.T) {
+	i, mock, err := setup4OpponentDeckUsageStatInfrastructure()
+	require.NoError(t, err)
+
+	userId := "user-turns-01"
+
+	matchRows := sqlmock.NewRows([]string{"match_id", "deck_info", "victory_flg"}).
+		AddRow("match-04", "ゲームなし", true).
+		AddRow("match-03", "ドラパルトex", false).
+		AddRow("match-02", "リザードンex", false).
+		AddRow("match-01", "リザードンex", true)
+
+	mock.ExpectQuery(regexp.QuoteMeta(opponentMatchesSQL(
+		`records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != ''`, 2,
+	))).WithArgs(userId, opponentMatchesLimit).WillReturnRows(matchRows)
+
+	mock.ExpectQuery(regexp.QuoteMeta(
+		`SELECT * FROM "match_pokemon_sprites" WHERE match_id IN ($1,$2,$3,$4) ORDER BY position ASC`,
+	)).WithArgs("match-01", "match-02", "match-03", "match-04").
+		WillReturnRows(sqlmock.NewRows([]string{"match_id", "position", "pokemon_sprite_id"}))
+
+	// match-01: 3ゲーム(先攻2・うち勝ち1、後攻1・勝ち1)。match-02: 2ゲーム(先攻0、後攻2・勝ち0)。
+	// match-03: 1ゲーム(先攻1・勝ち0)。match-04 はゲームが記録されていないので行が返らない。
+	mock.ExpectQuery(regexp.QuoteMeta(opponentTurnsSQL(`$1,$2,$3,$4`))).
+		WithArgs("match-01", "match-02", "match-03", "match-04").
+		WillReturnRows(sqlmock.NewRows([]string{"match_id", "game_count", "go_first_count", "go_first_wins", "go_second_wins"}).
+			AddRow("match-01", 3, 2, 1, 1).
+			AddRow("match-02", 2, 0, 0, 0).
+			AddRow("match-03", 1, 1, 0, 0),
+		)
+
+	stat, err := i.FindOpponentDeckUsageStatWithTurns(context.Background(), userId, repository.StatPeriod{}, "", 0, false)
+
+	require.NoError(t, err)
+	require.Len(t, stat.Decks, 3)
+
+	byName := map[string]*entity.OpponentDeckUsage{}
+	for _, d := range stat.Decks {
+		byName[d.DeckInfo] = d
+	}
+
+	// 同じ相手デッキの2対戦(match-01・match-02)のゲームを足し合わせる。後攻の数はゲーム数−先攻。
+	require.Equal(t, &entity.OpponentDeckTurns{GoFirstCount: 2, GoFirstWins: 1, GoSecondCount: 3, GoSecondWins: 1}, byName["リザードンex"].Turns)
+	require.Equal(t, &entity.OpponentDeckTurns{GoFirstCount: 1}, byName["ドラパルトex"].Turns)
+	// ゲームが記録されていない対戦だけの相手デッキは、nil ではなく 0 件で返す(数えたうえで 0)。
+	require.Equal(t, &entity.OpponentDeckTurns{}, byName["ゲームなし"].Turns)
+
+	// 対戦の勝敗の集計は、先攻・後攻を数えても変わらない。
+	require.Equal(t, 2, byName["リザードンex"].Count)
+	require.Equal(t, 1, byName["リザードンex"].Wins)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func test_OpponentDeckUsageStatInfrastructure_WithTurnsNoMatchesSkipsGames(t *testing.T) {
+	i, mock, err := setup4OpponentDeckUsageStatInfrastructure()
+	require.NoError(t, err)
+
+	userId := "user-turns-02"
+
+	mock.ExpectQuery(regexp.QuoteMeta(opponentMatchesSQL(
+		`records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != ''`, 2,
+	))).WithArgs(userId, opponentMatchesLimit).WillReturnRows(sqlmock.NewRows([]string{"match_id", "deck_info", "victory_flg"}))
+
+	// 対戦が無ければ、スプライトもゲームも引かない(EXPECT していない問い合わせが出れば sqlmock が落とす)。
+	stat, err := i.FindOpponentDeckUsageStatWithTurns(context.Background(), userId, repository.StatPeriod{}, "", 0, false)
+
+	require.NoError(t, err)
+	require.Equal(t, 0, stat.TotalMatches)
+	require.Empty(t, stat.Decks)
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func test_OpponentDeckUsageStatInfrastructure_WithTurnsGamesErrorIsReturned(t *testing.T) {
+	i, mock, err := setup4OpponentDeckUsageStatInfrastructure()
+	require.NoError(t, err)
+
+	userId := "user-turns-03"
+
+	mock.ExpectQuery(regexp.QuoteMeta(opponentMatchesSQL(
+		`records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != ''`, 2,
+	))).WithArgs(userId, opponentMatchesLimit).
+		WillReturnRows(sqlmock.NewRows([]string{"match_id", "deck_info", "victory_flg"}).AddRow("match-01", "リザードンex", true))
+
+	mock.ExpectQuery(regexp.QuoteMeta(
+		`SELECT * FROM "match_pokemon_sprites" WHERE match_id IN ($1) ORDER BY position ASC`,
+	)).WithArgs("match-01").WillReturnRows(sqlmock.NewRows([]string{"match_id", "position", "pokemon_sprite_id"}))
+
+	mock.ExpectQuery(regexp.QuoteMeta(opponentTurnsSQL(`$1`))).WithArgs("match-01").WillReturnError(sql.ErrConnDone)
+
+	// ゲームを数えられなかったら、先攻・後攻だけ 0 にした集計を返さずに失敗にする。
+	stat, err := i.FindOpponentDeckUsageStatWithTurns(context.Background(), userId, repository.StatPeriod{}, "", 0, false)
+
+	require.ErrorIs(t, err, sql.ErrConnDone)
+	require.Nil(t, stat)
+	require.NoError(t, mock.ExpectationsWereMet())
 }

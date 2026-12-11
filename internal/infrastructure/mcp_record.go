@@ -143,6 +143,12 @@ func (i *McpRecord) FindByUserId(
 		tx = tx.Where("r.unofficial_event_id != ''")
 	}
 
+	// 公式イベントの種別。上で繋いだ公式イベント(oe)の種別の ID で絞る
+	// (公式イベントに紐づかない記録は oe が NULL なので当たらない)。
+	if filter.EventCategory != "" {
+		tx = tx.Where("oe.type_id = ?", entity.McpOfficialEventTypeId(filter.EventCategory))
+	}
+
 	if cursor := filter.Cursor; cursor != nil {
 		if cursor.EventDate != "" {
 			// 日付のある区間の途中。より古い日・同じ日でより古い ID・日付の無いもの(最後に並ぶ)が続き。

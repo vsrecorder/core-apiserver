@@ -56,7 +56,7 @@ func (p *queryDeadlineProbe) result() (int, []string) {
 // 期限の無いクエリが混ざると、DB が詰まったときにそのツールが期限を超えて走り続け、同時実行の枠と
 // DB の接続を持ったままになる(ADR の「6 回目の精査」)。sqlmock のテスト
 // (TestMcpSharedQueriesStopAtDeadline)は各メソッドの最初のクエリしか見られないので、ここでは
-// 実 DB にデータを入れて usecase の 13 本を本番と同じ組み立てで流し、実際に流れたクエリを全部見る。
+// 実 DB にデータを入れて usecase の 14 本を本番と同じ組み立てで流し、実際に流れたクエリを全部見る。
 // usecase に repository の呼び出しを足して ctx を渡し忘れた場合も、ここで落ちる。
 func TestIntegrationMcpQueriesCarryDeadline(t *testing.T) {
 	db := setupIntegrationDB(
@@ -147,6 +147,7 @@ func TestIntegrationMcpQueriesCarryDeadline(t *testing.T) {
 		NewUserStat(db),
 		NewDeckUsageStat(db),
 		NewOpponentDeckUsageStat(db),
+		NewUserStatHistory(db),
 		NewEnvironment(db),
 		NewOfficialEventEnvironment(db),
 		NewChampionshipSeries(db),
@@ -206,10 +207,40 @@ func TestIntegrationMcpQueriesCarryDeadline(t *testing.T) {
 		{"get_deck_stats(不戦を除く)", 4, func(ctx context.Context) error {
 			return one(u.GetDeckStats(ctx, uid, &entity.McpStatFilter{ExcludeDefaultMatches: true}))
 		}},
-		{"get_opponent_deck_stats", 2, func(ctx context.Context) error {
+		{"get_overall_stats(イベントで絞る)", 2, func(ctx context.Context) error {
+			return one(u.GetOverallStats(ctx, uid, &entity.McpStatFilter{EventType: entity.McpEventTypeOfficial, EventCategory: "ジムイベント"}))
+		}},
+		{"get_deck_stats(イベントで絞る)", 2, func(ctx context.Context) error {
+			return one(u.GetDeckStats(ctx, uid, &entity.McpStatFilter{EventType: entity.McpEventTypeUnofficial}))
+		}},
+		{"get_stats_trend(月ごと)", 1, func(ctx context.Context) error {
+			return one(u.GetStatsTrend(ctx, uid, &entity.McpStatsTrendFilter{
+				Unit: entity.McpStatsTrendUnitMonth,
+				From: time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local),
+				To:   time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local),
+			}))
+		}},
+		{"get_stats_trend(週ごと・デッキとイベントで絞る)", 1, func(ctx context.Context) error {
+			return one(u.GetStatsTrend(ctx, uid, &entity.McpStatsTrendFilter{
+				Unit:          entity.McpStatsTrendUnitWeek,
+				From:          time.Date(2026, 11, 30, 0, 0, 0, 0, time.Local),
+				To:            time.Date(2026, 12, 28, 0, 0, 0, 0, time.Local),
+				DeckId:        "deck-dl1",
+				EventCategory: "シティリーグ",
+			}))
+		}},
+		{"list_matches(メモの語と種別で絞る)", 1, func(ctx context.Context) error {
+			_, _, err := u.ListMatches(ctx, uid, &entity.McpMatchFilter{Limit: 30, MemoQuery: "事故", EventCategory: "シティリーグ"})
+			return err
+		}},
+		{"list_records(種別で絞る)", 1, func(ctx context.Context) error {
+			_, _, err := u.ListRecords(ctx, uid, &entity.McpRecordFilter{Limit: 20, EventCategory: "シティリーグ"})
+			return err
+		}},
+		{"get_opponent_deck_stats", 3, func(ctx context.Context) error {
 			return one(u.GetOpponentDeckStats(ctx, uid, &entity.McpStatFilter{}, "", 20))
 		}},
-		{"get_opponent_deck_stats(デッキ指定)", 3, func(ctx context.Context) error {
+		{"get_opponent_deck_stats(デッキ指定)", 4, func(ctx context.Context) error {
 			return one(u.GetOpponentDeckStats(ctx, uid, &entity.McpStatFilter{}, "deck-dl1", 20))
 		}},
 		{"list_environments", 4, func(ctx context.Context) error { return one(u.ListPeriods(ctx)) }},

@@ -163,6 +163,21 @@ func (mr *MockMcpInterfaceMockRecorder) GetRecord(ctx, userId, recordId any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetRecord", reflect.TypeOf((*MockMcpInterface)(nil).GetRecord), ctx, userId, recordId)
 }
 
+// GetStatsTrend mocks base method.
+func (m *MockMcpInterface) GetStatsTrend(ctx context.Context, userId string, filter *entity.McpStatsTrendFilter) ([]*entity.StatTrendBucket, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetStatsTrend", ctx, userId, filter)
+	ret0, _ := ret[0].([]*entity.StatTrendBucket)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetStatsTrend indicates an expected call of GetStatsTrend.
+func (mr *MockMcpInterfaceMockRecorder) GetStatsTrend(ctx, userId, filter any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetStatsTrend", reflect.TypeOf((*MockMcpInterface)(nil).GetStatsTrend), ctx, userId, filter)
+}
+
 // ListDecks mocks base method.
 func (m *MockMcpInterface) ListDecks(ctx context.Context, userId string, filter *entity.McpDeckFilter) ([]*entity.McpDeck, string, error) {
 	m.ctrl.T.Helper()

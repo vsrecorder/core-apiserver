@@ -181,6 +181,14 @@ func (i *McpMatch) FindByUserId(
 		tx = tx.Where("r.unofficial_event_id != ''")
 	}
 
+	// 公式イベントの種別。この問い合わせは公式イベントを繋いでいないので、主キーで引いて確かめる。
+	if filter.EventCategory != "" {
+		tx = tx.Where(
+			"EXISTS (SELECT 1 FROM official_events oe WHERE oe.id = r.official_event_id AND oe.type_id = ?)",
+			entity.McpOfficialEventTypeId(filter.EventCategory),
+		)
+	}
+
 	// 段階の判定は、返すときの表記(presenter)と同じ順(決勝トーナメント → 予選)。
 	switch filter.Stage {
 	case entity.McpMatchStageFinal:
@@ -191,6 +199,17 @@ func (i *McpMatch) FindByUserId(
 
 	if filter.HasMemo {
 		tx = tx.Where("m.memo <> ''")
+	}
+
+	if filter.MemoQuery != "" {
+		// 対戦のメモか、その対戦のゲームごとのメモに含まれていれば当たる(返すゲームと同じく、
+		// 本人のゲームだけを見る)。返すメモは先頭だけに切ることがあるが、探すのは全文。
+		pattern := "%" + escapeLikePattern(filter.MemoQuery) + "%"
+		tx = tx.Where(
+			`(m.memo ILIKE ? ESCAPE '\' OR EXISTS (`+
+				`SELECT 1 FROM games mg WHERE mg.match_id = m.id AND mg.user_id = ? AND mg.deleted_at IS NULL AND mg.memo ILIKE ? ESCAPE '\'))`,
+			pattern, userId, pattern,
+		)
 	}
 
 	if cursor := filter.Cursor; cursor != nil {

@@ -41,6 +41,17 @@ type opponentDeckGroup struct {
 	draws   int
 	// 古い順の勝敗。Seq は rows 全体での通し番号
 	results []*entity.OpponentDeckMatchResult
+	// 先攻・後攻のゲームの数(頼まれたときだけ数える)
+	turns entity.OpponentDeckTurns
+}
+
+// opponentMatchTurnResult は、対戦1件のゲームを先攻・後攻で数えたもの。
+type opponentMatchTurnResult struct {
+	MatchId      string
+	GameCount    int
+	GoFirstCount int
+	GoFirstWins  int
+	GoSecondWins int
 }
 
 func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStat(
@@ -50,6 +61,31 @@ func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStat(
 	deckId string,
 	regulationId uint,
 	excludeDefaultMatches bool,
+) (*entity.OpponentDeckUsageStat, error) {
+	return i.findOpponentDeckUsageStat(ctx, userId, period, deckId, regulationId, excludeDefaultMatches, false)
+}
+
+func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStatWithTurns(
+	ctx context.Context,
+	userId string,
+	period repository.StatPeriod,
+	deckId string,
+	regulationId uint,
+	excludeDefaultMatches bool,
+) (*entity.OpponentDeckUsageStat, error) {
+	return i.findOpponentDeckUsageStat(ctx, userId, period, deckId, regulationId, excludeDefaultMatches, true)
+}
+
+// findOpponentDeckUsageStat は相手デッキごとの対戦状況を集計する。
+// withTurns が true なら、相手デッキごとの先攻・後攻のゲームの成績(Turns)も数える。
+func (i *OpponentDeckUsageStat) findOpponentDeckUsageStat(
+	ctx context.Context,
+	userId string,
+	period repository.StatPeriod,
+	deckId string,
+	regulationId uint,
+	excludeDefaultMatches bool,
+	withTurns bool,
 ) (*entity.OpponentDeckUsageStat, error) {
 	var rows []opponentMatchResult
 
@@ -140,6 +176,29 @@ func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStat(
 		spritesByMatch[s.MatchId] = append(spritesByMatch[s.MatchId], s)
 	}
 
+	// 先攻・後攻のゲームの数は、対戦ごとに数えてから相手デッキの行へ足し込む。数え方は使用デッキ別の
+	// 集計(deck_usage_stat.go)と同じ(削除済みのゲームは数えず、先攻でないゲームは後攻に数える)。
+	// 読む対戦は上で上限の数までに絞ってあるので、ここで読む行もその数まで。
+	turnsByMatch := map[string]*opponentMatchTurnResult{}
+	if withTurns {
+		var turnRows []*opponentMatchTurnResult
+		if tx := dbWithDeadline(ctx, i.db).Table("games").
+			Select("games.match_id AS match_id, COUNT(games.id) AS game_count, "+
+				"SUM(CASE WHEN games.go_first THEN 1 ELSE 0 END) AS go_first_count, "+
+				"SUM(CASE WHEN games.go_first AND games.winning_flg THEN 1 ELSE 0 END) AS go_first_wins, "+
+				"SUM(CASE WHEN games.go_first = false AND games.winning_flg THEN 1 ELSE 0 END) AS go_second_wins").
+			Where("games.match_id IN ? AND games.deleted_at IS NULL", matchIds).
+			Group("games.match_id").
+			Scan(&turnRows); tx.Error != nil {
+			logError(ctx, tx.Error)
+			return nil, tx.Error
+		}
+
+		for _, row := range turnRows {
+			turnsByMatch[row.MatchId] = row
+		}
+	}
+
 	// デッキ名が同じでも、対戦相手デッキのスプライト構成が異なれば別デッキとして扱う。
 	// そのためグループキーはデッキ名とスプライト構成の組み合わせにする。
 	groups := make(map[string]*opponentDeckGroup, len(rows))
@@ -160,6 +219,13 @@ func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStat(
 			g = &opponentDeckGroup{deckInfo: r.DeckInfo, sprites: sprites}
 			groups[key] = g
 			order = append(order, key)
+		}
+
+		if turn, ok := turnsByMatch[r.MatchId]; ok {
+			g.turns.GoFirstCount += turn.GoFirstCount
+			g.turns.GoFirstWins += turn.GoFirstWins
+			g.turns.GoSecondCount += turn.GameCount - turn.GoFirstCount
+			g.turns.GoSecondWins += turn.GoSecondWins
 		}
 
 		g.count++
@@ -204,6 +270,10 @@ func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStat(
 
 		deck := entity.NewOpponentDeckUsage(g.deckInfo, g.count, usageRate, g.wins, losses, winRate, pokemonSprites)
 		deck.MatchResults = g.results
+		if withTurns {
+			turns := g.turns
+			deck.Turns = &turns
+		}
 		decks = append(decks, deck)
 	}
 

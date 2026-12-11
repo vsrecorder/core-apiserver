@@ -34,6 +34,10 @@ func IsValidMcpMatchResult(value string) bool {
 	return false
 }
 
+// McpMatchMemoQueryMaxLength は、メモの検索に渡せる文字列の長さ(文字数)の上限。
+// 探す語は短い単語で足りる。長い文字列を何度も照合させないための上限。
+const McpMatchMemoQueryMaxLength = 100
+
 // McpMatchCursor は対戦の検索の「続き」の位置。直前のページの最後の対戦を指す。
 // 並び順(対戦した日の新しい順、同じ日は記録の ID の新しい順、記録の中では並び順)と対になっている。
 type McpMatchCursor struct {
@@ -61,10 +65,15 @@ type McpMatchFilter struct {
 	To   string
 	// EventType は McpEventTypeOfficial などの種類。
 	EventType string
+	// EventCategory は公式イベントの種別(McpOfficialEventCategories の値)。
+	EventCategory string
 	// Stage は McpMatchStageQualifying などの段階。
 	Stage string
 	// HasMemo が true なら、メモのある対戦だけ。
 	HasMemo bool
+	// MemoQuery はメモに含まれる文字列(大文字小文字を区別しない部分一致)。
+	// 対戦のメモと、その対戦のゲームごとのメモのどちらかに含まれていれば当たる。
+	MemoQuery string
 	// Limit は返す件数の上限。0 なら上限なし(続きの位置も返らない)。
 	Limit int
 	// Cursor は続きの位置。先頭からなら nil。

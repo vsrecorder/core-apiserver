@@ -56,3 +56,18 @@ func (mr *MockOpponentDeckUsageStatInterfaceMockRecorder) FindOpponentDeckUsageS
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindOpponentDeckUsageStat", reflect.TypeOf((*MockOpponentDeckUsageStatInterface)(nil).FindOpponentDeckUsageStat), ctx, userId, period, deckId, regulationId, excludeDefaultMatches)
 }
+
+// FindOpponentDeckUsageStatWithTurns mocks base method.
+func (m *MockOpponentDeckUsageStatInterface) FindOpponentDeckUsageStatWithTurns(ctx context.Context, userId string, period repository.StatPeriod, deckId string, regulationId uint, excludeDefaultMatches bool) (*entity.OpponentDeckUsageStat, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindOpponentDeckUsageStatWithTurns", ctx, userId, period, deckId, regulationId, excludeDefaultMatches)
+	ret0, _ := ret[0].(*entity.OpponentDeckUsageStat)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindOpponentDeckUsageStatWithTurns indicates an expected call of FindOpponentDeckUsageStatWithTurns.
+func (mr *MockOpponentDeckUsageStatInterfaceMockRecorder) FindOpponentDeckUsageStatWithTurns(ctx, userId, period, deckId, regulationId, excludeDefaultMatches any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindOpponentDeckUsageStatWithTurns", reflect.TypeOf((*MockOpponentDeckUsageStatInterface)(nil).FindOpponentDeckUsageStatWithTurns), ctx, userId, period, deckId, regulationId, excludeDefaultMatches)
+}

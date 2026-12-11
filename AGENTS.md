@@ -414,6 +414,26 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   `year_month`・`week`・`season` の同時指定は、黙って1つを選ばず引数の誤りとして返す
   （`controller/mcp.go` の `newMcpStatFilter`）。成績のツールを足すときも同じ引数（`dto.McpStatPeriodInput`）と
   同じ組み立てを使う。
+- **MCP の成績のイベントでの絞り込み（`event_type`・`event_category`）は、期間と一緒に
+  `repository.StatPeriod.Event` で運び、`infrastructure.applyStatPeriod` の1か所で付ける。**
+  成績の問い合わせを足すときは `applyStatPeriod` を通す（通さない問い合わせは、イベントで絞っても
+  絞られない数字を黙って返す）。画面の API は `Event` を渡さないので、問い合わせは変わらない。
+  `event_category` は公式イベントの種別の名前（`entity.McpOfficialEventCategories`。記録の
+  `event.category` と同じ値）で受け、問い合わせは種別の ID（`entity.McpOfficialEventTypeId`）で絞る
+  （名前は公式サイトの表記で、変わり得る。種別を足すときは一覧と ID の表の両方へ）。引数の検証は `controller/mcp.go` の `validateMcpEventFilter` に
+  まとめてある（成績・推移・`list_records`・`list_matches` で同じ引数 `dto.McpEventFilterInput`）。
+- **相手デッキ別の先攻・後攻のゲームの成績は、MCP だけが数える**（`FindOpponentDeckUsageStatWithTurns`）。
+  画面の API（`FindOpponentDeckUsageStat`）は数えず、問い合わせも増えない。画面で使うことになったら、
+  口を1つに戻すのではなく、画面の usecase から数えるほうを呼ぶ。
+- **MCP の成績の推移（`get_stats_trend`）は、期間を区切り（月・週）の境目に揃え、対戦の無い区切りも
+  0 件の行で返す。** 揃えるのは `controller/mcp.go` の `newMcpStatsTrendFilter`、埋めるのは
+  `usecase/mcp.go` の `GetStatsTrend`。区切りの数には上限がある（`entity.McpStatsTrendMaxBuckets`）。
+  `DATE_TRUNC` の単位は SQL に文字列で入るので、引数の値をそのまま入れない
+  （`infrastructure/user_stat_history.go` の `FindUserStatTrend`）。
+- **MCP のツールの定義（`tools/list` の応答）は 32KB を目安にする**（`TestMcpController` の
+  「tools/list」が検査する。2026-12-12 にツール 14 本で約 29.9KB）。AI エージェントは会話のたびに
+  これを読む。引数やツールを足すときは、繰り返し載る引数の説明（`dto.McpStatPeriodInput`・
+  `dto.McpEventFilterInput`）を短く保つ。
 - **MCP のレート制限は、ツールの呼び出し(1分60回、`controller.McpToolCallsPerMinute`)と HTTP の要求
   (1分240回、`authentication.ApiTokenRequestsPerMinute`)を別々に数える。1つにまとめない。**
   Meta の Muse は、ツールを1回呼ぶたびに要求を3本(initialize → 通知 → tools/call)送る。要求の数だけで
@@ -444,7 +464,7 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   MCP から呼ぶときは、`i.db` の代わりに `dbWithDeadline(ctx, i.db)` を使う**（`infrastructure/query_deadline.go`。
   期限の付いた ctx のときだけクエリに渡すので、期限の無い画面の API の挙動は変わらない）。足したら
   `TestMcpSharedQueriesStopAtDeadline` にも足す。ツールや、ツールの中の分岐を足したときは、
-  `TestIntegrationMcpQueriesCarryDeadline`（実 DB で 13 本を流し、流れたクエリが全部期限を持つかを見る）に、
+  `TestIntegrationMcpQueriesCarryDeadline`（実 DB で 14 本を流し、流れたクエリが全部期限を持つかを見る）に、
   その経路を通る呼び出しとデータを足す。付け忘れると、DB が詰まったときにそのツールが期限を
   超えて枠と DB の接続を持ち続ける。称号の分布の集計だけは、集計役の要求の期限ではなく専用の期限
   （`McpDesignationDistributionAggregateTimeout`）で止める。

@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -131,6 +132,15 @@ type McpInterface interface {
 		limit int,
 	) (*entity.McpOpponentDeckStats, error)
 
+	// GetStatsTrend は userId の対戦の成績を、filter.Unit(月または週)ごとに分けて古い順に返す。
+	// filter.From から filter.To の手前までの区切りを、対戦が無い区切りも含めてすべて返す。
+	// 数え方はほかの成績と同じ(本人が成績の集計から外した記録は含まない)。
+	GetStatsTrend(
+		ctx context.Context,
+		userId string,
+		filter *entity.McpStatsTrendFilter,
+	) ([]*entity.StatTrendBucket, error)
+
 	// ListPeriods は成績の期間に指定できる環境とシーズンを返す。利用者によらない。
 	ListPeriods(
 		ctx context.Context,
@@ -227,6 +237,7 @@ type Mcp struct {
 	userStatRepository                 repository.UserStatInterface
 	deckUsageStatRepository            repository.DeckUsageStatInterface
 	opponentDeckUsageStatRepository    repository.OpponentDeckUsageStatInterface
+	userStatHistoryRepository          repository.UserStatHistoryInterface
 	environmentRepository              repository.EnvironmentInterface
 	officialEventEnvironmentRepository repository.OfficialEventEnvironmentInterface
 	championshipSeriesRepository       repository.ChampionshipSeriesInterface
@@ -250,6 +261,7 @@ func NewMcp(
 	userStatRepository repository.UserStatInterface,
 	deckUsageStatRepository repository.DeckUsageStatInterface,
 	opponentDeckUsageStatRepository repository.OpponentDeckUsageStatInterface,
+	userStatHistoryRepository repository.UserStatHistoryInterface,
 	environmentRepository repository.EnvironmentInterface,
 	officialEventEnvironmentRepository repository.OfficialEventEnvironmentInterface,
 	championshipSeriesRepository repository.ChampionshipSeriesInterface,
@@ -268,6 +280,7 @@ func NewMcp(
 		userStatRepository:                 userStatRepository,
 		deckUsageStatRepository:            deckUsageStatRepository,
 		opponentDeckUsageStatRepository:    opponentDeckUsageStatRepository,
+		userStatHistoryRepository:          userStatHistoryRepository,
 		environmentRepository:              environmentRepository,
 		officialEventEnvironmentRepository: officialEventEnvironmentRepository,
 		championshipSeriesRepository:       championshipSeriesRepository,
@@ -634,6 +647,13 @@ func (u *Mcp) statPeriod(
 		return repository.StatPeriod{}, err
 	}
 
+	// イベントでの絞り込みは期間と一緒に運び、集計のどの問い合わせにも同じ場所で効かせる
+	// (repository.StatPeriod.Event)。
+	period.Event = repository.StatEventFilter{
+		Type:                  filter.EventType,
+		OfficialEventCategory: filter.EventCategory,
+	}
+
 	return period, nil
 }
 
@@ -745,7 +765,8 @@ func (u *Mcp) GetOpponentDeckStats(
 
 	// deckId が他人のデッキでも、集計は userId の記録だけが対象なので他人のデータは混ざらない
 	// (そのデッキを使った本人の記録が無ければ 0 件になる)。
-	stat, err := u.opponentDeckUsageStatRepository.FindOpponentDeckUsageStat(ctx, userId, period, deckId, 0, filter.ExcludeDefaultMatches)
+	// 先攻・後攻のゲームの成績も数える(画面の API は使わないので、数えるほうを呼ぶのはここだけ)。
+	stat, err := u.opponentDeckUsageStatRepository.FindOpponentDeckUsageStatWithTurns(ctx, userId, period, deckId, 0, filter.ExcludeDefaultMatches)
 	if err != nil {
 		logError(ctx, err)
 		return nil, err
@@ -777,6 +798,61 @@ func (u *Mcp) GetOpponentDeckStats(
 		Decks:              decks,
 		PokemonSpriteNames: spriteNames,
 	}, nil
+}
+
+func (u *Mcp) GetStatsTrend(
+	ctx context.Context,
+	userId string,
+	filter *entity.McpStatsTrendFilter,
+) ([]*entity.StatTrendBucket, error) {
+	// 環境の例外イベントは使わない(期間は呼び出し側が決めた日付の範囲だけ)。
+	period := repository.StatPeriod{
+		From:     filter.From,
+		To:       filter.To,
+		BaseFrom: filter.From,
+		BaseTo:   filter.To,
+		Event: repository.StatEventFilter{
+			Type:                  filter.EventType,
+			OfficialEventCategory: filter.EventCategory,
+		},
+	}
+
+	// deckId が他人のデッキでも、集計は userId の対戦だけが対象なので他人のデータは混ざらない。
+	found, err := u.userStatHistoryRepository.FindUserStatTrend(ctx, userId, filter.Unit, period, filter.DeckId, filter.ExcludeDefaultMatches)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	const dayLayout = "2006-01-02"
+	byStart := make(map[string]*entity.StatTrendBucket, len(found))
+	for _, bucket := range found {
+		byStart[bucket.Start.Format(dayLayout)] = bucket
+	}
+
+	// 対戦の無い区切りも 0 件の行として返す。抜けていると、AI は「その月は対戦が無かった」のか
+	// 「返ってこなかった」のかを見分けられない。区切りの数は呼び出し側が上限までに絞ってある。
+	buckets := []*entity.StatTrendBucket{}
+	used := 0
+	for start := filter.From; start.Before(filter.To); start = entity.McpStatsTrendNextBucket(filter.Unit, start) {
+		if bucket, ok := byStart[start.Format(dayLayout)]; ok {
+			buckets = append(buckets, bucket)
+			used++
+
+			continue
+		}
+
+		buckets = append(buckets, &entity.StatTrendBucket{Start: start})
+	}
+
+	// DB の区切り(DATE_TRUNC)と、ここで並べた区切りがずれると、その対戦は 0 件の行に化けて
+	// 誰も気づかない。今の実装ではずれないが、どちらかを変えたときに分かるよう、警告を残す。
+	if used != len(byStart) {
+		logWarn(ctx, fmt.Errorf("stats trend: %d of %d buckets from the database are outside the requested grid (unit=%s)",
+			len(byStart)-used, len(byStart), filter.Unit))
+	}
+
+	return buckets, nil
 }
 
 func (u *Mcp) ListPeriods(

@@ -379,6 +379,11 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   保存時に検証しているが、それ以前のデータが他人のものを指していても出さないための絞り込みで、
   「保存時に見ているから要らない」と外さない。外へ出す項目は `dto/mcp.go` に書いたものだけで、
   足すときは ADR の D5（返さない項目）に当たらないかを確かめる。
+- **MCP の称号とランク（`get_designation`）は、画面と同じ usecase（`Designation.GetByUserId`）を呼ぶ。**
+  判定を MCP 側へ写さない（条件を変えたときに画面と食い違う）。進み具合と案内は文にして返す
+  （`presenter/mcp.go` の `mcpDesignationProgress`・`mcpDesignationNote`）ので、称号の条件の種類
+  （`criteria_type`）を足したり画面の案内を変えたりしたら、ここも揃える。プレイヤーズクラブの
+  プレイヤーIDは MCP から返さない（`get_profile`・`get_designation` とも、連携しているかどうかだけ）。
 - **MCP が返す「記録の何戦目か」（`order`）は、`infrastructure/mcp_match.go` の1か所で数える。**
   `list_matches` も `get_record` も `McpMatch.FindByUserId` で対戦を引く。本人の・消していない対戦を
   記録ごとに「`position` の順、同じなら最初のゲームを作った順（ゲームの無い対戦は最後）、それも同じなら

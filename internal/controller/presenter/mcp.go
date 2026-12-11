@@ -8,6 +8,7 @@ import (
 
 	"github.com/vsrecorder/core-apiserver/internal/controller/dto"
 	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
+	"github.com/vsrecorder/core-apiserver/internal/usecase"
 )
 
 /*
@@ -516,5 +517,144 @@ func NewMcpListMyGymEventsOutput(
 		MyGyms:          gyms,
 		Events:          events,
 		EventsTruncated: result.EventsTruncated,
+	}
+}
+
+// newMcpDesignation は称号1つを、ランク(称号の段階から決まる)つきで作る。
+func newMcpDesignation(def *entity.Designation) dto.McpDesignation {
+	return dto.McpDesignation{
+		Tier:  def.Tier,
+		Emoji: def.Emoji,
+		Name:  def.Name,
+		Rank:  usecase.RankNameForTier(def.Tier),
+	}
+}
+
+// mcpDesignationRequiresPlayersClub は、判定にプレイヤーズクラブとの連携が要る称号かを返す
+// (シティリーグの公式の結果を、連携したプレイヤーIDで引くもの)。
+func mcpDesignationRequiresPlayersClub(criteriaType string) bool {
+	switch criteriaType {
+	case usecase.DesignationCriteriaTypeOfficialCityLeaguePlacement,
+		usecase.DesignationCriteriaTypeOfficialCityLeagueFinalTournament,
+		usecase.DesignationCriteriaTypeOfficialCityLeagueChampion,
+		usecase.DesignationCriteriaTypeOfficialCityLeagueGrandmaster:
+		return true
+	}
+
+	return false
+}
+
+// mcpDesignationConditionMet は、その段階だけの条件を満たしているかを返す
+// (前の段階の称号を持っているかは見ない。判定は usecase の currentDesignation と同じ)。
+func mcpDesignationConditionMet(item *usecase.DesignationLadderItem) bool {
+	def := item.Designation
+
+	switch def.CriteriaType {
+	case usecase.DesignationCriteriaTypeRecord,
+		usecase.DesignationCriteriaTypeOfficialLeagueRecord,
+		usecase.DesignationCriteriaTypeOfficialCityLeaguePlacement,
+		usecase.DesignationCriteriaTypeOfficialCityLeagueFinalTournament,
+		usecase.DesignationCriteriaTypeOfficialCityLeagueChampion,
+		usecase.DesignationCriteriaTypeOfficialCityLeagueGrandmaster:
+		return item.CurrentValue >= def.CriteriaValue
+	case usecase.DesignationCriteriaTypeOfficialCityLeagueRecord:
+		continued := item.CurrentValue >= def.CriteriaValue && item.PreviousValue >= def.CriteriaValue
+
+		return continued || item.CurrentValue >= usecase.DesignationCityLeagueStandaloneThreshold
+	}
+
+	// 判定がまだ無い(準備中の)段階
+	return false
+}
+
+// mcpDesignationProgress は、まだ達成していない段階の進み具合を文にする(画面の称号の詳細に出る
+// 進み具合のバーと同じ数字)。数字の意味が段階ごとに違うので、数字のまま渡さずに文で渡す。
+// 進み具合を数字で表せない段階(入賞したかどうかだけで決まるものなど)は空文字。
+func mcpDesignationProgress(item *usecase.DesignationLadderItem) string {
+	def := item.Designation
+
+	switch def.CriteriaType {
+	case usecase.DesignationCriteriaTypeRecord:
+		return fmt.Sprintf("このシーズンの、使用デッキを指定して対戦結果を入れた記録は %d 件です(%d 件以上が条件)。", item.CurrentValue, def.CriteriaValue)
+	case usecase.DesignationCriteriaTypeOfficialLeagueRecord:
+		return fmt.Sprintf("このシーズンのトレーナーズリーグ・シティリーグの記録は %d 件です(%d 件以上が条件)。", item.CurrentValue, def.CriteriaValue)
+	case usecase.DesignationCriteriaTypeOfficialCityLeagueRecord:
+		return fmt.Sprintf(
+			"シティリーグの記録は、このシーズンが %d 件、前のシーズンが %d 件です(両方のシーズンで %d 件以上か、このシーズンだけで %d 件以上が条件)。",
+			item.CurrentValue, item.PreviousValue, def.CriteriaValue, usecase.DesignationCityLeagueStandaloneThreshold,
+		)
+	case usecase.DesignationCriteriaTypeOfficialCityLeagueGrandmaster:
+		return fmt.Sprintf(
+			"このシーズンのシティリーグは、優勝が %d 回(%d 回以上が条件)、入賞が %d 大会です(%d 大会すべてで入賞が条件)。",
+			item.CityLeagueWinCount, def.CriteriaValue, item.CityLeaguePlacementCount, item.CityLeagueParticipationCount,
+		)
+	}
+
+	return ""
+}
+
+// mcpDesignationNote は、まだ達成していない段階について、達成に要る手続きや、条件を満たしているのに
+// 達成になっていない理由を文にする(画面の称号の詳細に出る案内と同じ出し分け)。無ければ空文字。
+func mcpDesignationNote(item *usecase.DesignationLadderItem, playersClubLinked bool) string {
+	def := item.Designation
+
+	switch {
+	case mcpDesignationRequiresPlayersClub(def.CriteriaType) && !playersClubLinked:
+		if item.CityLeagueRecordWithoutPlayerLink {
+			return "シティリーグの記録はありますが、プレイヤーズクラブと連携していないため判定されません。バトレコのトレーナー情報から連携すると、達成できる可能性があります。"
+		}
+
+		return "判定にはプレイヤーズクラブとの連携が必要です。バトレコのトレーナー情報から連携できます。"
+	case item.MissingOfficialEventRecord:
+		return "公式サイトの結果は確認できましたが、対応する大会の記録がバトレコにありません。その大会の記録を作成すると条件を満たします。"
+	case mcpDesignationConditionMet(item):
+		return "この段階の条件は満たしていますが、前の段階の称号をまだ達成していないため、達成になっていません。"
+	}
+
+	return ""
+}
+
+// NewMcpGetDesignationOutput は get_designation の結果を作る。
+func NewMcpGetDesignationOutput(
+	result *usecase.McpDesignation,
+) *dto.McpGetDesignationOutput {
+	var current *dto.McpDesignation
+	if result.View.Current != nil {
+		designation := newMcpDesignation(result.View.Current)
+		current = &designation
+	}
+
+	steps := make([]*dto.McpDesignationStep, 0, len(result.View.Ladder))
+	for _, item := range result.View.Ladder {
+		step := &dto.McpDesignationStep{
+			McpDesignation: newMcpDesignation(item.Designation),
+			Condition:      item.Designation.Description,
+			Achieved:       item.Achieved,
+		}
+
+		if !item.Achieved {
+			step.Progress = mcpDesignationProgress(item)
+			step.Note = mcpDesignationNote(item, result.PlayersClubLinked)
+		}
+
+		steps = append(steps, step)
+	}
+
+	return &dto.McpGetDesignationOutput{
+		Season:            result.Season,
+		Current:           current,
+		PlayersClubLinked: result.PlayersClubLinked,
+		Designations:      steps,
+	}
+}
+
+// NewMcpGetProfileOutput は get_profile の結果を作る。
+func NewMcpGetProfileOutput(
+	profile *usecase.McpProfile,
+) *dto.McpGetProfileOutput {
+	return &dto.McpGetProfileOutput{
+		UserId:            profile.User.ID,
+		Name:              profile.User.Name,
+		PlayersClubLinked: profile.PlayersClubLinked,
 	}
 }

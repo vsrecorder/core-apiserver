@@ -628,6 +628,15 @@ func main() {
 			infrastructure.NewChampionshipSeries(db),
 			infrastructure.NewUserGym(db),
 			infrastructure.NewOfficialEvent(db),
+			// 称号とランクは、画面の称号のパネルと同じ判定を使う
+			usecase.NewDesignation(
+				infrastructure.NewDesignation(db),
+				infrastructure.NewDesignationStats(db),
+				infrastructure.NewChampionshipSeries(db),
+				infrastructure.NewUserPlayer(db),
+			),
+			infrastructure.NewUser(db),
+			infrastructure.NewUserPlayer(db),
 		),
 		mcpAccess,
 	).RegisterRoute(relativePath)

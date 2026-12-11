@@ -322,3 +322,44 @@ type McpListMyGymEventsOutput struct {
 	Events          []*McpMyGymEvent `json:"events"`
 	EventsTruncated bool             `json:"events_truncated,omitempty"`
 }
+
+// McpGetDesignationInput は get_designation の引数。
+type McpGetDesignationInput struct {
+	Season string `json:"season,omitempty" jsonschema:"シーズン(list_environments の結果の seasons の id)。省略すると今のシーズン"`
+}
+
+// McpDesignation は称号1つ。
+type McpDesignation struct {
+	Tier  int    `json:"tier"`
+	Emoji string `json:"emoji"`
+	Name  string `json:"name"`
+	Rank  string `json:"rank"`
+}
+
+// McpDesignationStep は称号の段階1つと、利用者の達成の状況。
+type McpDesignationStep struct {
+	McpDesignation
+	Condition string `json:"condition"`
+	Achieved  bool   `json:"achieved"`
+	Progress  string `json:"progress,omitempty"`
+	Note      string `json:"note,omitempty"`
+}
+
+// McpGetDesignationOutput は get_designation の結果。
+type McpGetDesignationOutput struct {
+	Season            string                `json:"season"`
+	Current           *McpDesignation       `json:"current"`
+	PlayersClubLinked bool                  `json:"players_club_linked"`
+	Designations      []*McpDesignationStep `json:"designations"`
+}
+
+// McpGetProfileInput は get_profile の引数(無し)。
+type McpGetProfileInput struct{}
+
+// McpGetProfileOutput は get_profile の結果。
+// プレイヤーズクラブのプレイヤーIDそのものは返さない(連携しているかどうかだけ)。
+type McpGetProfileOutput struct {
+	UserId            string `json:"user_id"`
+	Name              string `json:"name"`
+	PlayersClubLinked bool   `json:"players_club_linked"`
+}

@@ -27,6 +27,7 @@ import (
 	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 	"github.com/vsrecorder/core-apiserver/internal/mock/mock_usecase"
 	"github.com/vsrecorder/core-apiserver/internal/testutil"
+	"github.com/vsrecorder/core-apiserver/internal/usecase"
 )
 
 const (
@@ -1107,7 +1108,7 @@ func TestMcpController(t *testing.T) {
 	})
 
 	t.Run("tools/list", func(t *testing.T) {
-		t.Run("正常系_読み取りのツール10本だけを返し引数に利用者を指す項目が無い", func(t *testing.T) {
+		t.Run("正常系_読み取りのツール12本だけを返し引数に利用者を指す項目が無い", func(t *testing.T) {
 			r, _ := setup4TestMcpController(t, true)
 
 			res := decodeMcpResponse(t, doMcp(t, r, "POST", mcpRequestBody(t, "tools/list", nil), testMcpToken))
@@ -1158,7 +1159,7 @@ func TestMcpController(t *testing.T) {
 
 			// ツールを足したら、ここと ADR の D4 を揃えること。
 			// 誰のデータを読むかはアクセスキーだけで決まり、引数では指定できない。
-			require.Len(t, result.Tools, 10)
+			require.Len(t, result.Tools, 12)
 			require.ElementsMatch(t, []string{"from", "to", "deck_id", "event_type", "limit", "cursor"}, properties[mcpToolListRecords])
 			require.ElementsMatch(t, []string{"record_id"}, properties[mcpToolGetRecord])
 			require.ElementsMatch(t, []string{
@@ -1173,10 +1174,14 @@ func TestMcpController(t *testing.T) {
 			require.ElementsMatch(t, append([]string{"deck_id", "limit"}, period...), properties[mcpToolGetOpponentDeckStats])
 			require.Empty(t, properties[mcpToolListEnvironments])
 			require.ElementsMatch(t, []string{"from", "to"}, properties[mcpToolListMyGymEvents])
+			require.ElementsMatch(t, []string{"season"}, properties[mcpToolGetDesignation])
+			require.Empty(t, properties[mcpToolGetProfile])
 
 			// 定義の大きさ。AI エージェントは会話のたびに(Muse はコネクタを作るときに)これを読む。
-			// 出力のスキーマを載せていた頃は 38KB あった(ツール 9 本)。説明を足すときは、ここが落ちない範囲で。
-			require.Less(t, len(res.Result), 22*1024, "tools/list の応答が大きすぎる")
+			// 出力のスキーマを載せていた頃は 38KB あった(ツール 9 本)。いまはツール 12 本で 22KB 台。
+			// 説明を足すときは、ここが落ちない範囲で。
+			require.Less(t, len(res.Result), 24*1024, "tools/list の応答が大きすぎる")
+			t.Logf("tools/list の応答: %d バイト", len(res.Result))
 
 			// list_matches の対戦は、記録の情報と対戦の中身(get_record の matches と同じ項目)が
 			// 同じ階層に並ぶ。構造体の埋め込みが入れ子として出ていないことを確かめる。
@@ -2889,6 +2894,187 @@ func TestMcpControllerMyGymEvents(t *testing.T) {
 
 			isError, text, _ := callMcpTool(t, r, testMcpOtherToken, "list_my_gym_events", nil)
 			require.False(t, isError, text)
+		})
+	})
+}
+
+func TestMcpControllerDesignationAndProfile(t *testing.T) {
+	definitions := []*entity.Designation{
+		{ID: "01KGDESIGNATION00000000001", Tier: 1, Code: "beginner", Emoji: "🌱", Name: "駆け出し", Description: "記録を作成した", CriteriaType: usecase.DesignationCriteriaTypeRecord, CriteriaValue: 1},
+		{ID: "01KGDESIGNATION00000000002", Tier: 2, Code: "novice", Emoji: "🔰", Name: "見習い", Description: "記録を3つ以上作成した", CriteriaType: usecase.DesignationCriteriaTypeRecord, CriteriaValue: 3},
+		{ID: "01KGDESIGNATION00000000005", Tier: 5, Code: "veteran", Emoji: "💪", Name: "ベテラン", Description: "シティリーグで入賞した", CriteriaType: usecase.DesignationCriteriaTypeOfficialCityLeaguePlacement, CriteriaValue: 1},
+		{ID: "01KGDESIGNATION00000000009", Tier: 9, Code: "legend", Emoji: "💎", Name: "レジェンド", Description: "準備中", CriteriaType: "unimplemented", CriteriaValue: 0},
+	}
+
+	designation := func(season string) *usecase.McpDesignation {
+		return &usecase.McpDesignation{
+			Season:            season,
+			PlayersClubLinked: false,
+			View: &usecase.UserDesignationView{
+				Current: definitions[0],
+				Ladder: []*usecase.DesignationLadderItem{
+					{Designation: definitions[0], Achieved: true, CurrentValue: 2},
+					{Designation: definitions[1], CurrentValue: 2},
+					{Designation: definitions[2], CityLeagueRecordWithoutPlayerLink: true},
+					{Designation: definitions[3]},
+				},
+			},
+		}
+	}
+
+	t.Run("get_designation", func(t *testing.T) {
+		t.Run("正常系_シーズンを省略すると今のシーズンの称号とランクと全段階を返す", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			// シーズンは空のまま渡す(今のシーズンは usecase が決める)。誰の称号かはアクセスキーで決まる
+			mockUsecase.EXPECT().GetDesignation(gomock.Any(), testMcpUID, "").Return(designation("2027"), nil)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "get_designation", nil)
+
+			require.False(t, isError, text)
+			// 称号の内部の ID・コード・条件の種類は返さない
+			require.JSONEq(t, `{
+				"season": "2027",
+				"current": {"tier": 1, "emoji": "🌱", "name": "駆け出し", "rank": "モンスターボール級"},
+				"players_club_linked": false,
+				"designations": [
+					{"tier": 1, "emoji": "🌱", "name": "駆け出し", "rank": "モンスターボール級", "condition": "記録を作成した", "achieved": true},
+					{
+						"tier": 2, "emoji": "🔰", "name": "見習い", "rank": "モンスターボール級", "condition": "記録を3つ以上作成した", "achieved": false,
+						"progress": "このシーズンの、使用デッキを指定して対戦結果を入れた記録は 2 件です(3 件以上が条件)。"
+					},
+					{
+						"tier": 5, "emoji": "💪", "name": "ベテラン", "rank": "ハイパーボール級", "condition": "シティリーグで入賞した", "achieved": false,
+						"note": "シティリーグの記録はありますが、プレイヤーズクラブと連携していないため判定されません。バトレコのトレーナー情報から連携すると、達成できる可能性があります。"
+					},
+					{"tier": 9, "emoji": "💎", "name": "レジェンド", "rank": "ウルトラボール級", "condition": "準備中", "achieved": false}
+				]
+			}`, string(structured))
+		})
+
+		t.Run("正常系_称号がまだ無ければcurrentはnull", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().GetDesignation(gomock.Any(), testMcpUID, "").Return(&usecase.McpDesignation{
+				Season: "2027",
+				View:   &usecase.UserDesignationView{Ladder: []*usecase.DesignationLadderItem{{Designation: definitions[0]}}},
+			}, nil)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "get_designation", nil)
+
+			require.False(t, isError, text)
+
+			var output struct {
+				Current      json.RawMessage   `json:"current"`
+				Designations []json.RawMessage `json:"designations"`
+			}
+			require.NoError(t, json.Unmarshal(structured, &output))
+			require.Equal(t, "null", string(output.Current))
+			require.Len(t, output.Designations, 1)
+		})
+
+		t.Run("正常系_シーズンを指定するとそのまま渡す", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().GetDesignation(gomock.Any(), testMcpUID, "2026").Return(designation("2026"), nil)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "get_designation", map[string]any{"season": "2026"})
+
+			require.False(t, isError, text)
+			require.Contains(t, string(structured), `"season":"2026"`)
+		})
+
+		t.Run("正常系_ほかのアクセスキーではその持ち主の称号を引く", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().GetDesignation(gomock.Any(), testMcpOtherUID, "").Return(designation("2027"), nil)
+
+			isError, text, _ := callMcpTool(t, r, testMcpOtherToken, "get_designation", nil)
+
+			require.False(t, isError, text)
+		})
+
+		t.Run("異常系_シーズンの形が正しくなければ読みに行かずに直し方を返す", func(t *testing.T) {
+			for _, season := range []string{"2026;drop", "20 26", "２０２６", strings.Repeat("9", 200)} {
+				r, _ := setup4TestMcpController(t, true)
+
+				isError, text, _ := callMcpTool(t, r, testMcpToken, "get_designation", map[string]any{"season": season})
+
+				require.True(t, isError, season)
+				require.Contains(t, text, "list_environments", season)
+			}
+		})
+
+		t.Run("異常系_シーズンが無ければ直し方を返し内部のエラーは原因を出さない", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+			mockUsecase.EXPECT().GetDesignation(gomock.Any(), testMcpUID, "1999").Return(nil, apperror.ErrSeasonNotFound)
+
+			isError, text, _ := callMcpTool(t, r, testMcpToken, "get_designation", map[string]any{"season": "1999"})
+
+			require.True(t, isError)
+			require.Contains(t, text, "指定したシーズンが見つかりません")
+			require.Contains(t, text, "list_environments")
+
+			r, mockUsecase = setup4TestMcpController(t, true)
+			mockUsecase.EXPECT().GetDesignation(gomock.Any(), testMcpUID, "").Return(nil, errors.New("pq: connection refused"))
+
+			isError, text, _ = callMcpTool(t, r, testMcpToken, "get_designation", nil)
+
+			require.True(t, isError)
+			require.Equal(t, mcpInternalErrorMessage, text)
+		})
+	})
+
+	t.Run("get_profile", func(t *testing.T) {
+		t.Run("正常系_アクセスキーの持ち主の名前とユーザIDと連携の有無だけを返す", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().GetProfile(gomock.Any(), testMcpUID).Return(&usecase.McpProfile{
+				User: &entity.User{
+					ID: testMcpUID, CreatedAt: time.Date(2025, 4, 1, 9, 0, 0, 0, time.Local),
+					Name: "テスト<トレーナー>", ImageURL: "https://example.com/icon.png",
+				},
+				PlayersClubLinked: true,
+			}, nil)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "get_profile", nil)
+
+			require.False(t, isError, text)
+			// アイコンの画像・登録した日は返さない。プレイヤーIDはそもそも usecase から受け取らない
+			require.JSONEq(t, `{"user_id": "`+testMcpUID+`", "name": "テスト<トレーナー>", "players_club_linked": true}`, string(structured))
+			// 名前の記号を \u003c などに書き換えない
+			require.Contains(t, text, "テスト<トレーナー>")
+		})
+
+		t.Run("正常系_連携していなければfalseで返しほかのアクセスキーではその持ち主を引く", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+
+			mockUsecase.EXPECT().GetProfile(gomock.Any(), testMcpOtherUID).Return(&usecase.McpProfile{
+				User: &entity.User{ID: testMcpOtherUID, Name: "ほかの利用者"},
+			}, nil)
+
+			isError, text, structured := callMcpTool(t, r, testMcpOtherToken, "get_profile", nil)
+
+			require.False(t, isError, text)
+			require.JSONEq(t, `{"user_id": "`+testMcpOtherUID+`", "name": "ほかの利用者", "players_club_linked": false}`, string(structured))
+		})
+
+		t.Run("異常系_引数で利用者を指定することはできない", func(t *testing.T) {
+			r, _ := setup4TestMcpController(t, true)
+
+			isError, _, _ := callMcpTool(t, r, testMcpToken, "get_profile", map[string]any{"user_id": testMcpOtherUID})
+
+			require.True(t, isError)
+		})
+
+		t.Run("異常系_内部のエラーは原因を出さない", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+			mockUsecase.EXPECT().GetProfile(gomock.Any(), testMcpUID).Return(nil, errors.New("pq: connection refused"))
+
+			isError, text, _ := callMcpTool(t, r, testMcpToken, "get_profile", nil)
+
+			require.True(t, isError)
+			require.Equal(t, mcpInternalErrorMessage, text)
 		})
 	})
 }

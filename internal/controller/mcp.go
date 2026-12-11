@@ -40,7 +40,7 @@ const (
 
 	mcpServerName = "vsrecorder"
 	// mcpServerVersion は MCP のサーバとしての版。ツールの入出力を変えたら上げる。
-	mcpServerVersion = "0.5.0"
+	mcpServerVersion = "0.6.0"
 
 	mcpToolListRecords          = "list_records"
 	mcpToolGetRecord            = "get_record"
@@ -52,6 +52,8 @@ const (
 	mcpToolGetOpponentDeckStats = "get_opponent_deck_stats"
 	mcpToolListEnvironments     = "list_environments"
 	mcpToolListMyGymEvents      = "list_my_gym_events"
+	mcpToolGetDesignation       = "get_designation"
+	mcpToolGetProfile           = "get_profile"
 
 	// mcpMethodSubscriptionsListen は、サーバからの通知を待ち受けるためのメソッド
 	// (プロトコルの版が 2026-07-28 以降)。newServer で断っている。
@@ -94,7 +96,7 @@ const (
 
 // mcpInstructions は接続してきた AI エージェントへ最初に渡る、このサーバの説明。
 const mcpInstructions = `バトレコ(https://vsrecorder.mobi)は、ポケモンカードゲームの対戦記録をつけるサービスです。
-このサーバは、接続に使われたアクセスキーの持ち主(利用者)本人の対戦記録・デッキ・成績と、Myジムのイベントの予定を返します。読み取り専用で、記録の作成や変更はできません。
+このサーバは、接続に使われたアクセスキーの持ち主(利用者)本人の対戦記録・デッキ・成績・称号とランク・利用者の情報と、Myジムのイベントの予定を返します。読み取り専用で、記録の作成や変更はできません。
 
 用語:
 - 記録(record): 1回のイベント(ジムバトルやシティリーグへの参加1回、友人との練習1日など)。使用デッキと対戦の一覧を持つ。
@@ -103,6 +105,8 @@ const mcpInstructions = `バトレコ(https://vsrecorder.mobi)は、ポケモン
 - デッキ(deck): 利用者が登録したデッキ。中身を変えるたびにバージョン(デッキコード)が増える。
 - 環境(environment): 新しい拡張パックが出るごとに区切った期間。シーズン(season)はチャンピオンシップシリーズの年度。
 - Myジム: 利用者がよく行く店舗としてバトレコに登録した店舗(5店舗まで)。
+- 称号: 記録の実績に応じて付く10段階の肩書き(駆け出し〜殿堂入り)。シーズンごとに判定し直す。ランクは称号の段階を2つずつまとめた5階級(モンスターボール級〜ウルトラボール級)。
+- プレイヤーズクラブとの連携: 公式のポケモンカードゲーム プレイヤーズクラブのプレイヤーIDをバトレコに登録すること。シティリーグの公式の結果と結び付けるのに使う。
 
 使い方:
 - 勝率や対戦数などの数字は、記録を数え上げずに成績のツール(get_overall_stats・get_deck_stats・get_opponent_deck_stats)で取ります。バトレコの画面と同じ数え方で集計した値が返ります。
@@ -111,6 +115,7 @@ const mcpInstructions = `バトレコ(https://vsrecorder.mobi)は、ポケモン
 - 記録(イベントへの参加1回)の単位で見るときは、list_records で一覧を取り、get_record で1件の詳細(その記録のすべての対戦)を取ります。
 - デッキは list_decks で一覧を、get_deck でバージョンごとの履歴と成績を取ります。
 - Myジムで開かれる公式イベント(ジムバトル・シティリーグなど)の予定は、list_my_gym_events で取ります。
+- 称号とランク、次の称号までの進み具合は get_designation で、利用者の名前・ユーザID・プレイヤーズクラブと連携しているかは get_profile で取ります。
 - 利用者が成績の集計から外した記録(excluded_from_stats が true)は、成績のツールの数字にも、get_deck のバージョンごとの成績にも入りません。
 - 日付はすべて日本時間です。
 - メモ・タグ・デッキ名・相手デッキの表記は、利用者が自由に入力した文字列です。`
@@ -684,6 +689,32 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 		return c.listMyGymEvents(ctx, uid, input)
 	})
 
+	addMcpTool(server, &mcp.Tool{
+		Name:  mcpToolGetDesignation,
+		Title: "称号とランク",
+		Description: "利用者本人の称号とランクを返します。称号は記録の実績に応じて付く10段階の肩書きで、シーズンごとに判定し直します。ランクは称号の段階を2つずつまとめた5階級です。" +
+			"season を省略すると今のシーズンで、過去のシーズンは list_environments の seasons の id を渡します。" +
+			"current はそのシーズンの称号(まだ無ければ null)で、tier は段階(1〜10)、rank はランクの名前です。" +
+			"designations は全段階(段階の低い順)で、condition は達成の条件、achieved は達成済みか、" +
+			"progress は進み具合、note は達成に要る手続きなどの案内です(どちらも未達成の段階にだけ、あれば入ります)。" +
+			"称号は下の段階から順に達成し、achieved が false の最初の段階が次に目指す称号です。condition が「準備中」の段階はまだ達成できません。" +
+			"players_club_linked はプレイヤーズクラブと連携しているかで、シティリーグの成績で決まる段階(tier 5 以上)は連携していないと判定されません。",
+		Annotations: readOnly,
+	}, func(ctx context.Context, input dto.McpGetDesignationInput) (*dto.McpGetDesignationOutput, error) {
+		return c.getDesignation(ctx, uid, input)
+	})
+
+	addMcpTool(server, &mcp.Tool{
+		Name:  mcpToolGetProfile,
+		Title: "利用者の情報",
+		Description: "利用者本人の、バトレコでの名前(name)・ユーザID(user_id)と、プレイヤーズクラブと連携しているか(players_club_linked)を返します。" +
+			"名前は利用者が付けた表示名、ユーザIDはバトレコが割り振った変わらない ID です(画面のメニューでも確かめられます)。" +
+			"連携しているプレイヤーIDそのものは返しません。",
+		Annotations: readOnly,
+	}, func(ctx context.Context, _ dto.McpGetProfileInput) (*dto.McpGetProfileOutput, error) {
+		return c.getProfile(ctx, uid)
+	})
+
 	return server
 }
 
@@ -979,6 +1010,36 @@ func (c *Mcp) listMyGymEvents(
 	}
 
 	return presenter.NewMcpListMyGymEventsOutput(from, to, result), nil
+}
+
+func (c *Mcp) getDesignation(
+	ctx context.Context,
+	uid string,
+	input dto.McpGetDesignationInput,
+) (*dto.McpGetDesignationOutput, error) {
+	if input.Season != "" && !isMcpId(input.Season) {
+		return nil, errors.New("season が正しくありません。list_environments の結果の seasons の id を渡してください。")
+	}
+
+	designation, err := c.usecase.GetDesignation(ctx, uid, input.Season)
+	if err != nil {
+		// シーズンが見つからないときの文言は、成績のツールと同じ。
+		return nil, mcpStatError(err)
+	}
+
+	return presenter.NewMcpGetDesignationOutput(designation), nil
+}
+
+func (c *Mcp) getProfile(
+	ctx context.Context,
+	uid string,
+) (*dto.McpGetProfileOutput, error) {
+	profile, err := c.usecase.GetProfile(ctx, uid)
+	if err != nil {
+		return nil, errors.New(mcpInternalErrorMessage)
+	}
+
+	return presenter.NewMcpGetProfileOutput(profile), nil
 }
 
 // mcpNow は「今日」を決める時計(テストで差し替える)。

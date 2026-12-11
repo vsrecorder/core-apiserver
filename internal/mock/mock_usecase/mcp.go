@@ -15,6 +15,7 @@ import (
 	time "time"
 
 	entity "github.com/vsrecorder/core-apiserver/internal/domain/entity"
+	usecase "github.com/vsrecorder/core-apiserver/internal/usecase"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -72,6 +73,21 @@ func (mr *MockMcpInterfaceMockRecorder) GetDeckStats(ctx, userId, filter any) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDeckStats", reflect.TypeOf((*MockMcpInterface)(nil).GetDeckStats), ctx, userId, filter)
 }
 
+// GetDesignation mocks base method.
+func (m *MockMcpInterface) GetDesignation(ctx context.Context, userId, season string) (*usecase.McpDesignation, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetDesignation", ctx, userId, season)
+	ret0, _ := ret[0].(*usecase.McpDesignation)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetDesignation indicates an expected call of GetDesignation.
+func (mr *MockMcpInterfaceMockRecorder) GetDesignation(ctx, userId, season any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDesignation", reflect.TypeOf((*MockMcpInterface)(nil).GetDesignation), ctx, userId, season)
+}
+
 // GetOpponentDeckStats mocks base method.
 func (m *MockMcpInterface) GetOpponentDeckStats(ctx context.Context, userId string, filter *entity.McpStatFilter, deckId string, limit int) (*entity.McpOpponentDeckStats, error) {
 	m.ctrl.T.Helper()
@@ -100,6 +116,21 @@ func (m *MockMcpInterface) GetOverallStats(ctx context.Context, userId string, f
 func (mr *MockMcpInterfaceMockRecorder) GetOverallStats(ctx, userId, filter any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetOverallStats", reflect.TypeOf((*MockMcpInterface)(nil).GetOverallStats), ctx, userId, filter)
+}
+
+// GetProfile mocks base method.
+func (m *MockMcpInterface) GetProfile(ctx context.Context, userId string) (*usecase.McpProfile, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetProfile", ctx, userId)
+	ret0, _ := ret[0].(*usecase.McpProfile)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetProfile indicates an expected call of GetProfile.
+func (mr *MockMcpInterfaceMockRecorder) GetProfile(ctx, userId any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetProfile", reflect.TypeOf((*MockMcpInterface)(nil).GetProfile), ctx, userId)
 }
 
 // GetRecord mocks base method.

@@ -436,7 +436,9 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   クエリに `ctx` を渡す（期限でクエリが止まる）。**画面の API と共有している repository の読み取りを
   MCP から呼ぶときは、`i.db` の代わりに `dbWithDeadline(ctx, i.db)` を使う**（`infrastructure/query_deadline.go`。
   期限の付いた ctx のときだけクエリに渡すので、期限の無い画面の API の挙動は変わらない）。足したら
-  `TestMcpSharedQueriesStopAtDeadline` にも足す。付け忘れると、DB が詰まったときにそのツールが期限を
+  `TestMcpSharedQueriesStopAtDeadline` にも足す。ツールや、ツールの中の分岐を足したときは、
+  `TestIntegrationMcpQueriesCarryDeadline`（実 DB で 13 本を流し、流れたクエリが全部期限を持つかを見る）に、
+  その経路を通る呼び出しとデータを足す。付け忘れると、DB が詰まったときにそのツールが期限を
   超えて枠と DB の接続を持ち続ける。称号の分布の集計だけは、集計役の要求の期限ではなく専用の期限
   （`McpDesignationDistributionAggregateTimeout`）で止める。
 - **MCP のツールの引数は、値が `null` の項目を SDK の検査の前に取り除いている**（`controller/mcp.go` の

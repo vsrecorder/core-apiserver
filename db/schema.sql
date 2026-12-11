@@ -613,6 +613,7 @@ CREATE TABLE cityleague_schedules (
     to_date     DATE NOT NULL
 );
 
+INSERT INTO cityleague_schedules VALUES ('2027s3','シティリーグ2027 シーズン3','2027-01-23','2027-03-14');
 INSERT INTO cityleague_schedules VALUES ('2027s2','シティリーグ2027 シーズン2','2026-12-05','2027-01-17');
 INSERT INTO cityleague_schedules VALUES ('2027s1','シティリーグ2027 シーズン1','2026-09-26','2026-11-15');
 

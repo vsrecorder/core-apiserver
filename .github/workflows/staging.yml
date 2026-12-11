@@ -24,10 +24,10 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Setup Go 1.27.4
+      - name: Setup Go 1.27.5
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: "1.27.4"
+          go-version: "1.27.5"
       # gofmt で整形されていないファイルがあれば落とす(make lint-fmt と同じ検査)。
       # テストより先に置き、整形漏れだけのときに長いテストを待たずに気付けるようにする。
       - name: Check gofmt

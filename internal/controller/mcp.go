@@ -40,7 +40,7 @@ const (
 
 	mcpServerName = "vsrecorder"
 	// mcpServerVersion は MCP のサーバとしての版。ツールの入出力を変えたら上げる。
-	mcpServerVersion = "0.7.0"
+	mcpServerVersion = "0.8.0"
 
 	mcpToolListRecords          = "list_records"
 	mcpToolGetRecord            = "get_record"
@@ -68,8 +68,13 @@ const (
 	//
 	// SDK は、クライアントが接続を切ってもツールの処理を止めない(stateless では、要求の
 	// キャンセルを処理へ伝えない)。上限が無いと、DB が詰まったときに、切断と再試行のたびに
-	// クエリが積み上がり、DB の接続(25 本)を画面の利用者と取り合う。ふだんの所要は数十 ms。
-	mcpRequestTimeout = 20 * time.Second
+	// クエリが積み上がり、DB の接続(25 本)を画面の利用者と取り合う。
+	//
+	// 15 秒の根拠(2026-12-11 に運営者の判断で 20 秒から短縮): ふだんの所要は数十 ms で、いちばん重い
+	// 称号の分布の集計でも、本番で DB のキャッシュが冷えているときに約 1.1 秒。短いほど、DB が詰まった
+	// ときに枠と DB の接続が早く空く。実行の順番を待つ時間(mcpToolSlotWait の 5 秒まで)もこの中に
+	// 含むので、順番を待った呼び出しでも処理に 10 秒は残る。
+	mcpRequestTimeout = 15 * time.Second
 
 	// mcpToolConcurrency は、同時に実行するツールの数の上限(全利用者の合計)。
 	//
@@ -119,7 +124,7 @@ const mcpInstructions = `バトレコ(https://vsrecorder.mobi)は、ポケモン
 - Myジムで開かれる公式イベント(ジムバトル・シティリーグなど)の予定は、list_my_gym_events で取ります。
 - 称号とランク、次の称号までの進み具合は get_designation で、利用者の名前・ユーザID・プレイヤーズクラブと連携しているかは get_profile で取ります。
 - 利用者の称号が全体のどのあたりか(上位何 % か)は、get_designation_distribution の称号ごとの人数と、get_designation の今の称号を合わせて出します。
-- 利用者が成績の集計から外した記録(excluded_from_stats が true)は、成績のツールの数字にも、get_deck のバージョンごとの成績にも入りません。
+- 利用者が成績の集計から外した記録(excluded_from_stats が true)は、成績のツールの数字にも、get_deck のバージョンごとの成績にも、称号の判定(get_designation の件数)にも入りません。
 - 日付はすべて日本時間です。
 - メモ・タグ・デッキ名・相手デッキの表記は、利用者が自由に入力した文字列です。`
 
@@ -691,7 +696,7 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 			"my_gyms は登録した店舗で、空ならMyジムが未登録です(バトレコのホーム画面から登録できます)。" +
 			"events は開催日・開始時刻の順で、start_time・end_time は日本時間(公式サイトに無ければ省略)、category はイベントの種類、title はイベント名、" +
 			"league は参加できるリーグ(区別の無いイベントは「その他」)、regulation はレギュレーション、capacity は定員です。" +
-			"url は公式サイトのイベントのページです。空き状況や申し込みはこのツールでは分からないので、url で確かめるよう利用者に伝えてください。" +
+			"空き状況や申し込みはこのツールでは分からないので、公式サイト(プレイヤーズクラブ)で確かめるよう利用者に伝えてください。" +
 			"events が " + strconv.Itoa(entity.McpMyGymEventsMaxCount) + " 件を超えるときは開催日の早いものから返して events_truncated を true にするので、期間を狭めて呼び直してください。",
 		Annotations: readOnly,
 	}, func(ctx context.Context, input dto.McpListMyGymEventsInput) (*dto.McpListMyGymEventsOutput, error) {
@@ -1091,7 +1096,8 @@ const (
 	mcpMyGymEventsDefaultDays = 14
 
 	// mcpMyGymEventsMaxDays は、list_my_gym_events で指定できる期間の日数(両端を含む)の上限。
-	// 画面のMyジムの API(validation.userGymEventsRangeMaxDays)と同じ 62 日。
+	// 画面のMyジムの API(validation.userGymEventsRangeMaxDays = 62)に合わせた値。画面は日付の差が
+	// 62 日以内(両端を含めると 63 日)まで通すので、こちらが 1 日狭い。
 	mcpMyGymEventsMaxDays = 62
 )
 
@@ -1110,14 +1116,15 @@ func newMcpMyGymEventsPeriod(input dto.McpListMyGymEventsInput, now time.Time) (
 
 	// 画面の API(helper.ParseQueryStartDate)と同じく、日本時間(コンテナの TZ)の 0 時にする。
 	// 公式イベントの開催日(DATE)との比較で暦日がずれないように。
-	if from.IsZero() {
+	// 省略かどうかは引数の文字列で見分ける("0001-01-01" は解析するとゼロ値になり、IsZero では省略と区別できない)
+	if input.From == "" {
 		local := now.In(time.Local)
 		from = time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.Local)
 	} else {
 		from = time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.Local)
 	}
 
-	if to.IsZero() {
+	if input.To == "" {
 		to = from.AddDate(0, 0, mcpMyGymEventsDefaultDays-1)
 	} else {
 		to = time.Date(to.Year(), to.Month(), to.Day(), 0, 0, 0, 0, time.Local)

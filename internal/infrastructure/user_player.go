@@ -26,7 +26,7 @@ func (i *UserPlayer) FindByUserId(
 ) (*entity.UserPlayer, error) {
 	var userPlayer *model.UserPlayer
 
-	if tx := dbFromContext(ctx, i.db).Where("user_id = ?", userId).First(&userPlayer); tx.Error != nil {
+	if tx := dbWithDeadline(ctx, dbFromContext(ctx, i.db)).Where("user_id = ?", userId).First(&userPlayer); tx.Error != nil {
 		logError(ctx, tx.Error)
 		return nil, wrapError(tx.Error)
 	}

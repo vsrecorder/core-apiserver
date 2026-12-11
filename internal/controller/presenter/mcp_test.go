@@ -463,7 +463,7 @@ func TestNewMcpGetDesignationOutput(t *testing.T) {
 		}, true)
 
 		require.Equal(t,
-			"公式サイトの結果は確認できましたが、対応する大会の記録がバトレコにありません。その大会の記録を作成すると条件を満たします。",
+			"公式サイトの結果は確認できましたが、対応する大会の記録がバトレコにありません。その大会の記録を作成すると条件を満たします(記録を成績の集計から外している場合は、集計に戻すと満たします)。",
 			got.Designations[4].Note,
 		)
 		require.Empty(t, got.Designations[5].Note)

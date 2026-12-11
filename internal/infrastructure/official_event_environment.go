@@ -25,7 +25,7 @@ func (i *OfficialEventEnvironment) FindEnvironmentIdByOfficialEventId(
 ) (string, error) {
 	var m model.OfficialEventEnvironment
 
-	if tx := dbFromContext(ctx, i.db).Where(
+	if tx := dbWithDeadline(ctx, dbFromContext(ctx, i.db)).Where(
 		"official_event_id = ?", officialEventId,
 	).First(&m); tx.Error != nil {
 		logError(ctx, tx.Error)
@@ -40,7 +40,7 @@ func (i *OfficialEventEnvironment) FindAll(
 ) (map[uint]string, error) {
 	var models []*model.OfficialEventEnvironment
 
-	if tx := dbFromContext(ctx, i.db).Order(
+	if tx := dbWithDeadline(ctx, dbFromContext(ctx, i.db)).Order(
 		"official_event_id ASC",
 	).Find(&models); tx.Error != nil {
 		logError(ctx, tx.Error)

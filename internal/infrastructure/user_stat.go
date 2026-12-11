@@ -43,7 +43,7 @@ func (i *UserStat) FindUserStat(
 ) (*entity.UserStat, error) {
 	var matchResult matchStatsResult
 
-	matchQuery := i.db.Table("matches").
+	matchQuery := dbWithDeadline(ctx, i.db).Table("matches").
 		Select("COUNT(*) AS total_matches, SUM(CASE WHEN matches.victory_flg = true THEN 1 ELSE 0 END) AS wins, SUM(CASE WHEN matches.draw_flg = true THEN 1 ELSE 0 END) AS draws").
 		Joins("JOIN records ON records.id = matches.record_id AND records.deleted_at IS NULL AND records.ignore_stats_flg = false").
 		Where("matches.user_id = ? AND matches.deleted_at IS NULL", userId)
@@ -69,7 +69,7 @@ func (i *UserStat) FindUserStat(
 	// DISTINCT で数える」ため、CASE で条件外を NULL にして COUNT(DISTINCT ...) に渡す
 	// （COUNT は NULL を数えないので、絞り込んでから DISTINCT するのと同じ結果になる）。
 	var recordResult recordStatsResult
-	recordQuery := i.db.Table("records").
+	recordQuery := dbWithDeadline(ctx, i.db).Table("records").
 		Select("COUNT(*) AS record_count, "+
 			"COUNT(DISTINCT CASE WHEN official_event_id != 0 THEN official_event_id END) AS official_event_count, "+
 			"COUNT(DISTINCT CASE WHEN tonamel_event_id != '' THEN tonamel_event_id END) AS tonamel_event_count, "+

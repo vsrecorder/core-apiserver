@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -46,6 +47,8 @@ type mcpFakeDesignation struct {
 	getByUserId       func(userId string, season string) (*UserDesignationView, error)
 	getRankStats      func(season string) (*DesignationRankStatsView, error)
 	getAllDefinitions func() ([]*entity.Designation, error)
+	// rankStatsCtx は、最後の GetRankStats の呼び出しに渡された ctx
+	rankStatsCtx atomic.Pointer[context.Context]
 }
 
 func (f *mcpFakeDesignation) GetAllDefinitions(context.Context) ([]*entity.Designation, error) {
@@ -65,7 +68,9 @@ func (f *mcpFakeDesignation) GetByUserId(_ context.Context, userId string, seaso
 	return f.getByUserId(userId, season)
 }
 
-func (f *mcpFakeDesignation) GetRankStats(_ context.Context, season string) (*DesignationRankStatsView, error) {
+func (f *mcpFakeDesignation) GetRankStats(ctx context.Context, season string) (*DesignationRankStatsView, error) {
+	f.rankStatsCtx.Store(&ctx)
+
 	if f.getRankStats == nil {
 		// 別のゴルーチンから呼ばれることがあるので、Fatal ではなく Error にする
 		f.t.Error("想定していない GetRankStats の呼び出し")
@@ -1577,6 +1582,98 @@ func TestMcpUsecase_DesignationDistribution(t *testing.T) {
 		_, err = u.GetDesignationDistribution(context.Background(), "")
 		require.ErrorIs(t, err, dbDown)
 		require.Zero(t, calls.Load())
+	})
+
+	t.Run("正常系_集計は呼び出した要求の期限から切り離して専用の期限で流す", func(t *testing.T) {
+		u, m, _ := setup(t)
+
+		type ctxKey struct{}
+
+		// 集計役の要求は、期限まであと少し(枠を待っていた)
+		parent, cancel := context.WithTimeout(context.WithValue(context.Background(), ctxKey{}, "request-id"), time.Hour)
+		parentDeadline, _ := parent.Deadline()
+
+		m.designation.getRankStats = func(string) (*DesignationRankStatsView, error) {
+			// 集計の途中で、集計役の要求が取り消されても、集計は止まらない
+			cancel()
+
+			ctx := *m.designation.rankStatsCtx.Load()
+			require.NoError(t, ctx.Err())
+
+			// 専用の期限が付き、要求の ctx の値(ログに付ける ID など)は引き継ぐ
+			deadline, ok := ctx.Deadline()
+			require.True(t, ok)
+			require.WithinDuration(t, time.Now().Add(McpDesignationDistributionAggregateTimeout), deadline, 5*time.Second)
+			require.NotEqual(t, parentDeadline, deadline)
+			require.Equal(t, "request-id", ctx.Value(ctxKey{}))
+
+			return stats(10, 5, 3, 2), nil
+		}
+
+		got, err := u.GetDesignationDistribution(parent, "2027")
+		require.NoError(t, err)
+		require.Equal(t, 10, got.TotalUsers)
+
+		// 集計が終わったら、集計用の ctx は片付ける
+		require.ErrorIs(t, (*m.designation.rankStatsCtx.Load()).Err(), context.Canceled)
+	})
+
+	t.Run("異常系_集計が失敗やパニックで終わると待っていた呼び出しもすぐ同じ失敗で戻る", func(t *testing.T) {
+		cases := []struct {
+			name string
+			fail func() (*DesignationRankStatsView, error)
+			want error
+		}{
+			{"エラー", func() (*DesignationRankStatsView, error) { return nil, dbDown }, dbDown},
+			{"パニック", func() (*DesignationRankStatsView, error) { panic("boom") }, errMcpDesignationDistributionAborted},
+		}
+
+		for _, c := range cases {
+			t.Run(c.name, func(t *testing.T) {
+				// synctest の中では、ゴルーチンが全部止まるまで待てる(Wait)ので、「集計役が集計中で、
+				// 待つ側が全員待っている」状態を sleep なしで作れる。待つ側が戻れないまま残れば、
+				// デッドロックとしてテストが落ちる(ready を閉じ忘れると、本番では期限の 15 秒まで固まる)
+				synctest.Test(t, func(t *testing.T) {
+					u, m, calls := setup(t)
+
+					release := make(chan struct{})
+					m.designation.getRankStats = func(string) (*DesignationRankStatsView, error) {
+						if calls.Add(1) == 1 {
+							<-release
+							return c.fail()
+						}
+						return stats(10, 5, 3, 2), nil
+					}
+
+					var wg sync.WaitGroup
+					wg.Go(func() {
+						defer func() { _ = recover() }()
+						_, _ = u.GetDesignationDistribution(context.Background(), "2027")
+					})
+					synctest.Wait()
+
+					const waiters = 4
+					errs := make([]error, waiters)
+					for i := range waiters {
+						wg.Go(func() {
+							_, errs[i] = u.GetDesignationDistribution(context.Background(), "2027")
+						})
+					}
+					synctest.Wait()
+					require.EqualValues(t, 1, calls.Load())
+
+					close(release)
+					wg.Wait()
+
+					// 待っていた呼び出しは、集計をやり直さずに同じ失敗を受け取る
+					for i := range waiters {
+						require.ErrorIs(t, errs[i], c.want, i)
+					}
+					require.EqualValues(t, 1, calls.Load())
+					require.Empty(t, u.(*Mcp).designationDistributions)
+				})
+			})
+		}
 	})
 
 	t.Run("異常系_集計の途中でパニックしても集計中のまま残さない", func(t *testing.T) {

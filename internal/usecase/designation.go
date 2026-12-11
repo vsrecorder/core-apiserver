@@ -292,23 +292,30 @@ func currentDesignation(
 			break
 		}
 
-		if def.CriteriaType == DesignationCriteriaTypeOfficialCityLeagueRecord {
-			continuedFromPreviousSeason := value >= def.CriteriaValue && previousCityLeagueCount >= def.CriteriaValue
-			achievedAloneThisSeason := value >= DesignationCityLeagueStandaloneThreshold
-			if !continuedFromPreviousSeason && !achievedAloneThisSeason {
-				break
-			}
-			current = def
-			continue
-		}
-
-		if value < def.CriteriaValue {
+		if !DesignationCriteriaMet(def, value, previousCityLeagueCount) {
 			break
 		}
 		current = def
 	}
 
 	return current
+}
+
+// DesignationCriteriaMet は、段階ひとつの条件を満たしているかを返す(前の段階を達成しているかは見ない)。
+// value はその段階の criteria_type の集計値、previousCityLeagueCount は前シーズンのシティリーグの記録数
+// (レギュラーの継続条件にだけ使う)。
+//
+// currentDesignation の判定そのもの。MCP の案内(presenter)も同じ判定を使うので、条件を変えるときは
+// ここだけを直す(写しを作ると、片方だけがずれる)。
+func DesignationCriteriaMet(def *entity.Designation, value int, previousCityLeagueCount int) bool {
+	if def.CriteriaType == DesignationCriteriaTypeOfficialCityLeagueRecord {
+		continuedFromPreviousSeason := value >= def.CriteriaValue && previousCityLeagueCount >= def.CriteriaValue
+		achievedAloneThisSeason := value >= DesignationCityLeagueStandaloneThreshold
+
+		return continuedFromPreviousSeason || achievedAloneThisSeason
+	}
+
+	return value >= def.CriteriaValue
 }
 
 func (u *Designation) GetRankStats(

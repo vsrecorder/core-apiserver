@@ -26,7 +26,7 @@ func (i *ChampionshipSeries) Find(
 ) ([]*entity.ChampionshipSeries, error) {
 	var models []*model.ChampionshipSeries
 
-	if tx := i.db.Order("from_date DESC").Find(&models); tx.Error != nil {
+	if tx := dbWithDeadline(ctx, i.db).Order("from_date DESC").Find(&models); tx.Error != nil {
 		logError(ctx, tx.Error)
 		return nil, tx.Error
 	}
@@ -52,7 +52,7 @@ func (i *ChampionshipSeries) FindById(
 ) (*entity.ChampionshipSeries, error) {
 	var model model.ChampionshipSeries
 
-	if tx := i.db.Where("id = ?", id).First(&model); tx.Error != nil {
+	if tx := dbWithDeadline(ctx, i.db).Where("id = ?", id).First(&model); tx.Error != nil {
 		logError(ctx, tx.Error)
 		return nil, wrapError(tx.Error)
 	}
@@ -73,7 +73,7 @@ func (i *ChampionshipSeries) FindByDate(
 ) (*entity.ChampionshipSeries, error) {
 	var model model.ChampionshipSeries
 
-	if tx := i.db.Where("from_date <= ? AND to_date >= ?", date, date).First(&model); tx.Error != nil {
+	if tx := dbWithDeadline(ctx, i.db).Where("from_date <= ? AND to_date >= ?", date, date).First(&model); tx.Error != nil {
 		logError(ctx, tx.Error)
 		return nil, wrapError(tx.Error)
 	}

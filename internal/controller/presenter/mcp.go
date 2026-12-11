@@ -456,9 +456,6 @@ func NewMcpListEnvironmentsOutput(
 	}
 }
 
-// mcpOfficialEventURL は公式サイトのイベントのページ。
-const mcpOfficialEventURL = "https://players.pokemon-card.com/event/detail/%d"
-
 // mcpEventTime は公式イベントの開催時刻を HH:MM にする。公式サイトに時刻が入っていないイベントは
 // 00:00 で届くので、空文字にする(画面のMyジムのパネルと同じ扱い)。
 // DB の時刻は日本時間の壁時計の値で届くので、タイムゾーンは変えずにそのまま書く。
@@ -507,7 +504,6 @@ func NewMcpListMyGymEventsOutput(
 			Capacity:   event.Capacity,
 			ShopId:     event.ShopId,
 			ShopName:   event.ShopName,
-			URL:        fmt.Sprintf(mcpOfficialEventURL, event.ID),
 		})
 	}
 
@@ -545,22 +541,20 @@ func mcpDesignationRequiresPlayersClub(criteriaType string) bool {
 }
 
 // mcpDesignationConditionMet は、その段階だけの条件を満たしているかを返す
-// (前の段階の称号を持っているかは見ない。判定は usecase の currentDesignation と同じ)。
+// (前の段階の称号を持っているかは見ない)。判定そのものは usecase.DesignationCriteriaMet に任せ、
+// ここでは判定のある段階かどうかだけを見分ける。
 func mcpDesignationConditionMet(item *usecase.DesignationLadderItem) bool {
 	def := item.Designation
 
 	switch def.CriteriaType {
 	case usecase.DesignationCriteriaTypeRecord,
 		usecase.DesignationCriteriaTypeOfficialLeagueRecord,
+		usecase.DesignationCriteriaTypeOfficialCityLeagueRecord,
 		usecase.DesignationCriteriaTypeOfficialCityLeaguePlacement,
 		usecase.DesignationCriteriaTypeOfficialCityLeagueFinalTournament,
 		usecase.DesignationCriteriaTypeOfficialCityLeagueChampion,
 		usecase.DesignationCriteriaTypeOfficialCityLeagueGrandmaster:
-		return item.CurrentValue >= def.CriteriaValue
-	case usecase.DesignationCriteriaTypeOfficialCityLeagueRecord:
-		continued := item.CurrentValue >= def.CriteriaValue && item.PreviousValue >= def.CriteriaValue
-
-		return continued || item.CurrentValue >= usecase.DesignationCityLeagueStandaloneThreshold
+		return usecase.DesignationCriteriaMet(def, item.CurrentValue, item.PreviousValue)
 	}
 
 	// 判定がまだ無い(準備中の)段階
@@ -618,7 +612,7 @@ func mcpDesignationNote(item *usecase.DesignationLadderItem, playersClubLinked b
 
 		return reason + "バトレコのトレーナー情報から連携できます。"
 	case item.MissingOfficialEventRecord:
-		return "公式サイトの結果は確認できましたが、対応する大会の記録がバトレコにありません。その大会の記録を作成すると条件を満たします。"
+		return "公式サイトの結果は確認できましたが、対応する大会の記録がバトレコにありません。その大会の記録を作成すると条件を満たします(記録を成績の集計から外している場合は、集計に戻すと満たします)。"
 	case mcpDesignationConditionMet(item):
 		return "この段階の条件は満たしていますが、前の段階の称号をまだ達成していないため、達成になっていません。"
 	}

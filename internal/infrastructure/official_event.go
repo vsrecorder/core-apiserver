@@ -249,7 +249,7 @@ func (i *OfficialEvent) FindByShopIds(
 
 	var events []*model.OfficialEvent
 
-	tx := officialEventBaseQuery(dbFromContext(ctx, i.db)).Where(
+	tx := officialEventBaseQuery(dbWithDeadline(ctx, dbFromContext(ctx, i.db))).Where(
 		"official_events.shop_id IN ? AND official_events.date BETWEEN ? AND ?", shopIds, startDate, endDate,
 	).Order(
 		// 同じ日に複数店舗のイベントが並ぶため、開始時刻だけでなく日付と

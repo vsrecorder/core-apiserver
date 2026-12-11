@@ -211,6 +211,19 @@ func TestMcpRecordInfrastructure(t *testing.T) {
 					` AND r.unofficial_event_id != ''` + orderPattern + `2`,
 					[]driver.Value{uid, 20},
 				},
+				// 種別は、繋いである公式イベントの種別の ID で絞る(引数は名前。公式イベントに紐づかない記録は当たらない)
+				{
+					"公式イベントの種別",
+					entity.McpRecordFilter{EventCategory: "シティリーグ"},
+					` AND oe.type_id = \$2` + orderPattern + `3`,
+					[]driver.Value{uid, int64(2), 20},
+				},
+				{
+					"公式イベントとその種別",
+					entity.McpRecordFilter{EventType: entity.McpEventTypeOfficial, EventCategory: "ジムイベント"},
+					` AND r.official_event_id != 0 AND oe.type_id = \$2` + orderPattern + `3`,
+					[]driver.Value{uid, int64(4), 20},
+				},
 				// 続きの位置の条件は OR を含むので、実装側で括弧に包んでいる(GORM もさらに包むので二重になる)。
 				// 括弧が外れると OR が本人の条件より弱く結び付き、他人の記録まで拾う。
 				{

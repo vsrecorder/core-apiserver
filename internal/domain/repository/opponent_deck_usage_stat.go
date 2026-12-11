@@ -18,4 +18,16 @@ type OpponentDeckUsageStatInterface interface {
 		// 相手デッキ名が記録されていても「そのデッキと当たった1戦」には数えない。
 		excludeDefaultMatches bool,
 	) (*entity.OpponentDeckUsageStat, error)
+
+	// FindOpponentDeckUsageStatWithTurns は FindOpponentDeckUsageStat と同じ集計に、相手デッキごとの
+	// 先攻・後攻のゲームの成績(OpponentDeckUsage.Turns)を足して返す。ゲームを数える問い合わせが
+	// 1本増えるので、使う側(MCP の get_opponent_deck_stats)だけがこちらを呼ぶ。
+	FindOpponentDeckUsageStatWithTurns(
+		ctx context.Context,
+		userId string,
+		period StatPeriod,
+		deckId string,
+		regulationId uint,
+		excludeDefaultMatches bool,
+	) (*entity.OpponentDeckUsageStat, error)
 }

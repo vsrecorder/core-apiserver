@@ -587,3 +587,88 @@ func TestNewMcpGetDesignationDistributionOutput(t *testing.T) {
 	require.NotNil(t, empty.Designations)
 	require.NotNil(t, empty.Ranks)
 }
+
+func TestNewMcpGetOpponentDeckStatsOutput_先攻と後攻(t *testing.T) {
+	stats := &entity.McpOpponentDeckStats{
+		TotalMatches: 4,
+		TotalDecks:   3,
+		Decks: []*entity.OpponentDeckUsage{
+			{
+				DeckInfo: "リザードンex", Count: 2, Wins: 1, Losses: 1, WinRate: 0.5, UsageRate: 0.5,
+				Turns: &entity.OpponentDeckTurns{GoFirstCount: 3, GoFirstWins: 2, GoSecondCount: 2, GoSecondWins: 0},
+			},
+			// ゲームを記録していない対戦だけの相手デッキ
+			{DeckInfo: "ドラパルトex", Count: 1, Turns: &entity.OpponentDeckTurns{}},
+			// 数えていない(画面向けの集計が紛れ込んだ)ときも、項目は欠かさずに 0 件で返す
+			{DeckInfo: "サーナイトex", Count: 1},
+		},
+	}
+
+	got := NewMcpGetOpponentDeckStatsOutput(stats)
+
+	require.Len(t, got.OpponentDecks, 3)
+
+	// 先攻と後攻を取り違えない。勝率はゲームの数で割り、小数3桁に丸める(2/3 → 0.667)。
+	require.Equal(t, dto.McpTurnStats{Games: 3, Wins: 2, WinRate: 0.667}, got.OpponentDecks[0].WentFirst)
+	require.Equal(t, dto.McpTurnStats{Games: 2, Wins: 0, WinRate: 0}, got.OpponentDecks[0].WentSecond)
+	// 対戦の成績は、先攻・後攻を足しても変わらない
+	require.Equal(t, 2, got.OpponentDecks[0].Result.Matches)
+	require.Equal(t, 1, got.OpponentDecks[0].Result.Wins)
+
+	// ゲームが無ければ 0 で割らずに 0
+	require.Equal(t, dto.McpTurnStats{}, got.OpponentDecks[1].WentFirst)
+	require.Equal(t, dto.McpTurnStats{}, got.OpponentDecks[1].WentSecond)
+	require.Equal(t, dto.McpTurnStats{}, got.OpponentDecks[2].WentFirst)
+	require.Equal(t, dto.McpTurnStats{}, got.OpponentDecks[2].WentSecond)
+}
+
+func TestNewMcpGetStatsTrendOutput(t *testing.T) {
+	day := func(year int, month time.Month, d int) time.Time {
+		return time.Date(year, month, d, 0, 0, 0, 0, time.Local)
+	}
+
+	t.Run("月ごとは年月を区切りの名前にし範囲の最後の日は翌日から1日戻す", func(t *testing.T) {
+		got := NewMcpGetStatsTrendOutput(entity.McpStatsTrendUnitMonth, day(2026, 11, 1), day(2027, 1, 1), []*entity.StatTrendBucket{
+			{Start: day(2026, 11, 1)},
+			// 3勝1敗1分。引き分けは「対戦の数 − 勝ち − 負け」
+			{Start: day(2026, 12, 1), TotalMatches: 5, Wins: 3, Losses: 1, WinRate: 0.75},
+		})
+
+		require.Equal(t, entity.McpStatsTrendUnitMonth, got.Unit)
+		require.Equal(t, "2026-11-01", got.From)
+		// usecase へ渡した To(1/1)は最後の区切りの翌日。返すのは「この日を含む」最後の日
+		require.Equal(t, "2026-12-31", got.To)
+
+		require.Len(t, got.Periods, 2)
+		require.Equal(t, "2026-11", got.Periods[0].Period)
+		require.Equal(t, dto.McpStats{}, got.Periods[0].Result)
+		require.Equal(t, "2026-12", got.Periods[1].Period)
+		require.Equal(t, 5, got.Periods[1].Result.Matches)
+		require.Equal(t, 3, got.Periods[1].Result.Wins)
+		require.Equal(t, 1, got.Periods[1].Result.Losses)
+		require.Equal(t, 1, got.Periods[1].Result.Draws)
+		require.InDelta(t, 0.75, got.Periods[1].Result.WinRate, 1e-9)
+	})
+
+	t.Run("週ごとは月曜の日付を区切りの名前にする", func(t *testing.T) {
+		got := NewMcpGetStatsTrendOutput(entity.McpStatsTrendUnitWeek, day(2026, 12, 28), day(2027, 1, 11), []*entity.StatTrendBucket{
+			{Start: day(2026, 12, 28), TotalMatches: 1, Wins: 1, WinRate: 1},
+			{Start: day(2027, 1, 4)},
+		})
+
+		require.Equal(t, entity.McpStatsTrendUnitWeek, got.Unit)
+		require.Equal(t, "2026-12-28", got.From)
+		// 最後の週(1/4〜)の日曜
+		require.Equal(t, "2027-01-10", got.To)
+		require.Equal(t, "2026-12-28", got.Periods[0].Period)
+		require.Equal(t, "2027-01-04", got.Periods[1].Period)
+	})
+
+	// 区切りが1つも無くても、periods は null ではなく空の配列で返す(JSON にしたとき [] になる)。
+	t.Run("区切りが無ければ空の配列で返す", func(t *testing.T) {
+		got := NewMcpGetStatsTrendOutput(entity.McpStatsTrendUnitMonth, day(2026, 11, 1), day(2026, 12, 1), nil)
+
+		require.NotNil(t, got.Periods)
+		require.Empty(t, got.Periods)
+	})
+}

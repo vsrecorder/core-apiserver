@@ -1,5 +1,7 @@
 package entity
 
+import "time"
+
 /*
  * 外部の AI エージェントへ MCP で返す、デッキと成績の読み取り用の姿
  * (adr/personal-access-token-and-mcp.md の D4・D5)。
@@ -75,6 +77,85 @@ type McpStatFilter struct {
 	EnvironmentId string
 	// ExcludeDefaultMatches が true なら、不戦勝・不戦敗を対戦の集計から外す。
 	ExcludeDefaultMatches bool
+	// EventType は McpEventTypeOfficial などの種類。空なら絞り込まない。
+	EventType string
+	// EventCategory は公式イベントの種別(McpOfficialEventCategories の値)。空なら絞り込まない。
+	EventCategory string
+}
+
+// 成績の推移(get_stats_trend)の区切り。
+const (
+	McpStatsTrendUnitMonth = "month"
+	McpStatsTrendUnitWeek  = "week"
+)
+
+// IsValidMcpStatsTrendUnit は value が成績の推移の区切りに使えるかを返す。
+func IsValidMcpStatsTrendUnit(value string) bool {
+	switch value {
+	case McpStatsTrendUnitMonth, McpStatsTrendUnitWeek:
+		return true
+	}
+
+	return false
+}
+
+const (
+	// McpStatsTrendDefaultBuckets は、成績の推移で期間を指定しなかったときの区切りの数
+	// (今の月・週を含めて、月なら 12 か月、週なら 12 週)。
+	McpStatsTrendDefaultBuckets = 12
+	// McpStatsTrendMaxBuckets は、成績の推移で1回に返す区切りの数の上限(月なら 10 年、週なら 2 年強)。
+	// 区切りは対戦が無くても1行ずつ返すので、期間が長いほど応答が大きくなる。
+	McpStatsTrendMaxBuckets = 120
+)
+
+// McpStatsTrendBucketStart は、day を含む区切りの初日(月なら1日、週なら月曜)を、day と同じ
+// タイムゾーンの 0 時で返す。週が月曜始まりなのは、画面の週の集計(usecase.weekRange)と同じ。
+func McpStatsTrendBucketStart(unit string, day time.Time) time.Time {
+	if unit == McpStatsTrendUnitWeek {
+		// time.Weekday は日曜=0 … 土曜=6 なので、月曜からの経過日数に直す。
+		offset := (int(day.Weekday()) + 6) % 7
+
+		return time.Date(day.Year(), day.Month(), day.Day()-offset, 0, 0, 0, 0, day.Location())
+	}
+
+	return time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, day.Location())
+}
+
+// McpStatsTrendNextBucket は、区切りの初日 start の、次の区切りの初日を返す。
+func McpStatsTrendNextBucket(unit string, start time.Time) time.Time {
+	if unit == McpStatsTrendUnitWeek {
+		return start.AddDate(0, 0, 7)
+	}
+
+	return start.AddDate(0, 1, 0)
+}
+
+// McpStatsTrendFilter は成績の推移の条件。
+type McpStatsTrendFilter struct {
+	// Unit は区切り(McpStatsTrendUnitMonth / McpStatsTrendUnitWeek)。
+	Unit string
+	// From は最初の区切りの初日、To は最後の区切りの翌日(どちらも日本時間の 0 時。From <= 対戦した日 < To)。
+	// 呼び出し側が、区切りの境目(月の初日・月曜)に揃えて渡す。
+	From time.Time
+	To   time.Time
+	// DeckId は使用デッキ。空ならすべてのデッキ。
+	DeckId string
+	// ExcludeDefaultMatches が true なら、不戦勝・不戦敗を対戦の集計から外す。
+	ExcludeDefaultMatches bool
+	// EventType / EventCategory はイベントでの絞り込み(McpStatFilter と同じ)。
+	EventType     string
+	EventCategory string
+}
+
+// StatTrendBucket は、成績の推移の1区切り(1か月または1週間)の対戦の成績。
+type StatTrendBucket struct {
+	// Start は区切りの初日(月なら1日、週なら月曜)。日本時間の 0 時。
+	Start        time.Time
+	TotalMatches int
+	Wins         int
+	Losses       int
+	// WinRate は勝ち ÷ (勝ち + 負け)。引き分けは分母に入れない。
+	WinRate float64
 }
 
 // McpDeckStats は使用デッキ別の成績。

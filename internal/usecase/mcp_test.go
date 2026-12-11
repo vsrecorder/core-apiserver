@@ -30,6 +30,7 @@ type mcpUsecaseMocks struct {
 	userStat                 *mock_repository.MockUserStatInterface
 	deckUsageStat            *mock_repository.MockDeckUsageStatInterface
 	opponentDeckUsageStat    *mock_repository.MockOpponentDeckUsageStatInterface
+	userStatHistory          *mock_repository.MockUserStatHistoryInterface
 	environment              *mock_repository.MockEnvironmentInterface
 	officialEventEnvironment *mock_repository.MockOfficialEventEnvironmentInterface
 	championshipSeries       *mock_repository.MockChampionshipSeriesInterface
@@ -93,6 +94,7 @@ func newMcpUsecase(t *testing.T) (McpInterface, *mcpUsecaseMocks) {
 		userStat:                 mock_repository.NewMockUserStatInterface(mockCtrl),
 		deckUsageStat:            mock_repository.NewMockDeckUsageStatInterface(mockCtrl),
 		opponentDeckUsageStat:    mock_repository.NewMockOpponentDeckUsageStatInterface(mockCtrl),
+		userStatHistory:          mock_repository.NewMockUserStatHistoryInterface(mockCtrl),
 		environment:              mock_repository.NewMockEnvironmentInterface(mockCtrl),
 		officialEventEnvironment: mock_repository.NewMockOfficialEventEnvironmentInterface(mockCtrl),
 		championshipSeries:       mock_repository.NewMockChampionshipSeriesInterface(mockCtrl),
@@ -105,7 +107,7 @@ func newMcpUsecase(t *testing.T) (McpInterface, *mcpUsecaseMocks) {
 
 	return NewMcp(
 		m.record, m.deck, m.matchSearch, m.match, m.spriteName,
-		m.userStat, m.deckUsageStat, m.opponentDeckUsageStat,
+		m.userStat, m.deckUsageStat, m.opponentDeckUsageStat, m.userStatHistory,
 		m.environment, m.officialEventEnvironment, m.championshipSeries,
 		m.userGym, m.officialEvent,
 		m.designation, m.user, m.userPlayer,
@@ -242,13 +244,14 @@ func TestMcpUsecase(t *testing.T) {
 				require.Equal(t, "2026-11-30", filter.To)
 				require.Equal(t, "deck-1", filter.DeckId)
 				require.Equal(t, entity.McpEventTypeOfficial, filter.EventType)
+				require.Equal(t, "シティリーグ", filter.EventCategory)
 				require.Equal(t, cursor, filter.Cursor)
 				return nil, nil
 			},
 		)
 
 		_, _, err := u.ListRecords(context.Background(), uid, &entity.McpRecordFilter{
-			From: "2026-11-01", To: "2026-11-30", DeckId: "deck-1", EventType: entity.McpEventTypeOfficial, Cursor: cursor,
+			From: "2026-11-01", To: "2026-11-30", DeckId: "deck-1", EventType: entity.McpEventTypeOfficial, EventCategory: "シティリーグ", Cursor: cursor,
 		})
 
 		require.NoError(t, err)
@@ -733,6 +736,73 @@ func TestMcpUsecase_Stats(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	// イベントでの絞り込みは期間と一緒に運ぶ。成績の3本とも同じ statPeriod を通るので、
+	// どの集計にも同じ絞り込みが届く。
+	t.Run("期間_正常系_イベントの種類と種別を期間に載せて3つの集計すべてへ渡す", func(t *testing.T) {
+		overrideTimeNow(t, now)
+
+		filter := func() *entity.McpStatFilter {
+			return &entity.McpStatFilter{YearMonth: "2026-11", EventType: entity.McpEventTypeOfficial, EventCategory: "シティリーグ"}
+		}
+		want := repository.StatPeriod{
+			From: day(2026, 11, 1), To: day(2026, 12, 1), BaseFrom: day(2026, 11, 1), BaseTo: day(2026, 12, 1),
+			Event: repository.StatEventFilter{Type: entity.McpEventTypeOfficial, OfficialEventCategory: "シティリーグ"},
+		}
+		samePeriod := func(got repository.StatPeriod) {
+			t.Helper()
+			require.Equal(t, want.Event, got.Event)
+			require.True(t, want.From.Equal(got.From), "from: %s", got.From)
+			require.True(t, want.To.Equal(got.To), "to: %s", got.To)
+		}
+
+		u, m := newMcpUsecase(t)
+		m.userStat.EXPECT().FindUserStat(gomock.Any(), uid, gomock.Any(), uint(0), false).DoAndReturn(
+			func(_ context.Context, _ string, period repository.StatPeriod, _ uint, _ bool) (*entity.UserStat, error) {
+				samePeriod(period)
+				return &entity.UserStat{}, nil
+			},
+		)
+		_, err := u.GetOverallStats(context.Background(), uid, filter())
+		require.NoError(t, err)
+
+		u, m = newMcpUsecase(t)
+		m.deckUsageStat.EXPECT().FindDeckUsageStat(gomock.Any(), uid, gomock.Any(), uint(0), false).DoAndReturn(
+			func(_ context.Context, _ string, period repository.StatPeriod, _ uint, _ bool) (*entity.DeckUsageStat, error) {
+				samePeriod(period)
+				return entity.NewDeckUsageStat(uid, 0, nil), nil
+			},
+		)
+		m.deck.EXPECT().FindNamesByIdsAndUserId(gomock.Any(), gomock.Any(), uid).Return(map[string]string{}, nil).AnyTimes()
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(map[string]string{}, nil).AnyTimes()
+		_, err = u.GetDeckStats(context.Background(), uid, filter())
+		require.NoError(t, err)
+
+		u, m = newMcpUsecase(t)
+		m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStatWithTurns(gomock.Any(), uid, gomock.Any(), "", uint(0), false).DoAndReturn(
+			func(_ context.Context, _ string, period repository.StatPeriod, _ string, _ uint, _ bool) (*entity.OpponentDeckUsageStat, error) {
+				samePeriod(period)
+				return entity.NewOpponentDeckUsageStat(uid, 0, nil), nil
+			},
+		)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(map[string]string{}, nil)
+		_, err = u.GetOpponentDeckStats(context.Background(), uid, filter(), "", 0)
+		require.NoError(t, err)
+	})
+
+	// 期間を指定しなくても(全期間でも)、イベントの絞り込みは落とさない。
+	t.Run("期間_正常系_期間が無くてもイベントの絞り込みは渡す", func(t *testing.T) {
+		overrideTimeNow(t, now)
+		u, m := newMcpUsecase(t)
+
+		m.userStat.EXPECT().FindUserStat(gomock.Any(), uid, repository.StatPeriod{
+			Event: repository.StatEventFilter{OfficialEventCategory: "ジムイベント"},
+		}, uint(0), false).Return(&entity.UserStat{}, nil)
+
+		_, err := u.GetOverallStats(context.Background(), uid, &entity.McpStatFilter{EventCategory: "ジムイベント"})
+
+		require.NoError(t, err)
+	})
+
 	t.Run("期間_異常系_無い環境やシーズンは集計せずにそれぞれのエラーを返す", func(t *testing.T) {
 		overrideTimeNow(t, now)
 
@@ -889,7 +959,7 @@ func TestMcpUsecase_Stats(t *testing.T) {
 	t.Run("GetOpponentDeckStats_正常系_対戦の多い順の上から件数で切り種類の数は切る前のものを返す", func(t *testing.T) {
 		u, m := newMcpUsecase(t)
 
-		m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStat(gomock.Any(), uid, repository.StatPeriod{}, "deck-1", uint(0), true).Return(
+		m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStatWithTurns(gomock.Any(), uid, repository.StatPeriod{}, "deck-1", uint(0), true).Return(
 			entity.NewOpponentDeckUsageStat(uid, 15, opponentDecks(5)), nil,
 		)
 		// 名前を引くのは、返す行に出てくるスプライトだけ
@@ -908,13 +978,34 @@ func TestMcpUsecase_Stats(t *testing.T) {
 		require.Equal(t, "フシギダネ", got.PokemonSpriteNames["0001"])
 	})
 
+	// 先攻・後攻のゲームの成績は、数えるほうのリポジトリ(WithTurns)だけが持って返す。
+	// 画面向けの FindOpponentDeckUsageStat には EXPECT を置いていないので、そちらを呼ぶとテストが落ちる。
+	t.Run("GetOpponentDeckStats_正常系_先攻と後攻のゲームの成績を数えるほうを呼びそのまま返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		decks := opponentDecks(2)
+		decks[0].Turns = &entity.OpponentDeckTurns{GoFirstCount: 4, GoFirstWins: 3, GoSecondCount: 2, GoSecondWins: 0}
+		decks[1].Turns = &entity.OpponentDeckTurns{}
+		m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStatWithTurns(gomock.Any(), uid, repository.StatPeriod{}, "", uint(0), false).Return(
+			entity.NewOpponentDeckUsageStat(uid, 3, decks), nil,
+		)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(map[string]string{}, nil)
+
+		got, err := u.GetOpponentDeckStats(context.Background(), uid, &entity.McpStatFilter{}, "", 0)
+
+		require.NoError(t, err)
+		require.Len(t, got.Decks, 2)
+		require.Equal(t, &entity.OpponentDeckTurns{GoFirstCount: 4, GoFirstWins: 3, GoSecondCount: 2}, got.Decks[0].Turns)
+		require.Equal(t, &entity.OpponentDeckTurns{}, got.Decks[1].Turns)
+	})
+
 	t.Run("GetOpponentDeckStats_正常系_対戦が多くて打ち切ったことをそのまま伝える", func(t *testing.T) {
 		for _, truncated := range []bool{true, false} {
 			u, m := newMcpUsecase(t)
 
 			stat := entity.NewOpponentDeckUsageStat(uid, 3, opponentDecks(1))
 			stat.Truncated = truncated
-			m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStat(gomock.Any(), uid, gomock.Any(), "", uint(0), false).Return(stat, nil)
+			m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStatWithTurns(gomock.Any(), uid, gomock.Any(), "", uint(0), false).Return(stat, nil)
 			m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(map[string]string{}, nil)
 
 			got, err := u.GetOpponentDeckStats(context.Background(), uid, &entity.McpStatFilter{}, "", 0)
@@ -940,7 +1031,7 @@ func TestMcpUsecase_Stats(t *testing.T) {
 			t.Run(tt.name, func(t *testing.T) {
 				u, m := newMcpUsecase(t)
 
-				m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStat(gomock.Any(), uid, gomock.Any(), "", uint(0), false).Return(
+				m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStatWithTurns(gomock.Any(), uid, gomock.Any(), "", uint(0), false).Return(
 					entity.NewOpponentDeckUsageStat(uid, 999, opponentDecks(120)), nil,
 				)
 				m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(map[string]string{}, nil)
@@ -958,17 +1049,157 @@ func TestMcpUsecase_Stats(t *testing.T) {
 		dbDown := errors.New("db down")
 
 		u, m := newMcpUsecase(t)
-		m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStat(gomock.Any(), uid, gomock.Any(), "", uint(0), false).Return(nil, dbDown)
+		m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStatWithTurns(gomock.Any(), uid, gomock.Any(), "", uint(0), false).Return(nil, dbDown)
 		_, err := u.GetOpponentDeckStats(context.Background(), uid, &entity.McpStatFilter{}, "", 0)
 		require.ErrorIs(t, err, dbDown)
 
 		u, m = newMcpUsecase(t)
-		m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStat(gomock.Any(), uid, gomock.Any(), "", uint(0), false).Return(
+		m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStatWithTurns(gomock.Any(), uid, gomock.Any(), "", uint(0), false).Return(
 			entity.NewOpponentDeckUsageStat(uid, 0, []*entity.OpponentDeckUsage{}), nil,
 		)
 		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(nil, dbDown)
 		_, err = u.GetOpponentDeckStats(context.Background(), uid, &entity.McpStatFilter{}, "", 0)
 		require.ErrorIs(t, err, dbDown)
+	})
+
+	trendBucket := func(start time.Time, total int, wins int) *entity.StatTrendBucket {
+		return &entity.StatTrendBucket{Start: start, TotalMatches: total, Wins: wins, Losses: total - wins, WinRate: float64(wins) / float64(total)}
+	}
+	trendStarts := func(buckets []*entity.StatTrendBucket) []string {
+		starts := make([]string, 0, len(buckets))
+		for _, bucket := range buckets {
+			starts = append(starts, bucket.Start.Format(time.DateOnly))
+		}
+
+		return starts
+	}
+
+	t.Run("GetStatsTrend_正常系_月ごとの区切りを対戦の無い月も0件で埋めて古い順に返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		oct := trendBucket(day(2026, 10, 1), 4, 3)
+		dec := trendBucket(day(2026, 12, 1), 2, 1)
+		// 期間は呼び出し側が決めた日付の範囲だけ(環境の例外イベントは持たせない)。絞り込みは全部渡す。
+		m.userStatHistory.EXPECT().FindUserStatTrend(gomock.Any(), uid, entity.McpStatsTrendUnitMonth, repository.StatPeriod{
+			From: day(2026, 9, 1), To: day(2027, 1, 1), BaseFrom: day(2026, 9, 1), BaseTo: day(2027, 1, 1),
+			Event: repository.StatEventFilter{Type: entity.McpEventTypeOfficial, OfficialEventCategory: "シティリーグ"},
+		}, "deck-1", true).Return([]*entity.StatTrendBucket{oct, dec}, nil)
+
+		got, err := u.GetStatsTrend(context.Background(), uid, &entity.McpStatsTrendFilter{
+			Unit: entity.McpStatsTrendUnitMonth, From: day(2026, 9, 1), To: day(2027, 1, 1),
+			DeckId: "deck-1", ExcludeDefaultMatches: true,
+			EventType: entity.McpEventTypeOfficial, EventCategory: "シティリーグ",
+		})
+
+		require.NoError(t, err)
+		// To(1/1)は最後の区切りの翌日なので、1月の行は作らない
+		require.Equal(t, []string{"2026-09-01", "2026-10-01", "2026-11-01", "2026-12-01"}, trendStarts(got))
+		require.Equal(t, &entity.StatTrendBucket{Start: day(2026, 9, 1)}, got[0])
+		require.Same(t, oct, got[1])
+		require.Equal(t, &entity.StatTrendBucket{Start: day(2026, 11, 1)}, got[2])
+		require.Same(t, dec, got[3])
+	})
+
+	t.Run("GetStatsTrend_正常系_週ごとは7日ずつ進み年もまたぐ", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		// 2026-12-21・12-28・2027-01-04 はどれも月曜
+		hit := trendBucket(day(2026, 12, 28), 1, 1)
+		m.userStatHistory.EXPECT().FindUserStatTrend(gomock.Any(), uid, entity.McpStatsTrendUnitWeek, gomock.Any(), "", false).Return(
+			[]*entity.StatTrendBucket{hit}, nil,
+		)
+
+		got, err := u.GetStatsTrend(context.Background(), uid, &entity.McpStatsTrendFilter{
+			Unit: entity.McpStatsTrendUnitWeek, From: day(2026, 12, 21), To: day(2027, 1, 11),
+		})
+
+		require.NoError(t, err)
+		require.Equal(t, []string{"2026-12-21", "2026-12-28", "2027-01-04"}, trendStarts(got))
+		require.Zero(t, got[0].TotalMatches)
+		require.Same(t, hit, got[1])
+		require.Zero(t, got[2].TotalMatches)
+	})
+
+	t.Run("GetStatsTrend_正常系_対戦が1件も無くても区切りの数だけ0件の行を返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		m.userStatHistory.EXPECT().FindUserStatTrend(gomock.Any(), uid, entity.McpStatsTrendUnitMonth, gomock.Any(), "", false).Return(
+			[]*entity.StatTrendBucket{}, nil,
+		)
+
+		got, err := u.GetStatsTrend(context.Background(), uid, &entity.McpStatsTrendFilter{
+			Unit: entity.McpStatsTrendUnitMonth, From: day(2026, 11, 1), To: day(2027, 1, 1),
+		})
+
+		require.NoError(t, err)
+		require.Equal(t, []string{"2026-11-01", "2026-12-01"}, trendStarts(got))
+		for _, bucket := range got {
+			require.Zero(t, bucket.TotalMatches)
+			require.Zero(t, bucket.WinRate)
+		}
+	})
+
+	// DB の区切りと、ここで並べる区切りがずれたとき(どちらかの決め方を変えたとき)は、その対戦が
+	// 0 件の行に化ける。黙って捨てずに警告を残す。
+	t.Run("GetStatsTrend_正常系_並べた区切りに無い行がDBから返ったら警告を残す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		var buf bytes.Buffer
+		prev := slog.Default()
+		t.Cleanup(func() { slog.SetDefault(prev) })
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+		nov := trendBucket(day(2026, 11, 1), 3, 2)
+		// 月の初日ではない区切り(並べた区切りのどれとも一致しない)
+		shifted := trendBucket(day(2026, 12, 2), 5, 5)
+		m.userStatHistory.EXPECT().FindUserStatTrend(gomock.Any(), uid, entity.McpStatsTrendUnitMonth, gomock.Any(), "", false).Return(
+			[]*entity.StatTrendBucket{nov, shifted}, nil,
+		)
+
+		got, err := u.GetStatsTrend(context.Background(), uid, &entity.McpStatsTrendFilter{
+			Unit: entity.McpStatsTrendUnitMonth, From: day(2026, 11, 1), To: day(2027, 1, 1),
+		})
+
+		require.NoError(t, err)
+		require.Equal(t, []string{"2026-11-01", "2026-12-01"}, trendStarts(got))
+		require.Same(t, nov, got[0])
+		require.Zero(t, got[1].TotalMatches)
+		require.Contains(t, buf.String(), `"level":"WARN"`)
+		require.Contains(t, buf.String(), "1 of 2 buckets from the database are outside the requested grid")
+	})
+
+	t.Run("GetStatsTrend_正常系_区切りがすべて合っていれば警告を出さない", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		var buf bytes.Buffer
+		prev := slog.Default()
+		t.Cleanup(func() { slog.SetDefault(prev) })
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+
+		m.userStatHistory.EXPECT().FindUserStatTrend(gomock.Any(), uid, entity.McpStatsTrendUnitMonth, gomock.Any(), "", false).Return(
+			[]*entity.StatTrendBucket{trendBucket(day(2026, 11, 1), 3, 2), trendBucket(day(2026, 12, 1), 1, 1)}, nil,
+		)
+
+		_, err := u.GetStatsTrend(context.Background(), uid, &entity.McpStatsTrendFilter{
+			Unit: entity.McpStatsTrendUnitMonth, From: day(2026, 11, 1), To: day(2027, 1, 1),
+		})
+
+		require.NoError(t, err)
+		require.NotContains(t, buf.String(), "outside the requested grid")
+	})
+
+	t.Run("GetStatsTrend_異常系_集計のエラーをそのまま返す", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+
+		dbDown := errors.New("db down")
+		m.userStatHistory.EXPECT().FindUserStatTrend(gomock.Any(), uid, gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, dbDown)
+
+		got, err := u.GetStatsTrend(context.Background(), uid, &entity.McpStatsTrendFilter{
+			Unit: entity.McpStatsTrendUnitMonth, From: day(2026, 11, 1), To: day(2027, 1, 1),
+		})
+
+		require.ErrorIs(t, err, dbDown)
+		require.Nil(t, got)
 	})
 
 	environments := []*entity.Environment{
@@ -1132,14 +1363,16 @@ func TestMcpUsecase_Matches(t *testing.T) {
 				cursor := &entity.McpMatchCursor{EventDate: "2026-12-05", RecordID: "rec-9", Order: 2}
 				m.matchSearch.EXPECT().FindByUserId(gomock.Any(), uid, &entity.McpMatchFilter{
 					OpponentDeck: "サーナイト", Result: "lose", DeckId: "deck-1", From: "2026-11-01", To: "2026-11-30",
-					EventType: entity.McpEventTypeOfficial, Stage: entity.McpMatchStageFinal, HasMemo: true,
+					EventType: entity.McpEventTypeOfficial, EventCategory: "シティリーグ", Stage: entity.McpMatchStageFinal,
+					HasMemo: true, MemoQuery: "事故",
 					Limit: tt.want, Cursor: cursor,
 				}).Return([]*entity.McpMatchHit{}, nil, nil)
 				m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), []string{}).Return(map[string]string{}, nil)
 
 				got, next, err := u.ListMatches(context.Background(), uid, &entity.McpMatchFilter{
 					OpponentDeck: "サーナイト", Result: "lose", DeckId: "deck-1", From: "2026-11-01", To: "2026-11-30",
-					EventType: entity.McpEventTypeOfficial, Stage: entity.McpMatchStageFinal, HasMemo: true,
+					EventType: entity.McpEventTypeOfficial, EventCategory: "シティリーグ", Stage: entity.McpMatchStageFinal,
+					HasMemo: true, MemoQuery: "事故",
 					Limit: tt.limit, Cursor: cursor,
 				})
 

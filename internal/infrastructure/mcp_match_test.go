@@ -178,6 +178,28 @@ func TestMcpMatchInfrastructure(t *testing.T) {
 					` WHERE m\.qualifying_round_flg AND NOT m\.final_tournament_flg`, nil,
 				},
 				{"メモあり", entity.McpMatchFilter{HasMemo: true}, ` WHERE m\.memo <> ''`, nil},
+				// 公式イベントの種別は、記録の公式イベントを主キーで引いて、種別の ID で確かめる(引数は名前)
+				{
+					"公式イベントの種別", entity.McpMatchFilter{EventCategory: "シティリーグ"},
+					` WHERE EXISTS \(SELECT 1 FROM official_events oe WHERE oe\.id = r\.official_event_id AND oe\.type_id = \$3\)`,
+					[]driver.Value{int64(2)},
+				},
+				// メモの語は、対戦のメモか、その対戦の本人のゲームのメモ(削除済みを除く)に含まれていれば当たる。
+				// % と _ と \ は「その文字そのもの」として探す。OR は括弧の中に閉じている
+				// (外れると、持ち主の条件より弱く結び付いて他人の対戦まで拾う)。
+				{
+					"メモの語", entity.McpMatchFilter{MemoQuery: `50%_off\`},
+					` WHERE \(m\.memo ILIKE \$3 ESCAPE '\\' OR EXISTS \(` +
+						`SELECT 1 FROM games mg WHERE mg\.match_id = m\.id AND mg\.user_id = \$4 AND mg\.deleted_at IS NULL AND mg\.memo ILIKE \$5 ESCAPE '\\'\)\)`,
+					[]driver.Value{`%50\%\_off\\%`, uid, `%50\%\_off\\%`},
+				},
+				{
+					"種別とメモの語", entity.McpMatchFilter{EventCategory: "ジムイベント", HasMemo: true, MemoQuery: "事故"},
+					` WHERE \(EXISTS \(SELECT 1 FROM official_events oe WHERE oe\.id = r\.official_event_id AND oe\.type_id = \$3\)\) AND m\.memo <> '' ` +
+						`AND \(\(m\.memo ILIKE \$4 ESCAPE '\\' OR EXISTS \(` +
+						`SELECT 1 FROM games mg WHERE mg\.match_id = m\.id AND mg\.user_id = \$5 AND mg\.deleted_at IS NULL AND mg\.memo ILIKE \$6 ESCAPE '\\'\)\)\)`,
+					[]driver.Value{int64(4), "%事故%", uid, "%事故%"},
+				},
 				{
 					"続きの位置(日付あり)", entity.McpMatchFilter{Cursor: &entity.McpMatchCursor{EventDate: "2026-12-05", RecordID: "rec-2", Order: 3}},
 					` WHERE \(r\.event_date < CAST\(\$3 AS DATE\) ` +

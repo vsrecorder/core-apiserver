@@ -5,6 +5,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 	"github.com/vsrecorder/core-apiserver/internal/domain/repository"
 )
 
@@ -16,7 +17,11 @@ import (
 //
 //	(event_date >= From AND event_date < To AND official_event_id NOT IN (Exclude))
 //	OR (official_event_id IN (Include) AND event_date >= BaseFrom AND event_date < BaseTo)
+//
+// period.Event(イベントでの絞り込み)があれば、期間の条件とは別の Where として AND で足す。
 func applyStatPeriod(query *gorm.DB, period repository.StatPeriod) *gorm.DB {
+	query = applyStatEventFilter(query, period.Event)
+
 	inPeriodCond, inPeriodArgs := statPeriodInRangeClause(period)
 
 	// 期間による絞り込みが無い(全期間)なら、例外イベントも当然含まれるので何もしない。
@@ -33,6 +38,31 @@ func applyStatPeriod(query *gorm.DB, period repository.StatPeriod) *gorm.DB {
 		"("+inPeriodCond+") OR ("+includeCond+")",
 		append(inPeriodArgs, includeArgs...)...,
 	)
+}
+
+// applyStatEventFilter は records に対するイベントでの絞り込みを query に適用する。
+// 何も指定されていなければ query をそのまま返す(画面の API の問い合わせは変わらない)。
+//
+// 種類の判定は記録の一覧(McpRecord.FindByUserId・Record.FindByUserId)と同じ。
+// 種別は公式イベントの行を主キーで引いて確かめる(記録1件につき高々1行)。
+func applyStatEventFilter(query *gorm.DB, event repository.StatEventFilter) *gorm.DB {
+	switch event.Type {
+	case entity.McpEventTypeOfficial:
+		query = query.Where("records.official_event_id != 0")
+	case entity.McpEventTypeTonamel:
+		query = query.Where("records.tonamel_event_id != ''")
+	case entity.McpEventTypeUnofficial:
+		query = query.Where("records.unofficial_event_id != ''")
+	}
+
+	if event.OfficialEventCategory != "" {
+		query = query.Where(
+			"EXISTS (SELECT 1 FROM official_events stat_oe WHERE stat_oe.id = records.official_event_id AND stat_oe.type_id = ?)",
+			entity.McpOfficialEventTypeId(event.OfficialEventCategory),
+		)
+	}
+
+	return query
 }
 
 // statPeriodInRangeClause は「期間内(ただし別環境として扱うイベントを除く)」の条件を返す。

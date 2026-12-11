@@ -87,3 +87,83 @@ func (i *UserStatHistory) FindUserStatHistory(
 
 	return history, nil
 }
+
+type statTrendBucketResult struct {
+	// BucketStart は区切りの初日(YYYY-MM-DD)。DATE をそのまま time.Time で受けると UTC の 0 時に
+	// なり、日本時間の暦日とずれるので、文字列で受けて日本時間の 0 時に直す。
+	BucketStart  string
+	TotalMatches int
+	Wins         int
+	Draws        int
+}
+
+func (i *UserStatHistory) FindUserStatTrend(
+	ctx context.Context,
+	userId string,
+	unit string,
+	period repository.StatPeriod,
+	deckId string,
+	excludeDefaultMatches bool,
+) ([]*entity.StatTrendBucket, error) {
+	// DATE_TRUNC の単位は引数で受けず、ここで決めた文字列だけを SQL に入れる。
+	// 'week' は月曜始まり(ISO)で、画面の週の集計(usecase.weekRange)と同じ区切り。
+	truncUnit := "month"
+	if unit == entity.McpStatsTrendUnitWeek {
+		truncUnit = "week"
+	}
+	bucket := "DATE_TRUNC('" + truncUnit + "', records.event_date)"
+
+	var results []statTrendBucketResult
+
+	query := dbWithDeadline(ctx, i.db).Table("matches").
+		Select(
+			"TO_CHAR("+bucket+", 'YYYY-MM-DD') AS bucket_start, "+
+				"COUNT(*) AS total_matches, "+
+				"SUM(CASE WHEN matches.victory_flg = true THEN 1 ELSE 0 END) AS wins, "+
+				"SUM(CASE WHEN matches.draw_flg = true THEN 1 ELSE 0 END) AS draws",
+		).
+		Joins("JOIN records ON records.id = matches.record_id AND records.deleted_at IS NULL AND records.ignore_stats_flg = false").
+		// 対戦した日の無い記録は区切りを決められない(区切りが NULL の行になり、下の日付の読み取りで
+		// 失敗する)。期間を付けて呼ぶぶんには元から当たらないが、期間なしで呼ばれても壊れないようにする。
+		Where("matches.user_id = ? AND matches.deleted_at IS NULL AND records.event_date IS NOT NULL", userId)
+
+	query = applyStatPeriod(query, period)
+
+	if deckId != "" {
+		// 記録の使用デッキで絞る(FindUserStatHistory と同じ理由)。
+		query = query.Where("records.deck_id = ?", deckId)
+	}
+
+	query = applyExcludeDefaultMatches(query, excludeDefaultMatches)
+
+	if tx := query.Group(bucket).Order(bucket + " ASC").Scan(&results); tx.Error != nil {
+		logError(ctx, tx.Error)
+		return nil, tx.Error
+	}
+
+	buckets := make([]*entity.StatTrendBucket, 0, len(results))
+	for _, r := range results {
+		start, err := time.ParseInLocation("2006-01-02", r.BucketStart, time.Local)
+		if err != nil {
+			logError(ctx, err)
+			return nil, err
+		}
+
+		// 引き分けは負けに数えない。勝率も分母から除外する(勝ち/(勝ち+負け))。
+		losses := r.TotalMatches - r.Wins - r.Draws
+		var winRate float64
+		if decided := r.Wins + losses; decided > 0 {
+			winRate = float64(r.Wins) / float64(decided)
+		}
+
+		buckets = append(buckets, &entity.StatTrendBucket{
+			Start:        start,
+			TotalMatches: r.TotalMatches,
+			Wins:         r.Wins,
+			Losses:       losses,
+			WinRate:      winRate,
+		})
+	}
+
+	return buckets, nil
+}

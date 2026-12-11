@@ -40,7 +40,7 @@ const (
 
 	mcpServerName = "vsrecorder"
 	// mcpServerVersion は MCP のサーバとしての版。ツールの入出力を変えたら上げる。
-	mcpServerVersion = "0.8.0"
+	mcpServerVersion = "0.9.0"
 
 	mcpToolListRecords          = "list_records"
 	mcpToolGetRecord            = "get_record"
@@ -50,6 +50,7 @@ const (
 	mcpToolGetOverallStats      = "get_overall_stats"
 	mcpToolGetDeckStats         = "get_deck_stats"
 	mcpToolGetOpponentDeckStats = "get_opponent_deck_stats"
+	mcpToolGetStatsTrend        = "get_stats_trend"
 	mcpToolListEnvironments     = "list_environments"
 	mcpToolListMyGymEvents      = "list_my_gym_events"
 	mcpToolGetDesignation       = "get_designation"
@@ -116,9 +117,11 @@ const mcpInstructions = `バトレコ(https://vsrecorder.mobi)は、ポケモン
 - プレイヤーズクラブとの連携: 公式のポケモンカードゲーム プレイヤーズクラブのプレイヤーIDをバトレコに登録すること。シティリーグの公式の結果と結び付けるのに使う。
 
 使い方:
-- 勝率や対戦数などの数字は、記録を数え上げずに成績のツール(get_overall_stats・get_deck_stats・get_opponent_deck_stats)で取ります。バトレコの画面と同じ数え方で集計した値が返ります。
+- 勝率や対戦数などの数字は、記録を数え上げずに成績のツール(get_overall_stats・get_deck_stats・get_opponent_deck_stats・get_stats_trend)で取ります。バトレコの画面と同じ数え方で集計した値が返ります。
 - 成績の期間は year_month・week・season・environment_id で指定します。指定しなければ全期間です。「今の環境」「今シーズン」の ID は list_environments で分かります。
-- 個々の対戦の内容(相手・勝敗・メモ)は、list_matches で記録をまたいで探します。相手のデッキ・勝敗・使用デッキ・期間などで絞れるので、「ある相手に負けた対戦のメモを読む」ときは記録を1件ずつ開かずにこれを使います。利用者の振り返りは、主に対戦のメモに書かれています。
+- 月ごと・週ごとの成績の移り変わり(調子の上がり下がり)は、成績のツールを月の数だけ呼ばずに get_stats_trend で1回で取ります。
+- 「シティリーグだけ」「ジムバトルなど店舗のイベントだけ」のようにイベントで分けるときは、event_type・event_category で絞ります(成績のツール・list_records・list_matches に共通)。
+- 個々の対戦の内容(相手・勝敗・メモ)は、list_matches で記録をまたいで探します。相手のデッキ・勝敗・使用デッキ・期間・メモに含まれる語などで絞れるので、「ある相手に負けた対戦のメモを読む」ときは記録を1件ずつ開かずにこれを使います。利用者の振り返りは、主に対戦のメモに書かれています。
 - 記録(イベントへの参加1回)の単位で見るときは、list_records で一覧を取り、get_record で1件の詳細(その記録のすべての対戦)を取ります。
 - デッキは list_decks で一覧を、get_deck でバージョンごとの履歴と成績を取ります。
 - Myジムで開かれる公式イベント(ジムバトル・シティリーグなど)の予定は、list_my_gym_events で取ります。
@@ -578,7 +581,7 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 		Title: "対戦記録の一覧",
 		Description: "利用者本人の対戦記録を、対戦した日の新しい順に返します。記録ごとにイベント・使用デッキ・勝敗の集計・タグ・メモが入ります。" +
 			"対戦ごとの相手や内容は含まないので、必要なときは get_record(1件の記録のすべての対戦)か list_matches(記録をまたいだ対戦の検索)を使ってください。" +
-			"期間・使用デッキ・イベントの種類で絞り込めます。件数が多いときは next_cursor で続きを取れます。" +
+			"期間・使用デッキ・イベントの種類(event_type)・公式イベントの種別(event_category)で絞り込めます。件数が多いときは next_cursor で続きを取れます。" +
 			mcpRecordDescription + "対戦した日を入れていない記録は最後に並びます。" +
 			"memo は先頭 500 文字までで、切ったときは memo_truncated が true になります(続きは get_record で読めます)。",
 		Annotations: readOnly,
@@ -601,9 +604,9 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 	addMcpTool(server, &mcp.Tool{
 		Name:  mcpToolListMatches,
 		Title: "対戦の検索",
-		Description: "利用者本人の対戦を、記録をまたいで探します。相手のデッキ(表記の部分一致)・勝敗・使用デッキ・期間・イベントの種類・予選か決勝トーナメントか・メモの有無で絞り込めます。" +
+		Description: "利用者本人の対戦を、記録をまたいで探します。相手のデッキ(表記の部分一致)・勝敗・使用デッキ・期間・イベントの種類と種別・予選か決勝トーナメントか・メモの有無・メモに含まれる語(memo_query)で絞り込めます。" +
 			"対戦ごとに、対戦した日・イベント・使用デッキ・相手のデッキ・勝敗・メモ・ゲームごとの先攻後攻と取ったサイドが入ります。" +
-			"「苦手な相手との対戦を振り返る」「負けた対戦のメモを読む」ときに使ってください。勝率などの数字は、ここで数えずに成績のツールで取ってください。" +
+			"「苦手な相手との対戦を振り返る」「負けた対戦のメモを読む」「メモに『事故』と書いた対戦を集める」ときに使ってください。勝率などの数字は、ここで数えずに成績のツールで取ってください。" +
 			"対戦した日の新しい順で、件数が多いときは next_cursor で続きを取れます。" +
 			"対戦ごとに record_id(get_record に渡せる記録の ID)が入り、excluded_from_stats が true の対戦は、利用者が成績の集計から外した記録のもの(成績のツールの数字には入りません)です。" +
 			mcpMatchDescription + mcpMemoDescription,
@@ -643,7 +646,7 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 		Title: "全体の成績",
 		Description: "利用者本人の全体の成績を返します。記録の数、参加したイベントの数(公式イベント・Tonamel・自分で作ったイベント)、対戦の数・勝敗・勝率が入ります。" +
 			mcpStatPeriodDescription + mcpWinRateDescription +
-			"official_events は、同じイベントの記録が複数あっても1回と数えます。",
+			"official_events は、同じイベントの記録が複数あっても1回と数えます。月ごと・週ごとに分けて見るときは get_stats_trend を使ってください。",
 		Annotations: readOnly,
 	}, func(ctx context.Context, input dto.McpGetOverallStatsInput) (*dto.McpGetOverallStatsOutput, error) {
 		return c.getOverallStats(ctx, uid, input)
@@ -665,16 +668,34 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 	addMcpTool(server, &mcp.Tool{
 		Name:  mcpToolGetOpponentDeckStats,
 		Title: "相手デッキ別の成績",
-		Description: "利用者本人の成績を、対戦した相手のデッキごとに分けて返します。相手デッキごとに対戦の数・勝敗・勝率・当たった割合が入ります。" +
+		Description: "利用者本人の成績を、対戦した相手のデッキごとに分けて返します。相手デッキごとに対戦の数・勝敗・勝率・当たった割合と、先攻・後攻それぞれのゲームの勝率が入ります。" +
 			"対戦の数の多い順で、どのデッキによく当たるか・どのデッキが苦手かを見るときに使ってください。deck_id を渡すと、そのデッキを使ったときの相性に絞れます。" +
 			"相手のデッキは利用者が入力した表記のままで、行は表記とポケモンの組み合わせごとに分かれます。同じデッキが複数の行に分かれていることがあるので、ある相手デッキ全体の成績は該当する行を足し合わせてください。" +
 			"その相手との個々の対戦(メモなど)は、list_matches の opponent_deck に表記を渡すと読めます。" + mcpStatPeriodDescription + mcpWinRateDescription +
 			"total_matches は集計した対戦の数で、相手のデッキを入力していない対戦は含みません。share は当たった割合(その行の対戦の数 ÷ total_matches)です。" +
+			"went_first と went_second は、その相手デッキとの対戦で利用者が先攻・後攻だったゲームの数(games)・勝った数(wins)・勝率(win_rate、勝ったゲーム ÷ ゲームの数)で、BO3 の対戦は1対戦で複数のゲームを数えます。" +
 			"total_opponent_decks は行の総数で、opponent_decks の件数より多ければ、対戦の少ない行が limit で省かれています。" +
 			"対戦が " + strconv.Itoa(entity.OpponentDeckUsageStatMaxMatches) + " を超えるときは新しいほうから " + strconv.Itoa(entity.OpponentDeckUsageStatMaxMatches) + " 対戦で集計し、matches_truncated が true になります。",
 		Annotations: readOnly,
 	}, func(ctx context.Context, input dto.McpGetOpponentDeckStatsInput) (*dto.McpGetOpponentDeckStatsOutput, error) {
 		return c.getOpponentDeckStats(ctx, uid, input)
+	})
+
+	addMcpTool(server, &mcp.Tool{
+		Name:  mcpToolGetStatsTrend,
+		Title: "成績の推移",
+		Description: "利用者本人の対戦の成績を、月ごと(unit が month)または週ごと(week。月曜から日曜)に分けて、古い順に返します。" +
+			"調子の上がり下がりを見るときに使ってください(get_overall_stats を月の数だけ呼ぶ代わりになります)。" +
+			"期間は from〜to で、それぞれの日を含む月(週)をまるごと返します。省略すると今日を含む月(週)までの " + strconv.Itoa(entity.McpStatsTrendDefaultBuckets) + " か月(週)で、" +
+			"1回に返せるのは " + strconv.Itoa(entity.McpStatsTrendMaxBuckets) + " か月(週)までです。" +
+			"deck_id でそのデッキを使った記録だけに絞れ、" + mcpStatEventDescription +
+			"利用者が成績の集計から外した記録と、対戦した日を入れていない記録は含みません。" +
+			"periods は月(週)ごとの行で、period は月なら年月(YYYY-MM)、週ならその週の月曜の日付(YYYY-MM-DD)です。対戦の無い月(週)も 0 の行として入ります。" +
+			mcpWinRateDescription +
+			"from と to は返した範囲の最初と最後の日です。今日を含む月(週)は途中までの数字で、対戦の少ない月(週)の勝率は振れやすいので、matches も合わせて見てください。",
+		Annotations: readOnly,
+	}, func(ctx context.Context, input dto.McpGetStatsTrendInput) (*dto.McpGetStatsTrendOutput, error) {
+		return c.getStatsTrend(ctx, uid, input)
 	})
 
 	addMcpTool(server, &mcp.Tool{
@@ -825,7 +846,11 @@ const (
 
 // mcpStatPeriodDescription は、成績のツールの説明に共通で付ける、期間と集計対象の説明。
 const mcpStatPeriodDescription = "期間は year_month・week・season のどれか1つと environment_id で絞れ、何も指定しなければ全期間です。" +
+	mcpStatEventDescription +
 	"利用者が成績の集計から外した記録は含みません。"
+
+// mcpStatEventDescription は、成績のツールの説明に共通で付ける、イベントでの絞り込みの説明。
+const mcpStatEventDescription = "event_type・event_category で、イベントの種類でも絞れます(例: シティリーグだけの成績)。"
 
 // ツールが返すエラーは、プロトコルのエラーではなく「ツールの実行結果としてのエラー」(isError)として
 // AI エージェントに届き、その文言を AI が読む。HTTP の状態は 200 のまま変わらない
@@ -1011,6 +1036,24 @@ func (c *Mcp) getOpponentDeckStats(
 	return presenter.NewMcpGetOpponentDeckStatsOutput(stats), nil
 }
 
+func (c *Mcp) getStatsTrend(
+	ctx context.Context,
+	uid string,
+	input dto.McpGetStatsTrendInput,
+) (*dto.McpGetStatsTrendOutput, error) {
+	filter, err := newMcpStatsTrendFilter(input, mcpNow())
+	if err != nil {
+		return nil, err
+	}
+
+	buckets, err := c.usecase.GetStatsTrend(ctx, uid, filter)
+	if err != nil {
+		return nil, errors.New(mcpInternalErrorMessage)
+	}
+
+	return presenter.NewMcpGetStatsTrendOutput(filter.Unit, filter.From, filter.To, buckets), nil
+}
+
 func (c *Mcp) listEnvironments(
 	ctx context.Context,
 ) (*dto.McpListEnvironmentsOutput, error) {
@@ -1156,6 +1199,112 @@ func mcpStatError(err error) error {
 	return errors.New(mcpInternalErrorMessage)
 }
 
+// validateMcpEventFilter は、イベントでの絞り込みの引数(event_type・event_category)を検証する。
+// 記録の一覧・対戦の検索・成績のツールに共通。
+func validateMcpEventFilter(input dto.McpEventFilterInput) error {
+	if input.EventType != "" && !entity.IsValidMcpEventType(input.EventType) {
+		return errors.New("event_type は official・tonamel・unofficial のいずれかを指定してください。")
+	}
+
+	if input.EventCategory != "" {
+		if !entity.IsValidMcpOfficialEventCategory(input.EventCategory) {
+			return errors.New("event_category は " + strings.Join(entity.McpOfficialEventCategories, "・") + " のいずれかを指定してください(記録の event.category と同じ値)。")
+		}
+
+		// 種別を持つのは公式イベントだけ。黙って 0 件を返すと、AI は「その種類の記録が無い」と読んでしまう。
+		if input.EventType != "" && input.EventType != entity.McpEventTypeOfficial {
+			return errors.New("event_category は公式イベントの種別です。event_type は省略するか official にしてください。")
+		}
+	}
+
+	return nil
+}
+
+// newMcpStatsTrendFilter は get_stats_trend の引数を検証して、推移の条件に直す。
+//
+// 期間は、区切り(月・週)の境目に揃える。from を含む区切りの初日から、to を含む区切りの終わりまで。
+// 途中の日で切ると、最初と最後の区切りだけ日数が足りない数字になり、AI が調子の変化と読み違える。
+// to を省略すると今日、from を省略すると to の区切りから数えて既定の数だけさかのぼる。
+func newMcpStatsTrendFilter(input dto.McpGetStatsTrendInput, now time.Time) (*entity.McpStatsTrendFilter, error) {
+	unit := input.Unit
+	if unit == "" {
+		unit = entity.McpStatsTrendUnitMonth
+	}
+	if !entity.IsValidMcpStatsTrendUnit(unit) {
+		return nil, errors.New("unit は month・week のいずれかを指定してください。")
+	}
+
+	from, err := parseMcpDate(input.From)
+	if err != nil {
+		return nil, errors.New("from は YYYY-MM-DD の形式で指定してください(例: 2026-01-01)。")
+	}
+
+	to, err := parseMcpDate(input.To)
+	if err != nil {
+		return nil, errors.New("to は YYYY-MM-DD の形式で指定してください(例: 2026-12-31)。")
+	}
+
+	if input.DeckId != "" && !isMcpId(input.DeckId) {
+		return nil, errors.New("deck_id が正しくありません。list_decks の結果の id を渡してください。")
+	}
+
+	if err := validateMcpEventFilter(input.McpEventFilterInput); err != nil {
+		return nil, err
+	}
+
+	// 日本時間(コンテナの TZ)の暦日で数える。省略かどうかは引数の文字列で見分ける
+	// (newMcpMyGymEventsPeriod と同じ)。
+	if input.To == "" {
+		to = now.In(time.Local)
+	}
+	toDay := time.Date(to.Year(), to.Month(), to.Day(), 0, 0, 0, 0, time.Local)
+
+	// 最後の区切りの翌日(集計の範囲はこの日の手前まで)。
+	end := entity.McpStatsTrendNextBucket(unit, entity.McpStatsTrendBucketStart(unit, toDay))
+
+	var start time.Time
+	if input.From == "" {
+		start = end
+		for range entity.McpStatsTrendDefaultBuckets {
+			start = entity.McpStatsTrendBucketStart(unit, start.AddDate(0, 0, -1))
+		}
+	} else {
+		fromDay := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.Local)
+		// 区切りに揃える前の日付で比べる(同じ月の中で前後が逆でも、揃えたあとでは見分けられない)。
+		if fromDay.After(toDay) {
+			return nil, errors.New("from は to と同じか、それより前の日付にしてください(to を省略すると今日です)。")
+		}
+
+		start = entity.McpStatsTrendBucketStart(unit, fromDay)
+	}
+
+	// 区切りに揃えた結果、年が 1〜9999 の外へ出る日付は受けない(0001 年や 9999 年の端を渡したとき)。
+	// SQL のエラーにはならないが、0000 年の区切りや 5 桁の年の日付をそのまま返すことになる。
+	if start.Year() < 1 || end.Year() > 9999 {
+		return nil, errors.New("期間の年が扱える範囲を超えています。from と to を見直してください(to を省略すると今日です)。")
+	}
+
+	// 区切りの数を数える。上限を超えたところで止めるので、遠い日付を渡されても回りすぎない。
+	buckets := 0
+	for cursor := start; cursor.Before(end); cursor = entity.McpStatsTrendNextBucket(unit, cursor) {
+		buckets++
+		if buckets > entity.McpStatsTrendMaxBuckets {
+			return nil, fmt.Errorf("期間が長すぎます。1回に返せるのは %d か月(week のときは %d 週)までなので、from と to を近づけてください(to を省略すると今日です)。",
+				entity.McpStatsTrendMaxBuckets, entity.McpStatsTrendMaxBuckets)
+		}
+	}
+
+	return &entity.McpStatsTrendFilter{
+		Unit:                  unit,
+		From:                  start,
+		To:                    end,
+		DeckId:                input.DeckId,
+		ExcludeDefaultMatches: input.ExcludeDefaultResults,
+		EventType:             input.EventType,
+		EventCategory:         input.EventCategory,
+	}, nil
+}
+
 // newMcpStatFilter は成績のツールの期間の引数を検証して、集計の条件に直す。
 //
 // year_month・week・season は同時に指定させない。既存の集計は複数を渡されると黙って1つを選ぶ
@@ -1191,12 +1340,18 @@ func newMcpStatFilter(input dto.McpStatPeriodInput) (*entity.McpStatFilter, erro
 		return nil, errors.New("environment_id が正しくありません。list_environments の結果の environments の id を渡してください。")
 	}
 
+	if err := validateMcpEventFilter(input.McpEventFilterInput); err != nil {
+		return nil, err
+	}
+
 	return &entity.McpStatFilter{
 		Week:                  input.Week,
 		YearMonth:             input.YearMonth,
 		Season:                input.Season,
 		EnvironmentId:         input.EnvironmentId,
 		ExcludeDefaultMatches: input.ExcludeDefaultResults,
+		EventType:             input.EventType,
+		EventCategory:         input.EventCategory,
 	}, nil
 }
 
@@ -1221,8 +1376,8 @@ func newMcpRecordFilter(input dto.McpListRecordsInput) (*entity.McpRecordFilter,
 		return nil, errors.New("deck_id が正しくありません。list_decks の結果の id か、記録の deck.id を渡してください。")
 	}
 
-	if input.EventType != "" && !entity.IsValidMcpEventType(input.EventType) {
-		return nil, errors.New("event_type は official・tonamel・unofficial のいずれかを指定してください。")
+	if err := validateMcpEventFilter(input.McpEventFilterInput); err != nil {
+		return nil, err
 	}
 
 	if input.Limit < 0 {
@@ -1235,12 +1390,13 @@ func newMcpRecordFilter(input dto.McpListRecordsInput) (*entity.McpRecordFilter,
 	}
 
 	return &entity.McpRecordFilter{
-		From:      input.From,
-		To:        input.To,
-		DeckId:    input.DeckId,
-		EventType: input.EventType,
-		Limit:     input.Limit,
-		Cursor:    cursor,
+		From:          input.From,
+		To:            input.To,
+		DeckId:        input.DeckId,
+		EventType:     input.EventType,
+		EventCategory: input.EventCategory,
+		Limit:         input.Limit,
+		Cursor:        cursor,
 	}, nil
 }
 
@@ -1313,8 +1469,14 @@ func newMcpMatchFilter(input dto.McpListMatchesInput) (*entity.McpMatchFilter, e
 		return nil, errors.New("from は to と同じか、それより前の日付にしてください。")
 	}
 
-	if input.EventType != "" && !entity.IsValidMcpEventType(input.EventType) {
-		return nil, errors.New("event_type は official・tonamel・unofficial のいずれかを指定してください。")
+	if err := validateMcpEventFilter(input.McpEventFilterInput); err != nil {
+		return nil, err
+	}
+
+	// メモに含まれる語。前後の空白は落とす。制御文字(NUL など)は DB が受け付けないので断る(opponent_deck と同じ)。
+	memoQuery := strings.TrimSpace(input.MemoQuery)
+	if utf8.RuneCountInString(memoQuery) > entity.McpMatchMemoQueryMaxLength || strings.ContainsFunc(memoQuery, unicode.IsControl) {
+		return nil, fmt.Errorf("memo_query が正しくありません。メモに含まれる語(%d 文字まで。例: 事故)を渡してください。", entity.McpMatchMemoQueryMaxLength)
 	}
 
 	if input.Stage != "" && !entity.IsValidMcpMatchStage(input.Stage) {
@@ -1331,16 +1493,18 @@ func newMcpMatchFilter(input dto.McpListMatchesInput) (*entity.McpMatchFilter, e
 	}
 
 	return &entity.McpMatchFilter{
-		OpponentDeck: opponentDeck,
-		Result:       input.Result,
-		DeckId:       input.DeckId,
-		From:         input.From,
-		To:           input.To,
-		EventType:    input.EventType,
-		Stage:        input.Stage,
-		HasMemo:      input.HasMemo,
-		Limit:        input.Limit,
-		Cursor:       cursor,
+		OpponentDeck:  opponentDeck,
+		Result:        input.Result,
+		DeckId:        input.DeckId,
+		From:          input.From,
+		To:            input.To,
+		EventType:     input.EventType,
+		EventCategory: input.EventCategory,
+		Stage:         input.Stage,
+		HasMemo:       input.HasMemo,
+		MemoQuery:     memoQuery,
+		Limit:         input.Limit,
+		Cursor:        cursor,
 	}, nil
 }
 

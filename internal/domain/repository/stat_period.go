@@ -3,7 +3,7 @@ package repository
 import "time"
 
 // StatPeriod はユーザー統計(戦績サマリー・デッキ使用率・相手デッキ使用率)の期間の
-// 絞り込み条件。records.event_date に対して適用する。
+// 絞り込み条件。records.event_date に対して適用する(イベントでの絞り込み Event も運ぶ)。
 //
 // 期間だけでなく例外の公式イベントを持つのは、環境が「期間」では表しきれないため。
 // 大型大会(チャンピオンズリーグ・PJCS)は開催日時点で発売済みの最新弾がカードプールに
@@ -33,4 +33,25 @@ type StatPeriod struct {
 	// ExcludeOfficialEventIds は開催日が From〜To の中でも、別の環境の記録として扱うため
 	// 集計から外す公式イベントのID。
 	ExcludeOfficialEventIds []uint
+
+	// Event は、記録が紐づくイベントでの絞り込み。期間とは別の条件だが、集計のどの問い合わせにも
+	// 期間と同じ場所で効かせる必要があるので、ここに持たせて applyStatPeriod でまとめて付ける
+	// (問い合わせごとに付けると、1つ付け忘れただけで数字が食い違う)。ゼロ値なら絞り込まない。
+	Event StatEventFilter
+}
+
+// StatEventFilter は、記録が紐づくイベントでの絞り込み。ゼロ値の項目は絞り込まない。
+// 画面の API は指定しない(MCP の成績のツールだけが使う)。
+type StatEventFilter struct {
+	// Type はイベントの種類(entity.McpEventTypeOfficial などの値)。
+	Type string
+	// OfficialEventCategory は公式イベントの種別の名前(entity.McpOfficialEventCategories の値)。
+	// 指定すると、その種別の公式イベントの記録だけになる。問い合わせは名前ではなく種別の ID
+	// (entity.McpOfficialEventTypeId)で絞る。
+	OfficialEventCategory string
+}
+
+// IsZero は、絞り込みが何も指定されていないかを返す。
+func (f StatEventFilter) IsZero() bool {
+	return f.Type == "" && f.OfficialEventCategory == ""
 }

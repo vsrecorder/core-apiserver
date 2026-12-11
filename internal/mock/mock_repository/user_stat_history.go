@@ -15,6 +15,7 @@ import (
 	time "time"
 
 	entity "github.com/vsrecorder/core-apiserver/internal/domain/entity"
+	repository "github.com/vsrecorder/core-apiserver/internal/domain/repository"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -55,4 +56,19 @@ func (m *MockUserStatHistoryInterface) FindUserStatHistory(ctx context.Context, 
 func (mr *MockUserStatHistoryInterfaceMockRecorder) FindUserStatHistory(ctx, userId, fromDate, toDate, deckId, regulationId, excludeDefaultMatches any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindUserStatHistory", reflect.TypeOf((*MockUserStatHistoryInterface)(nil).FindUserStatHistory), ctx, userId, fromDate, toDate, deckId, regulationId, excludeDefaultMatches)
+}
+
+// FindUserStatTrend mocks base method.
+func (m *MockUserStatHistoryInterface) FindUserStatTrend(ctx context.Context, userId, unit string, period repository.StatPeriod, deckId string, excludeDefaultMatches bool) ([]*entity.StatTrendBucket, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindUserStatTrend", ctx, userId, unit, period, deckId, excludeDefaultMatches)
+	ret0, _ := ret[0].([]*entity.StatTrendBucket)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindUserStatTrend indicates an expected call of FindUserStatTrend.
+func (mr *MockUserStatHistoryInterfaceMockRecorder) FindUserStatTrend(ctx, userId, unit, period, deckId, excludeDefaultMatches any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindUserStatTrend", reflect.TypeOf((*MockUserStatHistoryInterface)(nil).FindUserStatTrend), ctx, userId, unit, period, deckId, excludeDefaultMatches)
 }

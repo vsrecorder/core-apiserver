@@ -28,6 +28,18 @@ type OpponentDeckUsage struct {
 	PokemonSprites []*PokemonSprite
 	// その相手デッキとの対戦の勝敗を古い順に並べたもの
 	MatchResults []*OpponentDeckMatchResult
+	// Turns は、その相手デッキとの対戦のゲームを先攻・後攻で分けた成績。
+	// 頼まれたとき(FindOpponentDeckUsageStatWithTurns)だけ集計し、それ以外は nil。
+	Turns *OpponentDeckTurns
+}
+
+// OpponentDeckTurns は、ゲームを先攻・後攻で分けた数。数え方は使用デッキ別の集計(DeckUsage)と同じで、
+// BO3 の対戦は1対戦で複数のゲームを数え、先攻でないゲームは後攻に数える。
+type OpponentDeckTurns struct {
+	GoFirstCount  int
+	GoFirstWins   int
+	GoSecondCount int
+	GoSecondWins  int
 }
 
 func NewOpponentDeckUsage(

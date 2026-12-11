@@ -14,14 +14,20 @@ package dto
  * 外へ出す項目はここに書いたものだけ。足すときは D5(返さない項目)に当たらないかを確かめること。
  */
 
+// McpEventFilterInput は、記録が紐づくイベントでの絞り込み。記録の一覧・対戦の検索・成績のツールに共通。
+type McpEventFilterInput struct {
+	EventType     string `json:"event_type,omitempty" jsonschema:"イベントの種類で絞る。official(公式イベント)・tonamel(Tonamel の大会)・unofficial(利用者が作ったイベント)のいずれか"`
+	EventCategory string `json:"event_category,omitempty" jsonschema:"公式イベントの種別で絞る。大型大会・シティリーグ・トレーナーズリーグ・ジムイベント(ジムバトルなど)・オーガナイザーイベント・その他のいずれか(記録の event.category の値)"`
+}
+
 // McpListRecordsInput は list_records の引数。
 type McpListRecordsInput struct {
-	From      string `json:"from,omitempty" jsonschema:"対戦した日の範囲の始まり(YYYY-MM-DD、この日を含む)。省略すると始まりを絞らない。from か to を指定すると、対戦した日を入れていない記録は結果に出ない"`
-	To        string `json:"to,omitempty" jsonschema:"対戦した日の範囲の終わり(YYYY-MM-DD、この日を含む)。省略すると終わりを絞らない"`
-	DeckId    string `json:"deck_id,omitempty" jsonschema:"使用デッキの ID。このデッキを使った記録だけに絞る。list_decks の結果の id、または記録の deck.id"`
-	EventType string `json:"event_type,omitempty" jsonschema:"イベントの種類で絞る。official(公式イベント)、tonamel(Tonamel の大会)、unofficial(利用者が自分で作ったイベント)のいずれか"`
-	Limit     int    `json:"limit,omitempty" jsonschema:"1回に返す件数。省略すると20、最大50"`
-	Cursor    string `json:"cursor,omitempty" jsonschema:"続きを取るときに、前回の結果の next_cursor をそのまま渡す。絞り込みの条件は前回と同じにすること"`
+	From   string `json:"from,omitempty" jsonschema:"対戦した日の範囲の始まり(YYYY-MM-DD、この日を含む)。省略すると始まりを絞らない。from か to を指定すると、対戦した日を入れていない記録は結果に出ない"`
+	To     string `json:"to,omitempty" jsonschema:"対戦した日の範囲の終わり(YYYY-MM-DD、この日を含む)。省略すると終わりを絞らない"`
+	DeckId string `json:"deck_id,omitempty" jsonschema:"使用デッキの ID。このデッキを使った記録だけに絞る。list_decks の結果の id、または記録の deck.id"`
+	McpEventFilterInput
+	Limit  int    `json:"limit,omitempty" jsonschema:"1回に返す件数。省略すると20、最大50"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"続きを取るときに、前回の結果の next_cursor をそのまま渡す。絞り込みの条件は前回と同じにすること"`
 }
 
 // McpGetRecordInput は get_record の引数。
@@ -33,7 +39,7 @@ type McpGetRecordInput struct {
 type McpEvent struct {
 	Type     string `json:"type" jsonschema:"イベントの種類。official(公式イベント)、tonamel(Tonamel の大会)、unofficial(利用者が自分で作ったイベント)"`
 	Title    string `json:"title" jsonschema:"イベント名。不明なら空文字"`
-	Category string `json:"category,omitempty" jsonschema:"公式イベントの種別(ジムバトル、シティリーグなど)"`
+	Category string `json:"category,omitempty" jsonschema:"公式イベントの種別(ジムイベント、シティリーグなど)"`
 	League   string `json:"league,omitempty" jsonschema:"公式イベントのリーグ(オープン、ジュニアなど)"`
 	Place    string `json:"place,omitempty" jsonschema:"公式イベントの店舗名または会場名"`
 }
@@ -114,11 +120,12 @@ type McpListMatchesInput struct {
 	DeckId       string `json:"deck_id,omitempty" jsonschema:"使用デッキの ID。このデッキを使った記録の対戦だけに絞る。list_decks の結果の id、または記録の deck.id"`
 	From         string `json:"from,omitempty" jsonschema:"対戦した日の範囲の始まり(YYYY-MM-DD、この日を含む)。省略すると始まりを絞らない。from か to を指定すると、対戦した日を入れていない記録の対戦は結果に出ない"`
 	To           string `json:"to,omitempty" jsonschema:"対戦した日の範囲の終わり(YYYY-MM-DD、この日を含む)。省略すると終わりを絞らない"`
-	EventType    string `json:"event_type,omitempty" jsonschema:"イベントの種類で絞る。official(公式イベント)、tonamel(Tonamel の大会)、unofficial(利用者が自分で作ったイベント)のいずれか"`
-	Stage        string `json:"stage,omitempty" jsonschema:"大会の中の段階で絞る。qualifying(予選)、final(決勝トーナメント)のいずれか"`
-	HasMemo      bool   `json:"has_memo,omitempty" jsonschema:"true なら、利用者が対戦のメモ(memo)を書いた対戦だけに絞る(振り返りを読みたいとき)。ゲームごとのメモは見ない"`
-	Limit        int    `json:"limit,omitempty" jsonschema:"1回に返す件数。省略すると30、最大100"`
-	Cursor       string `json:"cursor,omitempty" jsonschema:"続きを取るときに、前回の結果の next_cursor をそのまま渡す。絞り込みの条件は前回と同じにすること"`
+	McpEventFilterInput
+	Stage     string `json:"stage,omitempty" jsonschema:"大会の中の段階で絞る。qualifying(予選)、final(決勝トーナメント)のいずれか"`
+	HasMemo   bool   `json:"has_memo,omitempty" jsonschema:"true なら、利用者が対戦のメモ(memo)を書いた対戦だけに絞る(振り返りを読みたいとき)。ゲームごとのメモは見ない"`
+	MemoQuery string `json:"memo_query,omitempty" jsonschema:"メモに含まれる語で絞る(部分一致。大文字と小文字は区別しない)。対戦のメモか、その対戦のゲームごとのメモに含まれていれば当たる。語は1つだけ渡す(空白で区切っても1つの語として探す)。has_memo とは併用しない(併用すると、ゲームのメモだけに語がある対戦が外れる)"`
+	Limit     int    `json:"limit,omitempty" jsonschema:"1回に返す件数。省略すると30、最大100"`
+	Cursor    string `json:"cursor,omitempty" jsonschema:"続きを取るときに、前回の結果の next_cursor をそのまま渡す。絞り込みの条件は前回と同じにすること"`
 }
 
 // McpMatchItem は検索に当たった対戦1件。属する記録の情報と、対戦の中身(McpMatch)を持つ。
@@ -200,6 +207,7 @@ type McpStatPeriodInput struct {
 	Season                string `json:"season,omitempty" jsonschema:"シーズンの ID(例: 2026)。list_environments の結果の seasons の id"`
 	EnvironmentId         string `json:"environment_id,omitempty" jsonschema:"環境の ID(例: m7)。list_environments の結果の environments の id。year_month・week・season のどれかと一緒に指定すると、両方に当てはまる範囲になる"`
 	ExcludeDefaultResults bool   `json:"exclude_default_results,omitempty" jsonschema:"true なら不戦勝・不戦敗を対戦の集計から外す。省略すると含める"`
+	McpEventFilterInput
 }
 
 // McpGetOverallStatsInput は get_overall_stats の引数。
@@ -254,10 +262,12 @@ type McpGetOpponentDeckStatsInput struct {
 
 // McpOpponentDeckStat は相手デッキ1種類との成績。
 type McpOpponentDeckStat struct {
-	OpponentDeck    string   `json:"opponent_deck" jsonschema:"相手のデッキ。利用者が入力した表記(同じデッキでも表記が違えば別の行になる)。表記が同じでも opponent_pokemon の組み合わせや並びが違えば別の行になるので、ある相手デッキ全体の成績は該当する行を足し合わせる"`
-	OpponentPokemon []string `json:"opponent_pokemon" jsonschema:"相手のデッキを表すポケモンの名前(利用者が選んだもの)"`
-	Result          McpStats `json:"result" jsonschema:"この相手デッキとの対戦の成績(利用者から見た勝敗)"`
-	Share           float64  `json:"share" jsonschema:"当たった割合(0〜1)。この相手デッキとの対戦の数 ÷ total_matches"`
+	OpponentDeck    string       `json:"opponent_deck" jsonschema:"相手のデッキ。利用者が入力した表記(同じデッキでも表記が違えば別の行になる)。表記が同じでも opponent_pokemon の組み合わせや並びが違えば別の行になるので、ある相手デッキ全体の成績は該当する行を足し合わせる"`
+	OpponentPokemon []string     `json:"opponent_pokemon" jsonschema:"相手のデッキを表すポケモンの名前(利用者が選んだもの)"`
+	Result          McpStats     `json:"result" jsonschema:"この相手デッキとの対戦の成績(利用者から見た勝敗)"`
+	Share           float64      `json:"share" jsonschema:"当たった割合(0〜1)。この相手デッキとの対戦の数 ÷ total_matches"`
+	WentFirst       McpTurnStats `json:"went_first" jsonschema:"この相手デッキとの対戦で、利用者が先攻だったゲームの成績。BO3 の対戦は1対戦で複数のゲームを数える"`
+	WentSecond      McpTurnStats `json:"went_second" jsonschema:"利用者が後攻だったゲームの成績"`
 }
 
 // McpGetOpponentDeckStatsOutput は get_opponent_deck_stats の結果。
@@ -266,6 +276,30 @@ type McpGetOpponentDeckStatsOutput struct {
 	MatchesTruncated   bool                   `json:"matches_truncated,omitempty" jsonschema:"true なら、対戦が多くて新しいほうから途中までで集計している"`
 	TotalOpponentDecks int                    `json:"total_opponent_decks" jsonschema:"相手デッキの行の数(表記とポケモンの組み合わせごとに1行)。opponent_decks の件数より多ければ、対戦の少ないものが limit で省かれている"`
 	OpponentDecks      []*McpOpponentDeckStat `json:"opponent_decks" jsonschema:"相手デッキごとの成績。対戦の数の多い順"`
+}
+
+// McpGetStatsTrendInput は get_stats_trend の引数。
+type McpGetStatsTrendInput struct {
+	Unit                  string `json:"unit,omitempty" jsonschema:"区切り。month(月ごと)か week(週ごと。月曜から日曜)。省略すると month"`
+	From                  string `json:"from,omitempty" jsonschema:"期間の始まり(YYYY-MM-DD)。この日を含む月(週)から返す。省略すると、to を含む月(週)までの12か月(12週)"`
+	To                    string `json:"to,omitempty" jsonschema:"期間の終わり(YYYY-MM-DD)。この日を含む月(週)まで返す。省略すると今日"`
+	DeckId                string `json:"deck_id,omitempty" jsonschema:"使用デッキの ID。このデッキを使った記録だけを集計する。省略するとすべてのデッキ"`
+	ExcludeDefaultResults bool   `json:"exclude_default_results,omitempty" jsonschema:"true なら不戦勝・不戦敗を対戦の集計から外す。省略すると含める"`
+	McpEventFilterInput
+}
+
+// McpStatsTrendPeriod は成績の推移の1区切り(1か月または1週間)。
+type McpStatsTrendPeriod struct {
+	Period string   `json:"period" jsonschema:"月ごとなら年月(YYYY-MM)、週ごとならその週の月曜の日付(YYYY-MM-DD)"`
+	Result McpStats `json:"result" jsonschema:"その月(週)に対戦した記録の成績。対戦が無ければ 0"`
+}
+
+// McpGetStatsTrendOutput は get_stats_trend の結果。
+type McpGetStatsTrendOutput struct {
+	Unit    string                 `json:"unit" jsonschema:"区切り(month か week)"`
+	From    string                 `json:"from" jsonschema:"返した範囲の最初の日(YYYY-MM-DD)"`
+	To      string                 `json:"to" jsonschema:"返した範囲の最後の日(YYYY-MM-DD、この日を含む)"`
+	Periods []*McpStatsTrendPeriod `json:"periods" jsonschema:"月(週)ごとの成績。古い順で、対戦の無い月(週)も含む"`
 }
 
 // McpListEnvironmentsInput は list_environments の引数(無し)。

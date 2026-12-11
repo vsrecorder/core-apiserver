@@ -420,6 +420,8 @@ func NewMcpGetOpponentDeckStatsOutput(
 			OpponentPokemon: mcpSpriteNames(deck.PokemonSprites, stats.PokemonSpriteNames),
 			Result:          newMcpStats(deck.Count, deck.Wins, deck.Losses, deck.WinRate),
 			Share:           mcpRate(deck.UsageRate),
+			WentFirst:       newMcpTurnStats(deck.Turns, true),
+			WentSecond:      newMcpTurnStats(deck.Turns, false),
 		})
 	}
 
@@ -428,6 +430,57 @@ func NewMcpGetOpponentDeckStatsOutput(
 		MatchesTruncated:   stats.MatchesTruncated,
 		TotalOpponentDecks: stats.TotalDecks,
 		OpponentDecks:      decks,
+	}
+}
+
+// newMcpTurnStats は、相手デッキとの対戦の先攻(first が true)または後攻のゲームの成績を作る。
+// 数えていない(turns が nil)ときは 0 件として返す。
+func newMcpTurnStats(turns *entity.OpponentDeckTurns, first bool) dto.McpTurnStats {
+	if turns == nil {
+		return dto.McpTurnStats{}
+	}
+
+	games, wins := turns.GoSecondCount, turns.GoSecondWins
+	if first {
+		games, wins = turns.GoFirstCount, turns.GoFirstWins
+	}
+
+	var winRate float64
+	if games > 0 {
+		winRate = float64(wins) / float64(games)
+	}
+
+	return dto.McpTurnStats{Games: games, Wins: wins, WinRate: mcpRate(winRate)}
+}
+
+// NewMcpGetStatsTrendOutput は成績の推移を返す形に直す。
+// from は最初の区切りの初日、to は最後の区切りの翌日(usecase へ渡した範囲)。
+func NewMcpGetStatsTrendOutput(
+	unit string,
+	from time.Time,
+	to time.Time,
+	buckets []*entity.StatTrendBucket,
+) *dto.McpGetStatsTrendOutput {
+	// 月ごとは年月、週ごとはその週の月曜の日付を、区切りの名前にする。
+	layout := "2006-01"
+	if unit == entity.McpStatsTrendUnitWeek {
+		layout = time.DateOnly
+	}
+
+	periods := []*dto.McpStatsTrendPeriod{}
+	for _, bucket := range buckets {
+		periods = append(periods, &dto.McpStatsTrendPeriod{
+			Period: bucket.Start.Format(layout),
+			Result: newMcpStats(bucket.TotalMatches, bucket.Wins, bucket.Losses, bucket.WinRate),
+		})
+	}
+
+	return &dto.McpGetStatsTrendOutput{
+		Unit: unit,
+		From: from.Format(time.DateOnly),
+		// to は最後の区切りの翌日なので、1日戻して「この日を含む」最後の日にする。
+		To:      to.AddDate(0, 0, -1).Format(time.DateOnly),
+		Periods: periods,
 	}
 }
 

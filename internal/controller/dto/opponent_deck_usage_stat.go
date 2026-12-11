@@ -19,6 +19,10 @@ type OpponentDeckMatchResultResponse struct {
 	Result string `json:"result"`
 }
 
+// OpponentDeckUsageStatResponse は相手デッキ別の集計。
+//
+// matches_truncated は、条件に合う対戦が上限(entity.OpponentDeckUsageStatMaxMatches)を超えていて、
+// 新しいほうから上限の数だけで集計したときだけ true を返す(total_matches も上限の数になる)。
 type OpponentDeckUsageStatResponse struct {
 	UserId               string                           `json:"user_id"`
 	Week                 string                           `json:"week,omitempty"`
@@ -29,5 +33,6 @@ type OpponentDeckUsageStatResponse struct {
 	RegulationId         uint                             `json:"regulation_id,omitempty"`
 	DeckId               string                           `json:"deck_id,omitempty"`
 	TotalMatches         int                              `json:"total_matches"`
+	MatchesTruncated     bool                             `json:"matches_truncated,omitempty"`
 	Decks                []*OpponentDeckUsageItemResponse `json:"decks"`
 }

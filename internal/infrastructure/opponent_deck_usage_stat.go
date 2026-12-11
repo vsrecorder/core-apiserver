@@ -2,6 +2,7 @@ package infrastructure
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 
@@ -14,12 +15,14 @@ import (
 
 type OpponentDeckUsageStat struct {
 	db *gorm.DB
+	// 一度の集計で読む対戦の上限(entity.OpponentDeckUsageStatMaxMatches。テストだけが小さくする)。
+	maxMatches int
 }
 
 func NewOpponentDeckUsageStat(
 	db *gorm.DB,
 ) repository.OpponentDeckUsageStatInterface {
-	return &OpponentDeckUsageStat{db}
+	return &OpponentDeckUsageStat{db: db, maxMatches: entity.OpponentDeckUsageStatMaxMatches}
 }
 
 type opponentMatchResult struct {
@@ -50,10 +53,14 @@ func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStat(
 ) (*entity.OpponentDeckUsageStat, error) {
 	var rows []opponentMatchResult
 
-	// matches と records を結合し、対戦相手デッキ名が記録されている対戦を全件取得する。
+	// matches と records を結合し、対戦相手デッキ名が記録されている対戦を取得する。
 	// opponents_deck_info が空の対戦（未記録）は除外する。
-	query := dbWithDeadline(ctx, i.db).Table("matches").
-		Select("matches.id AS match_id, matches.opponents_deck_info AS deck_info, matches.victory_flg AS victory_flg, matches.draw_flg AS draw_flg").
+	//
+	// 並べ替えに使う列も一緒に取る(並べ替えと件数の上限は、下で絞り込みの外側に付ける)。
+	// これは下の問い合わせに埋め込む部品で、単独では実行しない(期限は、実行する下の問い合わせに付ける)。
+	matched := i.db.Table("matches").
+		Select("matches.id AS match_id, matches.opponents_deck_info AS deck_info, matches.victory_flg AS victory_flg, matches.draw_flg AS draw_flg, "+
+			"records.event_date AS event_date, records.created_at AS record_created_at, matches.position AS position, matches.created_at AS match_created_at").
 		Joins("JOIN records ON matches.record_id = records.id").
 		Where(
 			"records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != ''",
@@ -62,7 +69,7 @@ func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStat(
 
 	// レギュレーション(スタンダード/エクストラ/殿堂)での絞り込み。0 は絞り込みなし。
 	if regulationId != 0 {
-		query = query.Where("records.regulation_id = ?", regulationId)
+		matched = matched.Where("records.regulation_id = ?", regulationId)
 	}
 
 	// 不戦勝/不戦敗を集計から外す。
@@ -72,25 +79,45 @@ func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStat(
 	// (結果は変わらない)。それでも残しているのは、APIを直接叩けば不戦のまま相手デッキ名を
 	// 入れられるため。画面側に「不戦勝・不戦敗を除いて集計しています」と断りを出していないのは
 	// このため。母数に入りようが無いものを断ると、かえって入りうるように読めてしまう。
-	query = applyExcludeDefaultMatches(query, excludeDefaultMatches)
+	matched = applyExcludeDefaultMatches(matched, excludeDefaultMatches)
 
-	query = applyStatPeriod(query, period)
+	matched = applyStatPeriod(matched, period)
 	if deckId != "" {
 		// 「自分のデッキ」セレクタは records.deck_id を基準に選択肢を作っている（deck_usage_stat.go参照）。
 		// matches.deck_id はマッチ作成時点の値がコピーされたまま更新されないため、
 		// 記録後にデッキを変更した場合にズレて対戦相手デッキが見つからなくなる。
 		// そのため records.deck_id で絞り込み、選択肢と実データの基準を一致させる。
-		query = query.Where("records.deck_id = ?", deckId)
+		matched = matched.Where("records.deck_id = ?", deckId)
 	}
 
-	// 対戦の順番を確定させる(連勝の数え上げなどで使う MatchResults の Seq がこの並び)。
-	// 開催日が同じ記録は作成順、記録の中は対戦の並び(position)→作成順。
-	query = query.Order("records.event_date ASC, records.created_at ASC, matches.position ASC, matches.created_at ASC")
-
-	if tx := query.Scan(&rows); tx.Error != nil {
+	// 読む対戦の数に上限を付ける。対戦の数は作る側で縛っていないので、上限が無いと、対戦を
+	// 大量に作り込んだ利用者の集計1回がメモリを対戦の数だけ使う(3万対戦で +36MB を実測。
+	// 画面の API と MCP の両方がここを通る)。上限を超えていたら、新しいほうから上限の数だけで
+	// 集計し、Truncated で知らせる。超えたかどうかを知るために1件多く読む。
+	//
+	// 新しい順に取り、あとで古い順へ戻す。古い順は、連勝の数え上げなどで使う MatchResults の
+	// Seq の並び(開催日が同じ記録は作成順、記録の中は対戦の並び(position)→作成順)。
+	// 最後の match_id は、ここまでが全部同じ対戦の順番を毎回同じにするためのもの。
+	//
+	// 絞り込みを MATERIALIZED の WITH に入れているのは、並べ替えと LIMIT を足したことで絞り込みの
+	// 実行計画が変わらないようにするため(LIMIT があると、PostgreSQL は並べ替えの列の索引を
+	// 全利用者ぶん辿る計画を選ぶことがある。WITH の中は LIMIT を知らずに、これまでと同じ計画で動く)。
+	if tx := dbWithDeadline(ctx, i.db).Raw(
+		"WITH matched AS MATERIALIZED (?) "+
+			"SELECT match_id, deck_info, victory_flg, draw_flg FROM matched "+
+			"ORDER BY event_date DESC, record_created_at DESC, position DESC, match_created_at DESC, match_id DESC LIMIT ?",
+		matched, i.maxMatches+1,
+	).Scan(&rows); tx.Error != nil {
 		logError(ctx, tx.Error)
 		return nil, tx.Error
 	}
+
+	truncated := len(rows) > i.maxMatches
+	if truncated {
+		rows = rows[:i.maxMatches]
+	}
+
+	slices.Reverse(rows)
 
 	if len(rows) == 0 {
 		return entity.NewOpponentDeckUsageStat(userId, 0, []*entity.OpponentDeckUsage{}), nil
@@ -180,5 +207,8 @@ func (i *OpponentDeckUsageStat) FindOpponentDeckUsageStat(
 		decks = append(decks, deck)
 	}
 
-	return entity.NewOpponentDeckUsageStat(userId, totalMatches, decks), nil
+	stat := entity.NewOpponentDeckUsageStat(userId, totalMatches, decks)
+	stat.Truncated = truncated
+
+	return stat, nil
 }

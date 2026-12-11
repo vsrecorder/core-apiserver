@@ -2146,6 +2146,19 @@ func TestMcpControllerStats(t *testing.T) {
 			}`, string(structured))
 		})
 
+		t.Run("正常系_対戦が多くて新しいほうだけで集計したことが分かる", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+			mockUsecase.EXPECT().GetOpponentDeckStats(gomock.Any(), testMcpUID, &entity.McpStatFilter{}, "", 0).Return(&entity.McpOpponentDeckStats{
+				TotalMatches:     entity.OpponentDeckUsageStatMaxMatches,
+				MatchesTruncated: true,
+			}, nil)
+
+			isError, text, structured := callMcpTool(t, r, testMcpToken, "get_opponent_deck_stats", nil)
+
+			require.False(t, isError, text)
+			require.JSONEq(t, `{"total_matches": 10000, "matches_truncated": true, "total_opponent_decks": 0, "opponent_decks": []}`, string(structured))
+		})
+
 		t.Run("正常系_何も指定しなければ全期間・全デッキ・件数は指定なし", func(t *testing.T) {
 			r, mockUsecase := setup4TestMcpController(t, true)
 			mockUsecase.EXPECT().GetOpponentDeckStats(gomock.Any(), testMcpOtherUID, &entity.McpStatFilter{}, "", 0).Return(&entity.McpOpponentDeckStats{}, nil)

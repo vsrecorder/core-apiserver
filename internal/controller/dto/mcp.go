@@ -263,6 +263,7 @@ type McpOpponentDeckStat struct {
 // McpGetOpponentDeckStatsOutput は get_opponent_deck_stats の結果。
 type McpGetOpponentDeckStatsOutput struct {
 	TotalMatches       int                    `json:"total_matches" jsonschema:"集計した対戦の数(相手のデッキを入力していない対戦は含まない)"`
+	MatchesTruncated   bool                   `json:"matches_truncated,omitempty" jsonschema:"true なら、対戦が多くて新しいほうから途中までで集計している"`
 	TotalOpponentDecks int                    `json:"total_opponent_decks" jsonschema:"相手デッキの行の数(表記とポケモンの組み合わせごとに1行)。opponent_decks の件数より多ければ、対戦の少ないものが limit で省かれている"`
 	OpponentDecks      []*McpOpponentDeckStat `json:"opponent_decks" jsonschema:"相手デッキごとの成績。対戦の数の多い順"`
 }

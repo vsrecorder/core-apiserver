@@ -908,6 +908,22 @@ func TestMcpUsecase_Stats(t *testing.T) {
 		require.Equal(t, "フシギダネ", got.PokemonSpriteNames["0001"])
 	})
 
+	t.Run("GetOpponentDeckStats_正常系_対戦が多くて打ち切ったことをそのまま伝える", func(t *testing.T) {
+		for _, truncated := range []bool{true, false} {
+			u, m := newMcpUsecase(t)
+
+			stat := entity.NewOpponentDeckUsageStat(uid, 3, opponentDecks(1))
+			stat.Truncated = truncated
+			m.opponentDeckUsageStat.EXPECT().FindOpponentDeckUsageStat(gomock.Any(), uid, gomock.Any(), "", uint(0), false).Return(stat, nil)
+			m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(map[string]string{}, nil)
+
+			got, err := u.GetOpponentDeckStats(context.Background(), uid, &entity.McpStatFilter{}, "", 0)
+
+			require.NoError(t, err)
+			require.Equal(t, truncated, got.MatchesTruncated)
+		}
+	})
+
 	t.Run("GetOpponentDeckStats_正常系_件数は既定値と上限に丸める", func(t *testing.T) {
 		tests := []struct {
 			name  string

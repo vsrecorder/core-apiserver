@@ -3,6 +3,7 @@ package infrastructure
 import (
 	"context"
 	"regexp"
+	"strconv"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -33,6 +34,20 @@ func setup4OpponentDeckUsageStatInfrastructure() (repository.OpponentDeckUsageSt
 	return NewOpponentDeckUsageStat(db), mock, nil
 }
 
+// opponentMatchesLimit は、対戦を読む問い合わせの LIMIT に渡る値(上限を超えたかを知るために1件多い)。
+const opponentMatchesLimit = entity.OpponentDeckUsageStatMaxMatches + 1
+
+// opponentMatchesSQL は、対戦を読む問い合わせの全文を返す。where は絞り込みの条件、limitArg は
+// LIMIT のプレースホルダの番号。対戦は新しい順で返り、実装が古い順へ戻すので、モックの行は新しい順に並べる。
+func opponentMatchesSQL(where string, limitArg int) string {
+	return `WITH matched AS MATERIALIZED (` +
+		`SELECT matches.id AS match_id, matches.opponents_deck_info AS deck_info, matches.victory_flg AS victory_flg, matches.draw_flg AS draw_flg, ` +
+		`records.event_date AS event_date, records.created_at AS record_created_at, matches.position AS position, matches.created_at AS match_created_at ` +
+		`FROM "matches" JOIN records ON matches.record_id = records.id WHERE ` + where + `) ` +
+		`SELECT match_id, deck_info, victory_flg, draw_flg FROM matched ` +
+		`ORDER BY event_date DESC, record_created_at DESC, position DESC, match_created_at DESC, match_id DESC LIMIT $` + strconv.Itoa(limitArg)
+}
+
 func TestOpponentDeckUsageStatInfrastructure(t *testing.T) {
 	for scenario, fn := range map[string]func(t *testing.T){
 		"SameDeckInfoDifferentSpritesAreTreatedAsDifferentDecks": test_OpponentDeckUsageStatInfrastructure_SameDeckInfoDifferentSpritesAreTreatedAsDifferentDecks,
@@ -41,6 +56,8 @@ func TestOpponentDeckUsageStatInfrastructure(t *testing.T) {
 		"FilterByDeckIdUsesRecordsDeckId":                        test_OpponentDeckUsageStatInfrastructure_FilterByDeckIdUsesRecordsDeckId,
 		"ExcludesDefaultMatches":                                 test_OpponentDeckUsageStatInfrastructure_ExcludesDefaultMatches,
 		"MatchResultsKeepChronologicalSeqAcrossDecks":            test_OpponentDeckUsageStatInfrastructure_MatchResultsKeepChronologicalSeqAcrossDecks,
+		"TruncatesToNewestMatchesOverLimit":                      test_OpponentDeckUsageStatInfrastructure_TruncatesToNewestMatchesOverLimit,
+		"NotTruncatedAtExactlyLimit":                             test_OpponentDeckUsageStatInfrastructure_NotTruncatedAtExactlyLimit,
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			fn(t)
@@ -55,12 +72,12 @@ func test_OpponentDeckUsageStatInfrastructure_SameDeckInfoDifferentSpritesAreTre
 	userId := "user-01"
 
 	matchRows := sqlmock.NewRows([]string{"match_id", "deck_info", "victory_flg"}).
-		AddRow("match-01", "リザードンex", true).
-		AddRow("match-02", "リザードンex", false)
+		AddRow("match-02", "リザードンex", false).
+		AddRow("match-01", "リザードンex", true)
 
-	mock.ExpectQuery(regexp.QuoteMeta(
-		`SELECT matches.id AS match_id, matches.opponents_deck_info AS deck_info, matches.victory_flg AS victory_flg, matches.draw_flg AS draw_flg FROM "matches" JOIN records ON matches.record_id = records.id WHERE records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != '' ORDER BY records.event_date ASC, records.created_at ASC, matches.position ASC, matches.created_at ASC`,
-	)).WithArgs(userId).WillReturnRows(matchRows)
+	mock.ExpectQuery(regexp.QuoteMeta(opponentMatchesSQL(
+		`records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != ''`, 2,
+	))).WithArgs(userId, opponentMatchesLimit).WillReturnRows(matchRows)
 
 	spriteRows := sqlmock.NewRows([]string{"match_id", "position", "pokemon_sprite_id"}).
 		AddRow("match-01", 1, "0006").
@@ -89,12 +106,12 @@ func test_OpponentDeckUsageStatInfrastructure_SameDeckInfoSameSpritesAreAggregat
 	userId := "user-02"
 
 	matchRows := sqlmock.NewRows([]string{"match_id", "deck_info", "victory_flg"}).
-		AddRow("match-01", "リザードンex", true).
-		AddRow("match-02", "リザードンex", false)
+		AddRow("match-02", "リザードンex", false).
+		AddRow("match-01", "リザードンex", true)
 
-	mock.ExpectQuery(regexp.QuoteMeta(
-		`SELECT matches.id AS match_id, matches.opponents_deck_info AS deck_info, matches.victory_flg AS victory_flg, matches.draw_flg AS draw_flg FROM "matches" JOIN records ON matches.record_id = records.id WHERE records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != '' ORDER BY records.event_date ASC, records.created_at ASC, matches.position ASC, matches.created_at ASC`,
-	)).WithArgs(userId).WillReturnRows(matchRows)
+	mock.ExpectQuery(regexp.QuoteMeta(opponentMatchesSQL(
+		`records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != ''`, 2,
+	))).WithArgs(userId, opponentMatchesLimit).WillReturnRows(matchRows)
 
 	spriteRows := sqlmock.NewRows([]string{"match_id", "position", "pokemon_sprite_id"}).
 		AddRow("match-01", 1, "0006").
@@ -125,9 +142,9 @@ func test_OpponentDeckUsageStatInfrastructure_NoMatches(t *testing.T) {
 
 	matchRows := sqlmock.NewRows([]string{"match_id", "deck_info", "victory_flg"})
 
-	mock.ExpectQuery(regexp.QuoteMeta(
-		`SELECT matches.id AS match_id, matches.opponents_deck_info AS deck_info, matches.victory_flg AS victory_flg, matches.draw_flg AS draw_flg FROM "matches" JOIN records ON matches.record_id = records.id WHERE records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != '' ORDER BY records.event_date ASC, records.created_at ASC, matches.position ASC, matches.created_at ASC`,
-	)).WithArgs(userId).WillReturnRows(matchRows)
+	mock.ExpectQuery(regexp.QuoteMeta(opponentMatchesSQL(
+		`records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != ''`, 2,
+	))).WithArgs(userId, opponentMatchesLimit).WillReturnRows(matchRows)
 
 	stat, err := i.FindOpponentDeckUsageStat(context.Background(), userId, repository.StatPeriod{}, "", 0, false)
 
@@ -150,9 +167,9 @@ func test_OpponentDeckUsageStatInfrastructure_FilterByDeckIdUsesRecordsDeckId(t 
 	matchRows := sqlmock.NewRows([]string{"match_id", "deck_info", "victory_flg"}).
 		AddRow("match-01", "リザードンex", true)
 
-	mock.ExpectQuery(regexp.QuoteMeta(
-		`SELECT matches.id AS match_id, matches.opponents_deck_info AS deck_info, matches.victory_flg AS victory_flg, matches.draw_flg AS draw_flg FROM "matches" JOIN records ON matches.record_id = records.id WHERE (records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != '') AND records.deck_id = $2 ORDER BY records.event_date ASC, records.created_at ASC, matches.position ASC, matches.created_at ASC`,
-	)).WithArgs(userId, deckId).WillReturnRows(matchRows)
+	mock.ExpectQuery(regexp.QuoteMeta(opponentMatchesSQL(
+		`(records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != '') AND records.deck_id = $2`, 3,
+	))).WithArgs(userId, deckId, opponentMatchesLimit).WillReturnRows(matchRows)
 
 	spriteRows := sqlmock.NewRows([]string{"match_id", "position", "pokemon_sprite_id"}).
 		AddRow("match-01", 1, "0006")
@@ -181,7 +198,7 @@ func test_OpponentDeckUsageStatInfrastructure_ExcludesDefaultMatches(t *testing.
 		AddRow("match-01", "リザードンex", true)
 
 	mock.ExpectQuery(`SELECT matches\.id AS match_id.*FROM "matches".*matches\.default_victory_flg = false AND matches\.default_defeat_flg = false`).
-		WithArgs(userId).
+		WithArgs(userId, opponentMatchesLimit).
 		WillReturnRows(matchRows)
 
 	mock.ExpectQuery(regexp.QuoteMeta(
@@ -207,14 +224,14 @@ func test_OpponentDeckUsageStatInfrastructure_MatchResultsKeepChronologicalSeqAc
 	userId := "user-seq"
 
 	matchRows := sqlmock.NewRows([]string{"match_id", "deck_info", "victory_flg", "draw_flg"}).
-		AddRow("match-01", "リザードンex", false, false).
-		AddRow("match-02", "リザードン", true, false).
+		AddRow("match-04", "リザードンex", true, false).
 		AddRow("match-03", "リザードンex", false, true).
-		AddRow("match-04", "リザードンex", true, false)
+		AddRow("match-02", "リザードン", true, false).
+		AddRow("match-01", "リザードンex", false, false)
 
-	mock.ExpectQuery(regexp.QuoteMeta(
-		`SELECT matches.id AS match_id, matches.opponents_deck_info AS deck_info, matches.victory_flg AS victory_flg, matches.draw_flg AS draw_flg FROM "matches" JOIN records ON matches.record_id = records.id WHERE records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != '' ORDER BY records.event_date ASC, records.created_at ASC, matches.position ASC, matches.created_at ASC`,
-	)).WithArgs(userId).WillReturnRows(matchRows)
+	mock.ExpectQuery(regexp.QuoteMeta(opponentMatchesSQL(
+		`records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != ''`, 2,
+	))).WithArgs(userId, opponentMatchesLimit).WillReturnRows(matchRows)
 
 	spriteRows := sqlmock.NewRows([]string{"match_id", "position", "pokemon_sprite_id"}).
 		AddRow("match-01", 1, "0006").
@@ -245,4 +262,94 @@ func test_OpponentDeckUsageStatInfrastructure_MatchResultsKeepChronologicalSeqAc
 	require.Equal(t, []entity.OpponentDeckMatchResult{
 		{Seq: 1, Result: entity.OpponentDeckMatchResultWin},
 	}, results["リザードン"])
+}
+
+// 上限を小さくしたリポジトリを作る(上限そのものの 10000 件をモックで並べないため)。
+func setup4OpponentDeckUsageStatInfrastructureWithLimit(maxMatches int) (*OpponentDeckUsageStat, sqlmock.Sqlmock, error) {
+	i, mock, err := setup4OpponentDeckUsageStatInfrastructure()
+	if err != nil {
+		return nil, nil, err
+	}
+
+	impl := i.(*OpponentDeckUsageStat)
+	impl.maxMatches = maxMatches
+
+	return impl, mock, nil
+}
+
+// 条件に合う対戦が上限を超えていたら、新しいほうから上限の数だけで集計し、打ち切ったことを返す。
+// 上限が無いと、対戦を大量に作り込んだ利用者の集計1回が、対戦の数だけメモリを使う。
+func test_OpponentDeckUsageStatInfrastructure_TruncatesToNewestMatchesOverLimit(t *testing.T) {
+	i, mock, err := setup4OpponentDeckUsageStatInfrastructureWithLimit(3)
+	require.NoError(t, err)
+
+	userId := "user-many"
+
+	// 上限 3 に対して、DB は 1 件多い 4 件(新しい順)を返す。いちばん古い match-02 は集計に入らない。
+	matchRows := sqlmock.NewRows([]string{"match_id", "deck_info", "victory_flg", "draw_flg"}).
+		AddRow("match-05", "リザードンex", true, false).
+		AddRow("match-04", "ドラパルトex", false, false).
+		AddRow("match-03", "リザードンex", false, true).
+		AddRow("match-02", "古いデッキ", true, false)
+
+	mock.ExpectQuery(regexp.QuoteMeta(opponentMatchesSQL(
+		`records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != ''`, 2,
+	))).WithArgs(userId, 4).WillReturnRows(matchRows)
+
+	// スプライトを読むのも、集計に入る3件ぶんだけ(古い順)。
+	mock.ExpectQuery(regexp.QuoteMeta(
+		`SELECT * FROM "match_pokemon_sprites" WHERE match_id IN ($1,$2,$3) ORDER BY position ASC`,
+	)).WithArgs("match-03", "match-04", "match-05").WillReturnRows(
+		sqlmock.NewRows([]string{"match_id", "position", "pokemon_sprite_id"}),
+	)
+
+	stat, err := i.FindOpponentDeckUsageStat(context.Background(), userId, repository.StatPeriod{}, "", 0, false)
+
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+	require.True(t, stat.Truncated)
+	require.Equal(t, 3, stat.TotalMatches)
+	require.Len(t, stat.Decks, 2)
+
+	// 対戦の多い順。通し番号は、集計に入った対戦の中での古い順。
+	require.Equal(t, "リザードンex", stat.Decks[0].DeckInfo)
+	require.Equal(t, 2, stat.Decks[0].Count)
+	require.Equal(t, []*entity.OpponentDeckMatchResult{
+		{Seq: 0, Result: entity.OpponentDeckMatchResultDraw},
+		{Seq: 2, Result: entity.OpponentDeckMatchResultWin},
+	}, stat.Decks[0].MatchResults)
+	require.Equal(t, "ドラパルトex", stat.Decks[1].DeckInfo)
+	require.Equal(t, []*entity.OpponentDeckMatchResult{
+		{Seq: 1, Result: entity.OpponentDeckMatchResultLoss},
+	}, stat.Decks[1].MatchResults)
+}
+
+// ちょうど上限の数なら、打ち切りにはならない(1件多く読んで、超えたときだけ印を立てる)。
+func test_OpponentDeckUsageStatInfrastructure_NotTruncatedAtExactlyLimit(t *testing.T) {
+	i, mock, err := setup4OpponentDeckUsageStatInfrastructureWithLimit(3)
+	require.NoError(t, err)
+
+	userId := "user-exact"
+
+	matchRows := sqlmock.NewRows([]string{"match_id", "deck_info", "victory_flg", "draw_flg"}).
+		AddRow("match-03", "リザードンex", true, false).
+		AddRow("match-02", "リザードンex", false, false).
+		AddRow("match-01", "リザードンex", true, false)
+
+	mock.ExpectQuery(regexp.QuoteMeta(opponentMatchesSQL(
+		`records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != ''`, 2,
+	))).WithArgs(userId, 4).WillReturnRows(matchRows)
+
+	mock.ExpectQuery(regexp.QuoteMeta(
+		`SELECT * FROM "match_pokemon_sprites" WHERE match_id IN ($1,$2,$3) ORDER BY position ASC`,
+	)).WithArgs("match-01", "match-02", "match-03").WillReturnRows(
+		sqlmock.NewRows([]string{"match_id", "position", "pokemon_sprite_id"}),
+	)
+
+	stat, err := i.FindOpponentDeckUsageStat(context.Background(), userId, repository.StatPeriod{}, "", 0, false)
+
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+	require.False(t, stat.Truncated)
+	require.Equal(t, 3, stat.TotalMatches)
 }

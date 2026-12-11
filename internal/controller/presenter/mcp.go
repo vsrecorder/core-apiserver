@@ -425,6 +425,7 @@ func NewMcpGetOpponentDeckStatsOutput(
 
 	return &dto.McpGetOpponentDeckStatsOutput{
 		TotalMatches:       stats.TotalMatches,
+		MatchesTruncated:   stats.MatchesTruncated,
 		TotalOpponentDecks: stats.TotalDecks,
 		OpponentDecks:      decks,
 	}

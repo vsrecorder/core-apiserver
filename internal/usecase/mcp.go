@@ -772,6 +772,7 @@ func (u *Mcp) GetOpponentDeckStats(
 
 	return &entity.McpOpponentDeckStats{
 		TotalMatches:       stat.TotalMatches,
+		MatchesTruncated:   stat.Truncated,
 		TotalDecks:         totalDecks,
 		Decks:              decks,
 		PokemonSpriteNames: spriteNames,

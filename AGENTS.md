@@ -426,6 +426,13 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   切ったら `memo_truncated`）。リポジトリは `LEFT(memo, 上限 + 1)` で読む。全文を読んでから切ると、
   メモを1万字まで書いた記録1件で当時のコンテナのメモリ上限（128MiB）を超えた（2026-12-11 に作業機で再現。
   `get_record` 1回で 239MB）。メモを返す読み取りを足すときは、同じ形にする。
+- **相手デッキ別の集計（`OpponentDeckUsageStat.FindOpponentDeckUsageStat`）は、読む対戦を新しいほうから
+  10,000 件までにしている**（`entity.OpponentDeckUsageStatMaxMatches`。画面の API と MCP の両方が通る）。
+  対戦の数は作る側で縛っていないので、読む側で止めないと、作り込んだ利用者の集計1回が対戦の数だけメモリを使う。
+  超えたら `Truncated`（応答では `matches_truncated`）を立てる。対戦は新しい順に読んでから古い順へ戻しており、
+  絞り込みを `WITH ... AS MATERIALIZED` に入れているのは、`LIMIT` を足したことで絞り込みの実行計画が
+  変わらないようにするため。条件を足すときは `matched` の側に足す（外側に足すと、上限のあとで絞ることになる）。
+  並びと打ち切りは `TestIntegrationOpponentDeckUsageStatLimit` が実 DB で確かめている。
 - **MCP のツールは `addMcpTool` で足す（SDK の `mcp.AddTool` を直接呼ばない）。** 結果は JSON をテキストに
   1回だけ入れて返す。SDK に出力の型を渡すと、出力のスキーマがツールの定義に載り、結果も
   `structuredContent` とテキストの両方に入って、AI が読む量もメモリも倍になる。出力の `jsonschema` タグは

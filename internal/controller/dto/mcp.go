@@ -363,3 +363,31 @@ type McpGetProfileOutput struct {
 	Name              string `json:"name"`
 	PlayersClubLinked bool   `json:"players_club_linked"`
 }
+
+// McpGetDesignationDistributionInput は get_designation_distribution の引数。
+type McpGetDesignationDistributionInput struct {
+	Season string `json:"season,omitempty" jsonschema:"シーズン(list_environments の結果の seasons の id)。省略すると今のシーズン"`
+}
+
+// McpDesignationDistributionTier は称号1つと、その人数。
+type McpDesignationDistributionTier struct {
+	McpDesignation
+	Users          int `json:"users"`
+	UsersAtOrAbove int `json:"users_at_or_above"`
+}
+
+// McpDesignationDistributionRank はランク1つと、その人数。
+type McpDesignationDistributionRank struct {
+	Rank  string `json:"rank"`
+	Users int    `json:"users"`
+}
+
+// McpGetDesignationDistributionOutput は get_designation_distribution の結果。
+// 全利用者の集計で、個々の利用者の情報は入らない。
+type McpGetDesignationDistributionOutput struct {
+	Season       string                            `json:"season"`
+	AggregatedAt string                            `json:"aggregated_at"`
+	TotalUsers   int                               `json:"total_users"`
+	Designations []*McpDesignationDistributionTier `json:"designations"`
+	Ranks        []*McpDesignationDistributionRank `json:"ranks"`
+}

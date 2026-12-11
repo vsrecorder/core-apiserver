@@ -672,3 +672,38 @@ func NewMcpGetProfileOutput(
 		PlayersClubLinked: profile.PlayersClubLinked,
 	}
 }
+
+// NewMcpGetDesignationDistributionOutput は get_designation_distribution の結果を作る。
+// distribution は使い回されるので、書き換えない。
+func NewMcpGetDesignationDistributionOutput(
+	distribution *usecase.McpDesignationDistribution,
+) *dto.McpGetDesignationDistributionOutput {
+	tiers := make([]*dto.McpDesignationDistributionTier, 0, len(distribution.Tiers))
+	ranks := []*dto.McpDesignationDistributionRank{}
+
+	for _, tier := range distribution.Tiers {
+		designation := newMcpDesignation(tier.Designation)
+		tiers = append(tiers, &dto.McpDesignationDistributionTier{McpDesignation: designation, Users: tier.UserCount})
+
+		// ランクごとの人数。段階は低い順に並んでいるので、同じランクは続けて現れる。
+		if len(ranks) == 0 || ranks[len(ranks)-1].Rank != designation.Rank {
+			ranks = append(ranks, &dto.McpDesignationDistributionRank{Rank: designation.Rank})
+		}
+		ranks[len(ranks)-1].Users += tier.UserCount
+	}
+
+	// その段階以上の人数(上位何 % かを出すための累計)。上の段階から足していく。
+	atOrAbove := 0
+	for i := len(tiers) - 1; i >= 0; i-- {
+		atOrAbove += tiers[i].Users
+		tiers[i].UsersAtOrAbove = atOrAbove
+	}
+
+	return &dto.McpGetDesignationDistributionOutput{
+		Season:       distribution.Season,
+		AggregatedAt: distribution.AggregatedAt.In(time.Local).Format(time.RFC3339),
+		TotalUsers:   distribution.TotalUsers,
+		Designations: tiers,
+		Ranks:        ranks,
+	}
+}

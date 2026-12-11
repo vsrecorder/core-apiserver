@@ -91,6 +91,9 @@ type McpDeckStats struct {
 type McpOpponentDeckStats struct {
 	// TotalMatches は集計した対戦の数(相手のデッキを入力していない対戦は含まない)。
 	TotalMatches int
+	// MatchesTruncated は、対戦が多すぎて新しいほうから OpponentDeckUsageStatMaxMatches 件だけで
+	// 集計したことを表す。
+	MatchesTruncated bool
 	// TotalDecks は相手デッキの種類の数(Decks を件数で切る前)。
 	TotalDecks int
 	// Decks は対戦数の多い順。件数の上限で切ってある。

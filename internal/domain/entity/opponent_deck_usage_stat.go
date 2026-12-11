@@ -50,11 +50,21 @@ func NewOpponentDeckUsage(
 	}
 }
 
+// OpponentDeckUsageStatMaxMatches は、相手デッキ別の集計が一度に読む対戦の上限。
+//
+// 対戦の数は作る側で縛っていないので、読む側で止める(止めないと、対戦を大量に作り込んだ
+// 利用者の集計1回が、対戦の数だけメモリを使う)。本番で最も多い利用者は 461 対戦
+// (2026-12-11)なので、実際の利用者の結果は変わらない。
+const OpponentDeckUsageStatMaxMatches = 10000
+
 // OpponentDeckUsageStat はユーザーの対戦相手デッキ分布の集計結果を表す
 type OpponentDeckUsageStat struct {
 	UserId       string
 	TotalMatches int
 	Decks        []*OpponentDeckUsage
+	// Truncated は、条件に合う対戦が OpponentDeckUsageStatMaxMatches を超えていて、
+	// 新しいほうから上限の数だけで集計したことを表す(TotalMatches も上限の数になる)。
+	Truncated bool
 }
 
 func NewOpponentDeckUsageStat(

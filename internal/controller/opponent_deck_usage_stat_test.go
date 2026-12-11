@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -77,6 +78,31 @@ func TestOpponentDeckUsageStatController_GetByUserId(t *testing.T) {
 		c.router.ServeHTTP(w, req)
 
 		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	// 対戦が上限を超えて新しいほうだけで集計したときは、応答に印を付ける。超えていなければ項目ごと出さない
+	// (これまでの応答と同じ形のまま)。
+	t.Run("正常系_対戦が多くて打ち切ったときだけmatches_truncatedを返す", func(t *testing.T) {
+		for truncated, want := range map[bool]bool{true: true, false: false} {
+			c, mockUsecase, secretKey := setup4TestOpponentDeckUsageStatController(t)
+			mockUsecase.EXPECT().GetOpponentDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", uint(0), "", false).
+				Return(&entity.OpponentDeckUsageStat{UserId: uid, TotalMatches: 3, Truncated: truncated}, nil)
+
+			w := httptest.NewRecorder()
+			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+OpponentDeckUsageStatsPath, nil)
+			setJWTAuthHeader(t, req, uid, secretKey)
+			c.router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code)
+
+			var body map[string]any
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+			value, exists := body["matches_truncated"]
+			require.Equal(t, want, exists, "truncated=%v", truncated)
+			if want {
+				require.Equal(t, true, value)
+			}
+		}
 	})
 
 	// 対戦ごとの勝敗は with_match_results=true のときだけ返す(既定は省いてレスポンスを小さく保つ)

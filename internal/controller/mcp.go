@@ -670,7 +670,8 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 			"相手のデッキは利用者が入力した表記のままで、行は表記とポケモンの組み合わせごとに分かれます。同じデッキが複数の行に分かれていることがあるので、ある相手デッキ全体の成績は該当する行を足し合わせてください。" +
 			"その相手との個々の対戦(メモなど)は、list_matches の opponent_deck に表記を渡すと読めます。" + mcpStatPeriodDescription + mcpWinRateDescription +
 			"total_matches は集計した対戦の数で、相手のデッキを入力していない対戦は含みません。share は当たった割合(その行の対戦の数 ÷ total_matches)です。" +
-			"total_opponent_decks は行の総数で、opponent_decks の件数より多ければ、対戦の少ない行が limit で省かれています。",
+			"total_opponent_decks は行の総数で、opponent_decks の件数より多ければ、対戦の少ない行が limit で省かれています。" +
+			"対戦が " + strconv.Itoa(entity.OpponentDeckUsageStatMaxMatches) + " を超えるときは新しいほうから " + strconv.Itoa(entity.OpponentDeckUsageStatMaxMatches) + " 対戦で集計し、matches_truncated が true になります。",
 		Annotations: readOnly,
 	}, func(ctx context.Context, input dto.McpGetOpponentDeckStatsInput) (*dto.McpGetOpponentDeckStatsOutput, error) {
 		return c.getOpponentDeckStats(ctx, uid, input)

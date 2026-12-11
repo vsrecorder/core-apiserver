@@ -60,6 +60,7 @@ func NewOpponentDeckUsageStatResponse(
 		RegulationId:         regulationId,
 		DeckId:               deckId,
 		TotalMatches:         stat.TotalMatches,
+		MatchesTruncated:     stat.Truncated,
 		Decks:                decks,
 	}
 }

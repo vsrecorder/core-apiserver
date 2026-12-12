@@ -64,11 +64,18 @@ func (c *Deck) RegisterRoute(relativePath string) {
 		authentication.RequiredAuthenticationMiddleware(),
 		c.GetAll,
 	)
-	// 本人の記録で使ったデッキ(記録の一覧の絞り込みの候補)。ログインしていなければ 401
+	// 記録の一覧の絞り込みで選べるデッキ。ログインしていなければ 401
+	r.GET(
+		"/selectable",
+		authentication.RequiredAuthenticationMiddleware(),
+		c.GetSelectable,
+	)
+	// 移行用: 2026-12-13 の webapp #142 は /decks/used を呼ぶ。webapp がこの版の次(/decks/selectable を
+	// 呼ぶ版)に入れ替わったら消す。応答の形は同じなので、古い画面には候補が増えるだけ
 	r.GET(
 		"/used",
 		authentication.RequiredAuthenticationMiddleware(),
-		c.GetUsed,
+		c.GetSelectable,
 	)
 	r.GET(
 		"/:id",
@@ -134,16 +141,17 @@ func (c *Deck) GetAll(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, res)
 }
 
-// GetUsed は本人の記録で使ったデッキを返す。アーカイブ済み・削除済みのデッキも含む(archived で見分ける)。
-func (c *Deck) GetUsed(ctx *gin.Context) {
+// GetSelectable は記録の一覧の絞り込みで選べるデッキを返す。本人のデッキすべて(利用中・アーカイブ済み)と、
+// 本人の記録に残っている削除済みのデッキ(archived で見分ける)。
+func (c *Deck) GetSelectable(ctx *gin.Context) {
 	uid := helper.GetUID(ctx)
-	decks, err := c.usecase.FindUsedByUserId(ctx.Request.Context(), uid)
+	decks, err := c.usecase.FindSelectableByUserId(ctx.Request.Context(), uid)
 	if err != nil {
 		apierror.ErrInternalServerError.JSON(ctx, err)
 		return
 	}
 
-	ctx.JSON(http.StatusOK, presenter.NewDeckGetUsedResponse(decks))
+	ctx.JSON(http.StatusOK, presenter.NewDeckGetSelectableResponse(decks))
 }
 
 func (c *Deck) GetByUserId(ctx *gin.Context) {

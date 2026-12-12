@@ -107,9 +107,10 @@ authentication → authorization → validation → ハンドラ
   「CL」と「チャンピオンズリーグ」のような言い換えは同じファイルの `recordKeywordAliases` に足す
   （語全体が一致したときだけ言い換え、そのときは ILIKE ではなく語ごとの正規表現で照合する）。
   意味の確認は実DBの `TestIntegrationRecordListFilter` で行う。
-  使用デッキの候補は `GET /decks/used`（`Deck.FindUsedByUserId`。記録から引くので対戦の無い記録の
-  デッキも返る。デッキの使用状況は対戦から数えるので候補には使わない）。利用中かどうか（`archived`）は
-  `deck_status` と同じ条件で決めているので、片方を変えるときはもう片方も揃える。
+  使用デッキの候補は `GET /decks/selectable`（`Deck.FindSelectableByUserId`。本人のデッキすべてと、記録に
+  残っている削除済みのデッキ。記録の無いデッキも返る。デッキの使用状況は対戦から数えるので候補には
+  使わない）。利用中かどうか（`archived`）は `deck_status` と同じ条件で決めているので、片方を変えるときは
+  もう片方も揃える。`GET /decks/used` は webapp #142 のための移行用の別名で、webapp が入れ替わったら消す。
   `environment_id` は日付に置き換えず、usecase が環境別の成績と同じ `buildStatPeriod` で範囲に解決して
   渡す（いまの環境は終了日で区切らない・`official_event_environments` の例外）。呼び出し側で環境を
   暦日に直すと、レポートの数字と一覧の件数が食い違う。

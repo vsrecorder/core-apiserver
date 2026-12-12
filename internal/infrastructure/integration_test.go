@@ -3629,6 +3629,30 @@ func TestIntegrationDeckCodePostRepository(t *testing.T) {
 		require.False(t, ret.LikedByMe)
 	})
 
+	t.Run("正常系_同じ時刻のいいねはユーザIDの順でページ送りしても重複も抜けもない", func(t *testing.T) {
+		// other は now+2秒にいいね済み。viewer も同じ時刻でいいねする
+		require.NoError(t, r.Like(ctx, postId, viewer, now.Add(2*time.Second)))
+		t.Cleanup(func() { require.NoError(t, r.Unlike(ctx, postId, viewer)) })
+
+		first, second := viewer, other
+		if second < first {
+			first, second = second, first
+		}
+
+		page1, err := r.FindLikers(ctx, postId, 1, 0)
+		require.NoError(t, err)
+		require.Len(t, page1, 1)
+		page2, err := r.FindLikers(ctx, postId, 1, 1)
+		require.NoError(t, err)
+		require.Len(t, page2, 1)
+		require.Equal(t, []string{first, second}, []string{page1[0].User.ID, page2[0].User.ID})
+
+		ret, err := r.FindById(ctx, postId, "")
+		require.NoError(t, err)
+		require.Len(t, ret.RecentLikers, 2)
+		require.Equal(t, []string{first, second}, []string{ret.RecentLikers[0].ID, ret.RecentLikers[1].ID}, "直近のいいねした人と同じ並び")
+	})
+
 	t.Run("正常系_取り込みは同じ人なら1回として記録する", func(t *testing.T) {
 		require.NoError(t, r.RecordImport(ctx, postId, viewer, now))
 		require.NoError(t, r.RecordImport(ctx, postId, viewer, now.Add(time.Second)), "2回目は何もしない")

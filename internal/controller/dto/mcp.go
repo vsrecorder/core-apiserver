@@ -200,6 +200,44 @@ type McpGetDeckOutput struct {
 	UnassignedMatches int               `json:"unassigned_matches" jsonschema:"このデッキで戦った対戦のうち、どのバージョンの成績にも入っていない数(バージョンを指定せずに記録した対戦や、削除したバージョンで記録した対戦)。利用者が成績の集計から外した記録の対戦は、ここにも入らない"`
 }
 
+// McpGetDeckCardsInput は get_deck_cards の引数。
+type McpGetDeckCardsInput struct {
+	DeckCode string `json:"deck_code" jsonschema:"デッキコード(例: R3yXyy-zFOP23-MpRypy)。list_decks の deck_code、または get_deck の versions の deck_code"`
+}
+
+// McpDeckCardsVersion は、デッキコードを登録したデッキとバージョン。
+type McpDeckCardsVersion struct {
+	DeckId    string `json:"deck_id" jsonschema:"デッキの ID"`
+	DeckName  string `json:"deck_name" jsonschema:"利用者が付けたデッキ名"`
+	CreatedOn string `json:"created_on" jsonschema:"このバージョンを作った日(YYYY-MM-DD)"`
+	Latest    bool   `json:"latest" jsonschema:"true なら、そのデッキの最新のバージョン"`
+}
+
+// McpDeckCard はカード1種類。
+type McpDeckCard struct {
+	Name    string   `json:"name" jsonschema:"カード名"`
+	Count   int      `json:"count" jsonschema:"枚数"`
+	Ability string   `json:"ability,omitempty" jsonschema:"特性の名前(ポケモンだけ)"`
+	Attacks []string `json:"attacks,omitempty" jsonschema:"ワザの名前(ポケモンだけ)"`
+}
+
+// McpDeckCardSection はカテゴリ1つぶんのカード。
+type McpDeckCardSection struct {
+	Category string         `json:"category" jsonschema:"カテゴリ(ポケモン・グッズ・ポケモンのどうぐ・テクニカルマシン・サポート・スタジアム・エネルギー)"`
+	Count    int            `json:"count" jsonschema:"このカテゴリの枚数"`
+	Cards    []*McpDeckCard `json:"cards" jsonschema:"公式サイトのデッキページの並び。絵柄違いは別の行"`
+}
+
+// McpGetDeckCardsOutput は get_deck_cards の結果。
+type McpGetDeckCardsOutput struct {
+	DeckCode        string                `json:"deck_code" jsonschema:"デッキコード"`
+	OfficialDeckUrl string                `json:"official_deck_url" jsonschema:"公式サイトのデッキページ"`
+	Version         *McpDeckCardsVersion  `json:"version" jsonschema:"このデッキコードを登録したデッキとバージョン(同じコードが複数あれば、いちばん新しく登録したもの)"`
+	TotalCards      int                   `json:"total_cards" jsonschema:"デッキの枚数(ふつうは 60)"`
+	AceSpec         string                `json:"ace_spec,omitempty" jsonschema:"ACE SPEC のカード名(sections のどれかにも入っている)。入っていなければ省く"`
+	Sections        []*McpDeckCardSection `json:"sections" jsonschema:"カテゴリごとのカード。カードの無いカテゴリは含まない"`
+}
+
 // McpStatPeriodInput は成績のツールに共通の、集計の条件。
 type McpStatPeriodInput struct {
 	YearMonth             string `json:"year_month,omitempty" jsonschema:"年月(YYYY-MM)。その月に対戦した記録だけを集計する"`

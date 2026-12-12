@@ -25,6 +25,10 @@ func (s stubDeckCard) FindAceSpec(ctx context.Context, deckCode string) (*entity
 	return s.card, s.err
 }
 
+func (s stubDeckCard) FindDeckCardList(ctx context.Context, deckCode string) (*entity.DeckCardList, error) {
+	panic("デッキコードの公開では、カードリストを引かない")
+}
+
 type deckCodePostUsecaseMocks struct {
 	post        *mock_repository.MockDeckCodePostInterface
 	deck        *mock_repository.MockDeckInterface

@@ -66,6 +66,11 @@ var (
 	// HTTP では 400 Bad Request に対応する。
 	ErrInvalidReference = errors.New("invalid reference")
 
+	// ErrDeckUnreadable は、公式サイトのデッキページを読めたが、デッキとして扱えなかった場合に返す
+	// (60 枚になっていない・ページの形が想定と違うなど。deckcard-api が 500 を返す)。
+	// デッキコードは実在するので ErrDeckCodeInvalid とは分ける。
+	ErrDeckUnreadable = errors.New("deck is unreadable")
+
 	// ErrExternalFetchBusy は外部サイトへの同時取得数が上限に達していて、取得を断った場合に返す。
 	// 一時的な状態なので HTTP では 503 Service Unavailable に対応する。
 	ErrExternalFetchBusy = errors.New("external fetch is busy")

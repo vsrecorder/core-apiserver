@@ -642,6 +642,8 @@ func main() {
 			),
 			infrastructure.NewUser(db),
 			infrastructure.NewUserPlayer(db),
+			// get_deck_cards のカードリスト(デッキコードの公開に使っているものと同じ接続先)
+			infrastructure.NewDeckCard(infrastructure.DeckCardAPIBaseURLFromEnv()),
 		),
 		mcpAccess,
 		// 連携を止めている間は、称号の案内で「連携できます」と言わない

@@ -2,6 +2,8 @@ package infrastructure
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
@@ -137,6 +139,13 @@ func TestIntegrationMcpQueriesCarryDeadline(t *testing.T) {
 	require.NoError(t, db.Raw(`SELECT id FROM environments WHERE from_date <= ? ORDER BY from_date DESC LIMIT 1`, eventDate).Scan(&environmentId).Error)
 	require.NotEmpty(t, environmentId)
 
+	// カードリストの取得先(deckcard-api)の代わり。DB には触れないが、ツールの処理を最後まで通すために要る
+	deckCardServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"card_ene": [{"card_name": "基本炎エネルギー", "card_count": 60}]}`))
+	}))
+	defer deckCardServer.Close()
+
 	// 本番(cmd/core-apiserver/main.go)と同じ組み立て
 	u := usecase.NewMcp(
 		NewMcpRecord(db),
@@ -156,6 +165,7 @@ func TestIntegrationMcpQueriesCarryDeadline(t *testing.T) {
 		usecase.NewDesignation(NewDesignation(db), NewDesignationStats(db), NewChampionshipSeries(db), NewUserPlayer(db)),
 		NewUser(db),
 		NewUserPlayer(db),
+		NewDeckCard(deckCardServer.URL),
 	)
 
 	t.Run("期限の無いctxのクエリは記録される(見張りが効いていることの確認)", func(t *testing.T) {
@@ -192,6 +202,7 @@ func TestIntegrationMcpQueriesCarryDeadline(t *testing.T) {
 			return err
 		}},
 		{"get_deck", 3, func(ctx context.Context) error { return one(u.GetDeck(ctx, uid, "deck-dl1")) }},
+		{"get_deck_cards", 1, func(ctx context.Context) error { return one(u.GetDeckCards(ctx, uid, "aaaaaa-bbbbbb-cccccc")) }},
 		{"get_overall_stats(全期間)", 2, func(ctx context.Context) error {
 			return one(u.GetOverallStats(ctx, uid, &entity.McpStatFilter{}))
 		}},

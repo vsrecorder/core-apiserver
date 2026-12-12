@@ -95,6 +95,8 @@ func TestIntegrationMcpStatFilters(t *testing.T) {
 		NewUserGym(db), NewOfficialEvent(db),
 		usecase.NewDesignation(NewDesignation(db), NewDesignationStats(db), NewChampionshipSeries(db), NewUserPlayer(db)),
 		NewUser(db), NewUserPlayer(db),
+		// カードリストは使わない(このテストは成績の絞り込みだけを見る)
+		NewDeckCard("http://127.0.0.1:0"),
 	)
 
 	ctx := context.Background()

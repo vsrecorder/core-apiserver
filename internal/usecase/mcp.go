@@ -104,6 +104,17 @@ type McpInterface interface {
 		deckId string,
 	) (*entity.McpDeckDetail, error)
 
+	// GetDeckCards は、userId が自分のデッキに登録したデッキコードのカードリストを返す。
+	// 登録していないコード(他人だけが登録したコード・削除したバージョンのコードを含む)は、
+	// 公式サイトへ問い合わせずに apperror.ErrRecordNotFound を返す。
+	// 公式サイトに無いコードは apperror.ErrDeckCodeInvalid、デッキとして読めなかったものは
+	// apperror.ErrDeckUnreadable を返す。
+	GetDeckCards(
+		ctx context.Context,
+		userId string,
+		deckCode string,
+	) (*entity.McpDeckCards, error)
+
 	// 以下の成績は、画面と同じ数え方(既存の集計のリポジトリ)で集計する。
 	// 本人が成績の集計から外した記録は含まない。filter の期間がすべて空なら全期間。
 	// 指定された環境・シーズンが無ければ apperror.ErrEnvironmentNotFound / ErrSeasonNotFound を返す。
@@ -247,6 +258,7 @@ type Mcp struct {
 	designationUsecase                 DesignationInterface
 	userRepository                     repository.UserInterface
 	userPlayerRepository               repository.UserPlayerInterface
+	deckCardRepository                 repository.DeckCardInterface
 
 	// 称号の分布の持ち置き(シーズンの識別子ごと)。プロセスに1つで、再起動で消える。
 	designationDistributionMu sync.Mutex
@@ -271,6 +283,7 @@ func NewMcp(
 	designationUsecase DesignationInterface,
 	userRepository repository.UserInterface,
 	userPlayerRepository repository.UserPlayerInterface,
+	deckCardRepository repository.DeckCardInterface,
 ) McpInterface {
 	return &Mcp{
 		recordRepository:                   recordRepository,
@@ -290,6 +303,7 @@ func NewMcp(
 		designationUsecase:                 designationUsecase,
 		userRepository:                     userRepository,
 		userPlayerRepository:               userPlayerRepository,
+		deckCardRepository:                 deckCardRepository,
 		designationDistributions:           map[string]*mcpDesignationDistributionEntry{},
 	}
 }
@@ -523,6 +537,37 @@ func (u *Mcp) ListDecks(
 	}
 
 	return decks, next, nil
+}
+
+func (u *Mcp) GetDeckCards(
+	ctx context.Context,
+	userId string,
+	deckCode string,
+) (*entity.McpDeckCards, error) {
+	// 先に本人のデッキに登録したコードかを確かめる。任意のコードを受けると、公式サイトへの問い合わせの
+	// 中継に使える(deckcard-api は初めて見るコードを公式サイトまで取りに行く)。
+	version, err := u.deckRepository.FindVersionByDeckCodeAndUserId(ctx, deckCode, userId)
+	if err != nil {
+		if !errors.Is(err, apperror.ErrRecordNotFound) {
+			logError(ctx, err)
+		}
+		return nil, err
+	}
+
+	list, err := u.deckCardRepository.FindDeckCardList(ctx, deckCode)
+	if err != nil {
+		// 公式サイトに無い・読めないは、利用者のデッキの側の事情(ログには残さない)
+		if !errors.Is(err, apperror.ErrDeckCodeInvalid) && !errors.Is(err, apperror.ErrDeckUnreadable) {
+			logError(ctx, err)
+		}
+		return nil, err
+	}
+
+	return &entity.McpDeckCards{
+		DeckCode: deckCode,
+		Version:  version,
+		List:     list,
+	}, nil
 }
 
 func (u *Mcp) GetDeck(

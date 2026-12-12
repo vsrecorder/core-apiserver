@@ -1,11 +1,14 @@
 package authorization
 
 import (
+	"time"
+
 	"github.com/gin-gonic/gin"
 
 	"github.com/vsrecorder/core-apiserver/internal/controller/apierror"
 	"github.com/vsrecorder/core-apiserver/internal/controller/helper"
 	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
+	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 	"github.com/vsrecorder/core-apiserver/internal/domain/repository"
 )
 
@@ -108,8 +111,8 @@ func DeckDeleteAuthorizationMiddleware(deckRepository repository.DeckInterface, 
 		// 数えてしまうと他人が記録を紐づけるだけでデッキを削除できなくさせられる。
 		limit := 1
 		offset := 0
-		eventType := ""
-		records, err := recordRepository.FindByDeckId(ctx.Request.Context(), deck.UserId, id, limit, offset, eventType)
+		filter := &entity.RecordListFilter{DeckId: id}
+		records, err := recordRepository.FindByUserIdWithFilter(ctx.Request.Context(), deck.UserId, filter, limit, offset, time.Time{}, time.Time{})
 		if err != nil {
 			apierror.ErrInternalServerError.JSON(ctx, err)
 			return

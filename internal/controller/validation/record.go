@@ -1,6 +1,10 @@
 package validation
 
 import (
+	"errors"
+	"strconv"
+	"time"
+
 	"github.com/gin-gonic/gin"
 
 	"github.com/vsrecorder/core-apiserver/internal/controller/apierror"
@@ -35,14 +39,106 @@ func RecordGetMiddleware() gin.HandlerFunc {
 			return
 		}
 
+		filter, err := parseRecordListFilter(ctx)
+		if err != nil {
+			apierror.ErrBadRequest.JSON(ctx, err)
+			return
+		}
+		filter.EventType = eventType
+
+		// NUL や不正な UTF-8 は PostgreSQL がエラーにするので、ここで 400 にする(素通しすると 500 になる)
+		deckId := helper.GetQueryDeckId(ctx)
+		if !entity.IsSafeQueryText(deckId) {
+			apierror.ErrBadRequest.JSON(ctx, errors.New("invalid deck_id"))
+			return
+		}
+		filter.DeckId = deckId
+
 		helper.SetLimit(ctx, limit)
 		helper.SetOffset(ctx, offset)
 		helper.SetCursorEventDate(ctx, cursorEventDate)
 		helper.SetCursorCreatedAt(ctx, cursorCreatedAt)
-		helper.SetEventType(ctx, eventType)
-
-		helper.SetDeckId(ctx, helper.GetQueryDeckId(ctx))
+		helper.SetRecordListFilter(ctx, filter)
 	}
+}
+
+// recordListTagIdMaxLength は tag_id の長さの上限(タグの ID は ULID の 26 文字)。
+const recordListTagIdMaxLength = 26
+
+// recordListEnvironmentIdMaxLength は environment_id の長さの上限(environments.id の列の長さ)。
+const recordListEnvironmentIdMaxLength = 8
+
+/*
+ * parseRecordListFilter は GET /records の絞り込みのうち、期間・キーワード・タグ・公式イベントの種別を読む
+ * (種類と使用デッキは呼び出し側が詰める)。
+ *
+ *   - from_date / to_date: 対戦した日の範囲(YYYY-MM-DD、両端を含む)。from_date が to_date より後なら 400
+ *   - keyword: 空白区切りの語(すべてを含む記録)。長すぎる・語が多すぎるなら 400
+ *   - tag_id: 記録に付いているタグ
+ *   - official_type_id: 公式イベントの種別(official_events.type_id)。知らない種別なら 400
+ *
+ * 種類(event_type)は知らない値を「絞り込まない」に丸めているが、こちらは 400 にする。
+ * 丸めると、利用者は絞り込んだつもりで全件を見ることになり、誤りに気づけないため。
+ */
+func parseRecordListFilter(ctx *gin.Context) (*entity.RecordListFilter, error) {
+	filter := &entity.RecordListFilter{}
+
+	parseDate := func(value string) (string, error) {
+		if value == "" {
+			return "", nil
+		}
+		date, err := time.Parse(time.DateOnly, value)
+		if err != nil {
+			return "", err
+		}
+		// Go は 0000 年も読めるが、PostgreSQL の DATE は 0 年を持たず、比べる段で 500 になる
+		if date.Year() < 1 {
+			return "", errors.New("date is out of range")
+		}
+		return value, nil
+	}
+
+	var err error
+	if filter.From, err = parseDate(helper.GetQueryFromDate(ctx)); err != nil {
+		return nil, err
+	}
+	if filter.To, err = parseDate(helper.GetQueryToDate(ctx)); err != nil {
+		return nil, err
+	}
+	// YYYY-MM-DD どうしは文字列の大小が日付の前後と一致する
+	if filter.From != "" && filter.To != "" && filter.From > filter.To {
+		return nil, errors.New("from_date is after to_date")
+	}
+
+	keywords, ok := entity.ParseRecordListKeywords(helper.GetQueryKeyword(ctx))
+	if !ok {
+		return nil, errors.New("keyword is too long or has too many words")
+	}
+	filter.Keywords = keywords
+
+	if tagId := helper.GetQueryTagId(ctx); tagId != "" {
+		if len(tagId) > recordListTagIdMaxLength || !entity.IsSafeQueryText(tagId) {
+			return nil, errors.New("invalid tag_id")
+		}
+		filter.TagId = tagId
+	}
+
+	if environmentId := helper.GetQueryEnvironmentId(ctx); environmentId != "" {
+		if len(environmentId) > recordListEnvironmentIdMaxLength || !entity.IsSafeQueryText(environmentId) {
+			return nil, errors.New("invalid environment_id")
+		}
+		filter.EnvironmentId = environmentId
+	}
+
+	if value := helper.GetQueryOfficialTypeId(ctx); value != "" {
+		typeId, err := strconv.ParseUint(value, 10, 32)
+		if err != nil || !entity.IsValidOfficialEventTypeId(uint(typeId)) {
+			return nil, errors.New("invalid official_type_id")
+		}
+		filter.OfficialEventTypeId = uint(typeId)
+	}
+
+	return filter, nil
 }
 
 func RecordCreateMiddleware() gin.HandlerFunc {

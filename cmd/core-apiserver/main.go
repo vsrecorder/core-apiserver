@@ -507,6 +507,8 @@ func main() {
 			infrastructure.NewTonamelEvent(logger),
 			infrastructure.NewTonamelEventStore(db),
 			infrastructure.NewTransactionManager(db),
+			infrastructure.NewEnvironment(db),
+			infrastructure.NewOfficialEventEnvironment(db),
 		),
 	).RegisterRoute(relativePath)
 

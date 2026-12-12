@@ -87,36 +87,6 @@ func (mr *MockRecordInterfaceMockRecorder) FindByDeckCodeId(ctx, uid, deckCodeId
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByDeckCodeId", reflect.TypeOf((*MockRecordInterface)(nil).FindByDeckCodeId), ctx, uid, deckCodeId, limit, offset)
 }
 
-// FindByDeckId mocks base method.
-func (m *MockRecordInterface) FindByDeckId(ctx context.Context, uid, deckId string, limit, offset int, eventType string) ([]*entity.Record, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "FindByDeckId", ctx, uid, deckId, limit, offset, eventType)
-	ret0, _ := ret[0].([]*entity.Record)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// FindByDeckId indicates an expected call of FindByDeckId.
-func (mr *MockRecordInterfaceMockRecorder) FindByDeckId(ctx, uid, deckId, limit, offset, eventType any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByDeckId", reflect.TypeOf((*MockRecordInterface)(nil).FindByDeckId), ctx, uid, deckId, limit, offset, eventType)
-}
-
-// FindByDeckIdOnCursor mocks base method.
-func (m *MockRecordInterface) FindByDeckIdOnCursor(ctx context.Context, uid, deckId string, limit int, cursorEventDate, cursorCreatedAt time.Time, eventType string) ([]*entity.Record, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "FindByDeckIdOnCursor", ctx, uid, deckId, limit, cursorEventDate, cursorCreatedAt, eventType)
-	ret0, _ := ret[0].([]*entity.Record)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// FindByDeckIdOnCursor indicates an expected call of FindByDeckIdOnCursor.
-func (mr *MockRecordInterfaceMockRecorder) FindByDeckIdOnCursor(ctx, uid, deckId, limit, cursorEventDate, cursorCreatedAt, eventType any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByDeckIdOnCursor", reflect.TypeOf((*MockRecordInterface)(nil).FindByDeckIdOnCursor), ctx, uid, deckId, limit, cursorEventDate, cursorCreatedAt, eventType)
-}
-
 // FindById mocks base method.
 func (m *MockRecordInterface) FindById(ctx context.Context, id string) (*entity.Record, error) {
 	m.ctrl.T.Helper()
@@ -162,34 +132,19 @@ func (mr *MockRecordInterfaceMockRecorder) FindByTonamelEventId(ctx, tonamelEven
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByTonamelEventId", reflect.TypeOf((*MockRecordInterface)(nil).FindByTonamelEventId), ctx, tonamelEventId, limit, offset)
 }
 
-// FindByUserId mocks base method.
-func (m *MockRecordInterface) FindByUserId(ctx context.Context, uid string, limit, offset int, eventType string) ([]*entity.Record, error) {
+// FindByUserIdWithFilter mocks base method.
+func (m *MockRecordInterface) FindByUserIdWithFilter(ctx context.Context, uid string, filter *entity.RecordListFilter, limit, offset int, cursorEventDate, cursorCreatedAt time.Time) ([]*entity.Record, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "FindByUserId", ctx, uid, limit, offset, eventType)
+	ret := m.ctrl.Call(m, "FindByUserIdWithFilter", ctx, uid, filter, limit, offset, cursorEventDate, cursorCreatedAt)
 	ret0, _ := ret[0].([]*entity.Record)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// FindByUserId indicates an expected call of FindByUserId.
-func (mr *MockRecordInterfaceMockRecorder) FindByUserId(ctx, uid, limit, offset, eventType any) *gomock.Call {
+// FindByUserIdWithFilter indicates an expected call of FindByUserIdWithFilter.
+func (mr *MockRecordInterfaceMockRecorder) FindByUserIdWithFilter(ctx, uid, filter, limit, offset, cursorEventDate, cursorCreatedAt any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByUserId", reflect.TypeOf((*MockRecordInterface)(nil).FindByUserId), ctx, uid, limit, offset, eventType)
-}
-
-// FindByUserIdOnCursor mocks base method.
-func (m *MockRecordInterface) FindByUserIdOnCursor(ctx context.Context, uid string, limit int, cursorEventDate, cursorCreatedAt time.Time, eventType string) ([]*entity.Record, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "FindByUserIdOnCursor", ctx, uid, limit, cursorEventDate, cursorCreatedAt, eventType)
-	ret0, _ := ret[0].([]*entity.Record)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// FindByUserIdOnCursor indicates an expected call of FindByUserIdOnCursor.
-func (mr *MockRecordInterfaceMockRecorder) FindByUserIdOnCursor(ctx, uid, limit, cursorEventDate, cursorCreatedAt, eventType any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByUserIdOnCursor", reflect.TypeOf((*MockRecordInterface)(nil).FindByUserIdOnCursor), ctx, uid, limit, cursorEventDate, cursorCreatedAt, eventType)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByUserIdWithFilter", reflect.TypeOf((*MockRecordInterface)(nil).FindByUserIdWithFilter), ctx, uid, filter, limit, offset, cursorEventDate, cursorCreatedAt)
 }
 
 // Update mocks base method.

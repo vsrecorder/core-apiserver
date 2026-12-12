@@ -81,69 +81,35 @@ func (c *Record) RegisterRoute(relativePath string) {
 	)
 }
 
+// GetByUserId は本人の記録の一覧を返す。絞り込み(種類・使用デッキ・期間・キーワード・タグ・
+// 公式イベントの種別)は RecordGetMiddleware が検査して載せたものを、そのまま渡す。
+// cursor があればその続き、無ければ先頭から offset 件を飛ばした位置から返す。
 func (c *Record) GetByUserId(ctx *gin.Context) {
-	if uid := helper.GetUID(ctx); uid != "" {
-		limit := helper.GetLimit(ctx)
-		offset := helper.GetOffset(ctx)
-		cursorEventDate := helper.GetCursorEventDate(ctx)
-		cursorCreatedAt := helper.GetCursorCreatedAt(ctx)
-		eventType := helper.GetEventType(ctx)
-		deckId := helper.GetDeckId(ctx)
-
-		if !cursorCreatedAt.IsZero() {
-			if deckId != "" {
-				// deck_id で絞る場合も本人の記録に限る。デッキIDは公開情報から誰でも知り得るため、
-				// uid を渡さないと他人の非公開記録まで返してしまう。
-				records, err := c.usecase.FindByDeckIdOnCursor(ctx.Request.Context(), uid, deckId, limit, cursorEventDate, cursorCreatedAt, eventType)
-
-				if err != nil {
-					apierror.ErrInternalServerError.JSON(ctx, err)
-					return
-				}
-
-				res := presenter.NewRecordGetByUserIdResponse(limit, offset, cursorEventDate, cursorCreatedAt, records)
-
-				ctx.JSON(http.StatusOK, res)
-			} else {
-				records, err := c.usecase.FindByUserIdOnCursor(ctx.Request.Context(), uid, limit, cursorEventDate, cursorCreatedAt, eventType)
-
-				if err != nil {
-					apierror.ErrInternalServerError.JSON(ctx, err)
-					return
-				}
-
-				res := presenter.NewRecordGetByUserIdResponse(limit, offset, cursorEventDate, cursorCreatedAt, records)
-
-				ctx.JSON(http.StatusOK, res)
-			}
-		} else {
-			if deckId != "" {
-				records, err := c.usecase.FindByDeckId(ctx.Request.Context(), uid, deckId, limit, offset, eventType)
-
-				if err != nil {
-					apierror.ErrInternalServerError.JSON(ctx, err)
-					return
-				}
-
-				res := presenter.NewRecordGetByUserIdResponse(limit, offset, cursorEventDate, cursorCreatedAt, records)
-
-				ctx.JSON(http.StatusOK, res)
-				return
-			} else {
-				records, err := c.usecase.FindByUserId(ctx.Request.Context(), uid, limit, offset, eventType)
-
-				if err != nil {
-					apierror.ErrInternalServerError.JSON(ctx, err)
-					return
-				}
-
-				res := presenter.NewRecordGetByUserIdResponse(limit, offset, cursorEventDate, cursorCreatedAt, records)
-
-				ctx.JSON(http.StatusOK, res)
-			}
-		}
-
+	uid := helper.GetUID(ctx)
+	if uid == "" {
+		return
 	}
+
+	limit := helper.GetLimit(ctx)
+	offset := helper.GetOffset(ctx)
+	cursorEventDate := helper.GetCursorEventDate(ctx)
+	cursorCreatedAt := helper.GetCursorCreatedAt(ctx)
+	filter := helper.GetRecordListFilter(ctx)
+
+	records, err := c.usecase.FindByUserIdWithFilter(ctx.Request.Context(), uid, filter, limit, offset, cursorEventDate, cursorCreatedAt)
+	if err != nil {
+		// 知らない対戦環境で絞ろうとした(入力の誤り)
+		if errors.Is(err, apperror.ErrEnvironmentNotFound) {
+			apierror.ErrBadRequest.JSON(ctx, err)
+			return
+		}
+		apierror.ErrInternalServerError.JSON(ctx, err)
+		return
+	}
+
+	res := presenter.NewRecordGetByUserIdResponse(limit, offset, cursorEventDate, cursorCreatedAt, records)
+
+	ctx.JSON(http.StatusOK, res)
 }
 
 func (c *Record) GetById(ctx *gin.Context) {

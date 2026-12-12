@@ -13,21 +13,21 @@ type RecordInterface interface {
 		id string,
 	) (*entity.Record, error)
 
-	FindByUserId(
+	// FindByUserIdWithFilter は uid の記録の一覧を、絞り込み(filter)を掛けて返す。
+	// 並びは対戦した日の新しい順(未設定は最後)、同じ日は作成日時の新しい順。
+	// cursorCreatedAt がゼロでなければカーソル(直前のページの最後の記録)の続きを返し、
+	// offset は使わない。ゼロなら先頭から offset 件を飛ばして返す。
+	//
+	// filter.DeckId で絞るときも uid の記録に限る。デッキIDは公開デッキ一覧やみんなの公開デッキから
+	// 誰でも取得できるため、deck_id だけで絞ると他人の非公開記録(メモ等)まで読めてしまう。
+	FindByUserIdWithFilter(
 		ctx context.Context,
 		uid string,
+		filter *entity.RecordListFilter,
 		limit int,
 		offset int,
-		eventType string,
-	) ([]*entity.Record, error)
-
-	FindByUserIdOnCursor(
-		ctx context.Context,
-		uid string,
-		limit int,
 		cursorEventDate time.Time,
 		cursorCreatedAt time.Time,
-		eventType string,
 	) ([]*entity.Record, error)
 
 	FindByOfficialEventId(
@@ -44,30 +44,10 @@ type RecordInterface interface {
 		offset int,
 	) ([]*entity.Record, error)
 
-	// FindByDeckId / FindByDeckIdOnCursor / FindByDeckCodeId は、いずれも uid の記録に限って返す。
-	// デッキIDは公開デッキ一覧やみんなの公開デッキから誰でも取得できるため、
-	// deck_id だけで絞ると他人の非公開記録(メモ等)まで読めてしまう。
+	// FindByDeckCodeId は uid の記録に限って返す。デッキコードの ID も公開情報から知り得るため
+	// (FindByUserIdWithFilter の deck_id と同じ理由)。
 	// 記録のデッキ参照は本人のデッキに限られる(usecase が保存時に検証する)ので、
 	// 「そのデッキの記録」と「本人のそのデッキの記録」は同じ集合になる。
-	FindByDeckId(
-		ctx context.Context,
-		uid string,
-		deckId string,
-		limit int,
-		offset int,
-		eventType string,
-	) ([]*entity.Record, error)
-
-	FindByDeckIdOnCursor(
-		ctx context.Context,
-		uid string,
-		deckId string,
-		limit int,
-		cursorEventDate time.Time,
-		cursorCreatedAt time.Time,
-		eventType string,
-	) ([]*entity.Record, error)
-
 	FindByDeckCodeId(
 		ctx context.Context,
 		uid string,

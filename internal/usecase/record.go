@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -68,21 +69,16 @@ type RecordInterface interface {
 		id string,
 	) (*entity.Record, error)
 
-	FindByUserId(
+	// FindByUserIdWithFilter は uid 自身の記録の一覧を、絞り込みを掛けて返す
+	// (repository.RecordInterface.FindByUserIdWithFilter)。
+	FindByUserIdWithFilter(
 		ctx context.Context,
 		uid string,
+		filter *entity.RecordListFilter,
 		limit int,
 		offset int,
-		eventType string,
-	) ([]*entity.Record, error)
-
-	FindByUserIdOnCursor(
-		ctx context.Context,
-		uid string,
-		limit int,
 		cursorEventDate time.Time,
 		cursorCreatedAt time.Time,
-		eventType string,
 	) ([]*entity.Record, error)
 
 	FindByOfficialEventId(
@@ -99,27 +95,8 @@ type RecordInterface interface {
 		offset int,
 	) ([]*entity.Record, error)
 
-	// FindByDeckId / FindByDeckIdOnCursor / FindByDeckCodeId は uid 自身の記録に限って返す
-	// (他人のデッキIDを指定しても、その人の記録は返らない)。
-	FindByDeckId(
-		ctx context.Context,
-		uid string,
-		deckId string,
-		limit int,
-		offset int,
-		eventType string,
-	) ([]*entity.Record, error)
-
-	FindByDeckIdOnCursor(
-		ctx context.Context,
-		uid string,
-		deckId string,
-		limit int,
-		cursorEventDate time.Time,
-		cursorCreatedAt time.Time,
-		eventType string,
-	) ([]*entity.Record, error)
-
+	// FindByDeckCodeId は uid 自身の記録に限って返す
+	// (他人のデッキコードIDを指定しても、その人の記録は返らない)。
 	FindByDeckCodeId(
 		ctx context.Context,
 		uid string,
@@ -165,6 +142,10 @@ type Record struct {
 	// transactionManager は記録本体(records)とタグの付与(record_tags)を
 	// 1つのトランザクションにまとめるために使う。
 	transactionManager repository.TransactionManager
+	// environmentRepo / officialEventEnvironmentRepo は、一覧を対戦環境で絞るときに
+	// 環境の範囲(統計と同じ buildStatPeriod)を解決するために使う。
+	environmentRepo              repository.EnvironmentInterface
+	officialEventEnvironmentRepo repository.OfficialEventEnvironmentInterface
 }
 
 func NewRecord(
@@ -179,19 +160,23 @@ func NewRecord(
 	tonamelEventRepo repository.TonamelEventInterface,
 	tonamelEventStore repository.TonamelEventStoreInterface,
 	transactionManager repository.TransactionManager,
+	environmentRepo repository.EnvironmentInterface,
+	officialEventEnvironmentRepo repository.OfficialEventEnvironmentInterface,
 ) RecordInterface {
 	return &Record{
-		logger:                    logger,
-		repository:                repository,
-		deckRepository:            deckRepository,
-		deckCodeRepository:        deckCodeRepository,
-		unofficialEventRepository: unofficialEventRepository,
-		tag:                       tag,
-		badgeEvaluation:           badgeEvaluation,
-		designationEvaluation:     designationEvaluation,
-		tonamelEventRepo:          tonamelEventRepo,
-		tonamelEventStore:         tonamelEventStore,
-		transactionManager:        transactionManager,
+		environmentRepo:              environmentRepo,
+		officialEventEnvironmentRepo: officialEventEnvironmentRepo,
+		logger:                       logger,
+		repository:                   repository,
+		deckRepository:               deckRepository,
+		deckCodeRepository:           deckCodeRepository,
+		unofficialEventRepository:    unofficialEventRepository,
+		tag:                          tag,
+		badgeEvaluation:              badgeEvaluation,
+		designationEvaluation:        designationEvaluation,
+		tonamelEventRepo:             tonamelEventRepo,
+		tonamelEventStore:            tonamelEventStore,
+		transactionManager:           transactionManager,
 	}
 }
 
@@ -235,14 +220,24 @@ func (u *Record) FindById(
 	return record, nil
 }
 
-func (u *Record) FindByUserId(
+func (u *Record) FindByUserIdWithFilter(
 	ctx context.Context,
 	uid string,
+	filter *entity.RecordListFilter,
 	limit int,
 	offset int,
-	eventType string,
+	cursorEventDate time.Time,
+	cursorCreatedAt time.Time,
 ) ([]*entity.Record, error) {
-	records, err := u.repository.FindByUserId(ctx, uid, limit, offset, eventType)
+	if filter != nil && filter.EnvironmentId != "" {
+		resolved, err := u.resolveRecordListEnvironment(ctx, filter)
+		if err != nil {
+			return nil, err
+		}
+		filter = resolved
+	}
+
+	records, err := u.repository.FindByUserIdWithFilter(ctx, uid, filter, limit, offset, cursorEventDate, cursorCreatedAt)
 
 	if err != nil {
 		logError(ctx, err)
@@ -252,22 +247,37 @@ func (u *Record) FindByUserId(
 	return records, nil
 }
 
-func (u *Record) FindByUserIdOnCursor(
+/*
+ * resolveRecordListEnvironment は、一覧の絞り込みの対戦環境を、環境別の成績と同じ範囲に解決する
+ * (buildStatPeriod: いまの環境は終了日で区切らない・開催日と環境がずれる公式イベントの例外を効かせる)。
+ * 呼び出し元の filter は書き換えず、範囲を詰めた写しを返す。
+ * 知らない環境なら apperror.ErrEnvironmentNotFound を返す。
+ */
+func (u *Record) resolveRecordListEnvironment(
 	ctx context.Context,
-	uid string,
-	limit int,
-	cursorEventDate time.Time,
-	cursorCreatedAt time.Time,
-	eventType string,
-) ([]*entity.Record, error) {
-	records, err := u.repository.FindByUserIdOnCursor(ctx, uid, limit, cursorEventDate, cursorCreatedAt, eventType)
-
+	filter *entity.RecordListFilter,
+) (*entity.RecordListFilter, error) {
+	period, err := buildStatPeriod(ctx, u.environmentRepo, u.officialEventEnvironmentRepo, filter.EnvironmentId, time.Time{}, time.Time{})
 	if err != nil {
-		logError(ctx, err)
+		if errors.Is(err, apperror.ErrRecordNotFound) {
+			return nil, apperror.ErrEnvironmentNotFound
+		}
 		return nil, err
 	}
 
-	return records, nil
+	// period.From / To は環境の暦日の 0 時(time.Local)。日付だけを渡す
+	envPeriod := &entity.RecordListEnvironmentPeriod{
+		From:                    period.From.Format(time.DateOnly),
+		IncludeOfficialEventIds: period.IncludeOfficialEventIds,
+		ExcludeOfficialEventIds: period.ExcludeOfficialEventIds,
+	}
+	if !period.To.IsZero() {
+		envPeriod.To = period.To.Format(time.DateOnly)
+	}
+
+	resolved := *filter
+	resolved.EnvironmentPeriod = envPeriod
+	return &resolved, nil
 }
 
 func (u *Record) FindByOfficialEventId(
@@ -293,43 +303,6 @@ func (u *Record) FindByTonamelEventId(
 	offset int,
 ) ([]*entity.Record, error) {
 	records, err := u.repository.FindByTonamelEventId(ctx, tonamelEventId, limit, offset)
-
-	if err != nil {
-		logError(ctx, err)
-		return nil, err
-	}
-
-	return records, nil
-}
-
-func (u *Record) FindByDeckId(
-	ctx context.Context,
-	uid string,
-	deckId string,
-	limit int,
-	offset int,
-	eventType string,
-) ([]*entity.Record, error) {
-	records, err := u.repository.FindByDeckId(ctx, uid, deckId, limit, offset, eventType)
-
-	if err != nil {
-		logError(ctx, err)
-		return nil, err
-	}
-
-	return records, nil
-}
-
-func (u *Record) FindByDeckIdOnCursor(
-	ctx context.Context,
-	uid string,
-	deckId string,
-	limit int,
-	cursorEventDate time.Time,
-	cursorCreatedAt time.Time,
-	eventType string,
-) ([]*entity.Record, error) {
-	records, err := u.repository.FindByDeckIdOnCursor(ctx, uid, deckId, limit, cursorEventDate, cursorCreatedAt, eventType)
 
 	if err != nil {
 		logError(ctx, err)

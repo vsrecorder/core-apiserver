@@ -261,6 +261,8 @@ func newRecordUsecaseForTest(
 		&stubTonamelEventFetcher{},
 		&stubTonamelEventStore{},
 		stubTransactionManager{},
+		nil,
+		nil,
 	)
 }
 
@@ -441,7 +443,7 @@ func TestRecordUsecase_Create_PersistsTonamelEvent(t *testing.T) {
 		}}
 		store := &stubTonamelEventStore{} // 事前に保存済みのものは無い
 
-		usecase := NewRecord(testLogger(), mockRepository, stubDeckRepository{}, stubDeckCodeRepository{}, stubOwnedUnofficialEventRepository{}, stubTagRepository{}, stubBadgeEvaluation{}, stubDesignationEvaluation{}, fetcher, store, stubTransactionManager{})
+		usecase := NewRecord(testLogger(), mockRepository, stubDeckRepository{}, stubDeckCodeRepository{}, stubOwnedUnofficialEventRepository{}, stubTagRepository{}, stubBadgeEvaluation{}, stubDesignationEvaluation{}, fetcher, store, stubTransactionManager{}, nil, nil)
 
 		param := NewRecordParam(0, "61ozP", "", "", "user-1", "", "", testRecordEventDate, false, false, entity.RegulationIdStandard, "", "")
 		mockRepository.EXPECT().Save(context.Background(), gomock.Any()).Return(nil)
@@ -461,7 +463,7 @@ func TestRecordUsecase_Create_PersistsTonamelEvent(t *testing.T) {
 			"61ozP": {ID: "61ozP"}, // 既に保存済み
 		}}
 
-		usecase := NewRecord(testLogger(), mockRepository, stubDeckRepository{}, stubDeckCodeRepository{}, stubOwnedUnofficialEventRepository{}, stubTagRepository{}, stubBadgeEvaluation{}, stubDesignationEvaluation{}, fetcher, store, stubTransactionManager{})
+		usecase := NewRecord(testLogger(), mockRepository, stubDeckRepository{}, stubDeckCodeRepository{}, stubOwnedUnofficialEventRepository{}, stubTagRepository{}, stubBadgeEvaluation{}, stubDesignationEvaluation{}, fetcher, store, stubTransactionManager{}, nil, nil)
 
 		param := NewRecordParam(0, "61ozP", "", "", "user-1", "", "", testRecordEventDate, false, false, entity.RegulationIdStandard, "", "")
 		mockRepository.EXPECT().Save(context.Background(), gomock.Any()).Return(nil)
@@ -477,7 +479,7 @@ func TestRecordUsecase_Create_PersistsTonamelEvent(t *testing.T) {
 		fetcher := &stubTonamelEventFetcher{}
 		store := &stubTonamelEventStore{}
 
-		usecase := NewRecord(testLogger(), mockRepository, stubDeckRepository{}, stubDeckCodeRepository{}, stubOwnedUnofficialEventRepository{}, stubTagRepository{}, stubBadgeEvaluation{}, stubDesignationEvaluation{}, fetcher, store, stubTransactionManager{})
+		usecase := NewRecord(testLogger(), mockRepository, stubDeckRepository{}, stubDeckCodeRepository{}, stubOwnedUnofficialEventRepository{}, stubTagRepository{}, stubBadgeEvaluation{}, stubDesignationEvaluation{}, fetcher, store, stubTransactionManager{}, nil, nil)
 
 		param := NewRecordParam(1, "", "", "", "user-1", "", "", testRecordEventDate, false, false, entity.RegulationIdStandard, "", "")
 		mockRepository.EXPECT().Save(context.Background(), gomock.Any()).Return(nil)
@@ -494,7 +496,7 @@ func TestRecordUsecase_Create_PersistsTonamelEvent(t *testing.T) {
 		fetcher := &stubTonamelEventFetcher{err: errors.New("")} // tonamel.com取得に失敗
 		store := &stubTonamelEventStore{}
 
-		usecase := NewRecord(testLogger(), mockRepository, stubDeckRepository{}, stubDeckCodeRepository{}, stubOwnedUnofficialEventRepository{}, stubTagRepository{}, stubBadgeEvaluation{}, stubDesignationEvaluation{}, fetcher, store, stubTransactionManager{})
+		usecase := NewRecord(testLogger(), mockRepository, stubDeckRepository{}, stubDeckCodeRepository{}, stubOwnedUnofficialEventRepository{}, stubTagRepository{}, stubBadgeEvaluation{}, stubDesignationEvaluation{}, fetcher, store, stubTransactionManager{}, nil, nil)
 
 		param := NewRecordParam(0, "61ozP", "", "", "user-1", "", "", testRecordEventDate, false, false, entity.RegulationIdStandard, "", "")
 		mockRepository.EXPECT().Save(context.Background(), gomock.Any()).Return(nil)
@@ -517,16 +519,13 @@ func TestRecordUsecase(t *testing.T) {
 		mockRepository *mock_repository.MockRecordInterface,
 		usecase RecordInterface,
 	){
-		"FindById":              test_RecordUsecase_FindById,
-		"FindByUserId":          test_RecordUsecase_FindByUserId,
-		"FindByUserIdOnCursor":  test_RecordUsecase_FindByUserIdOnCursor,
-		"FindByOfficialEventId": test_RecordUsecase_FindByOfficialEventId,
-		"FindByTonamelEventId":  test_RecordUsecase_FindByTonamelEventId,
-		"FindByDeckId":          test_RecordUsecase_FindByDeckId,
-		"FindByDeckIdOnCursor":  test_RecordUsecase_FindByDeckIdOnCursor,
-		"Create":                test_RecordUsecase_Create,
-		"Update":                test_RecordUsecase_Update,
-		"Delete":                test_RecordUsecase_Delete,
+		"FindById":               test_RecordUsecase_FindById,
+		"FindByUserIdWithFilter": test_RecordUsecase_FindByUserIdWithFilter,
+		"FindByOfficialEventId":  test_RecordUsecase_FindByOfficialEventId,
+		"FindByTonamelEventId":   test_RecordUsecase_FindByTonamelEventId,
+		"Create":                 test_RecordUsecase_Create,
+		"Update":                 test_RecordUsecase_Update,
+		"Delete":                 test_RecordUsecase_Delete,
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			fn(t, mockRepository, usecase)
@@ -564,28 +563,28 @@ func test_RecordUsecase_FindById(t *testing.T, mockRepository *mock_repository.M
 	})
 }
 
-func test_RecordUsecase_FindByUserId(t *testing.T, mockRepository *mock_repository.MockRecordInterface, usecase RecordInterface) {
-	t.Run("正常系_指定ユーザの記録一覧を返す", func(t *testing.T) {
+func test_RecordUsecase_FindByUserIdWithFilter(t *testing.T, mockRepository *mock_repository.MockRecordInterface, usecase RecordInterface) {
+	uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+	limit := 10
+	offset := 0
+	filter := &entity.RecordListFilter{
+		DeckId:   "01HD7Y3K8D6FDHMHTZ2GT41TN2",
+		From:     "2026-11-01",
+		Keywords: []string{"サーナイト"},
+	}
+
+	t.Run("正常系_絞り込みとカーソルをそのままリポジトリへ渡して記録一覧を返す", func(t *testing.T) {
 		id, err := generateId()
 		require.NoError(t, err)
 
-		uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
-		limit := 10
-		offset := 0
-		eventType := ""
+		cursorEventDate := time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)
+		cursorCreatedAt := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC)
 
-		record := &entity.Record{
-			ID:     id,
-			UserId: uid,
-		}
+		records := []*entity.Record{{ID: id, UserId: uid}}
 
-		records := []*entity.Record{
-			record,
-		}
+		mockRepository.EXPECT().FindByUserIdWithFilter(context.Background(), uid, filter, limit, offset, cursorEventDate, cursorCreatedAt).Return(records, nil)
 
-		mockRepository.EXPECT().FindByUserId(context.Background(), uid, limit, offset, eventType).Return(records, nil)
-
-		ret, err := usecase.FindByUserId(context.Background(), uid, limit, offset, eventType)
+		ret, err := usecase.FindByUserIdWithFilter(context.Background(), uid, filter, limit, offset, cursorEventDate, cursorCreatedAt)
 
 		require.NoError(t, err)
 		require.Equal(t, id, ret[0].ID)
@@ -593,92 +592,18 @@ func test_RecordUsecase_FindByUserId(t *testing.T, mockRepository *mock_reposito
 	})
 
 	t.Run("正常系_該当なしの場合は空スライスを返す", func(t *testing.T) {
-		uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
-		limit := 10
-		offset := 0
-		eventType := ""
+		mockRepository.EXPECT().FindByUserIdWithFilter(context.Background(), uid, filter, limit, offset, time.Time{}, time.Time{}).Return([]*entity.Record{}, nil)
 
-		records := []*entity.Record{}
-
-		mockRepository.EXPECT().FindByUserId(context.Background(), uid, limit, offset, eventType).Return(records, nil)
-
-		ret, err := usecase.FindByUserId(context.Background(), uid, limit, offset, eventType)
+		ret, err := usecase.FindByUserIdWithFilter(context.Background(), uid, filter, limit, offset, time.Time{}, time.Time{})
 
 		require.NoError(t, err)
-		require.Equal(t, len(records), len(ret))
-	})
-
-	t.Run("異常系_リポジトリのエラーをそのまま返す", func(t *testing.T) {
-		uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
-		limit := 10
-		offset := 0
-		eventType := ""
-
-		mockRepository.EXPECT().FindByUserId(context.Background(), uid, limit, offset, eventType).Return(nil, errors.New(""))
-
-		ret, err := usecase.FindByUserId(context.Background(), uid, limit, offset, eventType)
-
-		require.Error(t, err)
 		require.Empty(t, ret)
 	})
-}
-
-func test_RecordUsecase_FindByUserIdOnCursor(t *testing.T, mockRepository *mock_repository.MockRecordInterface, usecase RecordInterface) {
-	t.Run("正常系_指定ユーザのカーソル以降の記録一覧を返す", func(t *testing.T) {
-		id, err := generateId()
-		require.NoError(t, err)
-
-		uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
-		limit := 10
-		cursorEventDate := time.Now().Local()
-		cursorCreatedAt := time.Now().Local()
-		eventType := ""
-
-		record := &entity.Record{
-			ID:     id,
-			UserId: uid,
-		}
-
-		records := []*entity.Record{
-			record,
-		}
-
-		mockRepository.EXPECT().FindByUserIdOnCursor(context.Background(), uid, limit, cursorEventDate, cursorCreatedAt, eventType).Return(records, nil)
-
-		ret, err := usecase.FindByUserIdOnCursor(context.Background(), uid, limit, cursorEventDate, cursorCreatedAt, eventType)
-
-		require.NoError(t, err)
-		require.Equal(t, id, ret[0].ID)
-		require.Equal(t, uid, ret[0].UserId)
-	})
-
-	t.Run("正常系_該当なしの場合は空スライスを返す", func(t *testing.T) {
-		uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
-		limit := 10
-		cursorEventDate := time.Now().Local()
-		cursorCreatedAt := time.Now().Local()
-		eventType := ""
-
-		records := []*entity.Record{}
-
-		mockRepository.EXPECT().FindByUserIdOnCursor(context.Background(), uid, limit, cursorEventDate, cursorCreatedAt, eventType).Return(records, nil)
-
-		ret, err := usecase.FindByUserIdOnCursor(context.Background(), uid, limit, cursorEventDate, cursorCreatedAt, eventType)
-
-		require.NoError(t, err)
-		require.Equal(t, len(records), len(ret))
-	})
 
 	t.Run("異常系_リポジトリのエラーをそのまま返す", func(t *testing.T) {
-		uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
-		limit := 10
-		cursorEventDate := time.Now().Local()
-		cursorCreatedAt := time.Now().Local()
-		eventType := ""
+		mockRepository.EXPECT().FindByUserIdWithFilter(context.Background(), uid, filter, limit, offset, time.Time{}, time.Time{}).Return(nil, errors.New(""))
 
-		mockRepository.EXPECT().FindByUserIdOnCursor(context.Background(), uid, limit, cursorEventDate, cursorCreatedAt, eventType).Return(nil, errors.New(""))
-
-		ret, err := usecase.FindByUserIdOnCursor(context.Background(), uid, limit, cursorEventDate, cursorCreatedAt, eventType)
+		ret, err := usecase.FindByUserIdWithFilter(context.Background(), uid, filter, limit, offset, time.Time{}, time.Time{})
 
 		require.Error(t, err)
 		require.Empty(t, ret)
@@ -761,106 +686,6 @@ func test_RecordUsecase_FindByTonamelEventId(t *testing.T, mockRepository *mock_
 		mockRepository.EXPECT().FindByTonamelEventId(context.Background(), tonamelEventId, limit, offset).Return(nil, errors.New(""))
 
 		ret, err := usecase.FindByTonamelEventId(context.Background(), tonamelEventId, limit, offset)
-
-		require.Error(t, err)
-		require.Empty(t, ret)
-	})
-}
-
-func test_RecordUsecase_FindByDeckId(t *testing.T, mockRepository *mock_repository.MockRecordInterface, usecase RecordInterface) {
-	uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
-
-	t.Run("正常系_指定デッキの記録一覧を返す", func(t *testing.T) {
-		id, err := generateId()
-		require.NoError(t, err)
-
-		deckId, err := generateId()
-		require.NoError(t, err)
-
-		limit := 10
-		offset := 0
-		eventType := ""
-
-		record := &entity.Record{
-			ID:     id,
-			DeckId: deckId,
-		}
-
-		records := []*entity.Record{
-			record,
-		}
-
-		mockRepository.EXPECT().FindByDeckId(context.Background(), uid, deckId, limit, offset, eventType).Return(records, nil)
-
-		ret, err := usecase.FindByDeckId(context.Background(), uid, deckId, limit, offset, eventType)
-
-		require.NoError(t, err)
-		require.Equal(t, id, ret[0].ID)
-		require.Equal(t, deckId, ret[0].DeckId)
-	})
-
-	t.Run("異常系_リポジトリのエラーをそのまま返す", func(t *testing.T) {
-		deckId, err := generateId()
-		require.NoError(t, err)
-
-		limit := 10
-		offset := 0
-		eventType := ""
-
-		mockRepository.EXPECT().FindByDeckId(context.Background(), uid, deckId, limit, offset, eventType).Return(nil, errors.New(""))
-
-		ret, err := usecase.FindByDeckId(context.Background(), uid, deckId, limit, offset, eventType)
-
-		require.Error(t, err)
-		require.Empty(t, ret)
-	})
-}
-
-func test_RecordUsecase_FindByDeckIdOnCursor(t *testing.T, mockRepository *mock_repository.MockRecordInterface, usecase RecordInterface) {
-	uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
-
-	t.Run("正常系_指定デッキのカーソル以降の記録一覧を返す", func(t *testing.T) {
-		id, err := generateId()
-		require.NoError(t, err)
-
-		deckId, err := generateId()
-		require.NoError(t, err)
-
-		limit := 10
-		cursorEventDate := time.Now().Local()
-		cursorCreatedAt := time.Now().Local()
-		eventType := ""
-
-		record := &entity.Record{
-			ID:     id,
-			DeckId: deckId,
-		}
-
-		records := []*entity.Record{
-			record,
-		}
-
-		mockRepository.EXPECT().FindByDeckIdOnCursor(context.Background(), uid, deckId, limit, cursorEventDate, cursorCreatedAt, eventType).Return(records, nil)
-
-		ret, err := usecase.FindByDeckIdOnCursor(context.Background(), uid, deckId, limit, cursorEventDate, cursorCreatedAt, eventType)
-
-		require.NoError(t, err)
-		require.Equal(t, id, ret[0].ID)
-		require.Equal(t, deckId, ret[0].DeckId)
-	})
-
-	t.Run("異常系_リポジトリのエラーをそのまま返す", func(t *testing.T) {
-		deckId, err := generateId()
-		require.NoError(t, err)
-
-		limit := 10
-		cursorEventDate := time.Now().Local()
-		cursorCreatedAt := time.Now().Local()
-		eventType := ""
-
-		mockRepository.EXPECT().FindByDeckIdOnCursor(context.Background(), uid, deckId, limit, cursorEventDate, cursorCreatedAt, eventType).Return(nil, errors.New(""))
-
-		ret, err := usecase.FindByDeckIdOnCursor(context.Background(), uid, deckId, limit, cursorEventDate, cursorCreatedAt, eventType)
 
 		require.Error(t, err)
 		require.Empty(t, ret)

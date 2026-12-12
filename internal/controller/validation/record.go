@@ -2,7 +2,9 @@ package validation
 
 import (
 	"errors"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -74,7 +76,7 @@ const recordListEnvironmentIdMaxLength = 8
  *
  *   - from_date / to_date: 対戦した日の範囲(YYYY-MM-DD、両端を含む)。from_date が to_date より後なら 400
  *   - keyword: 空白区切りの語(すべてを含む記録)。長すぎる・語が多すぎるなら 400
- *   - tag_id: 記録に付いているタグ
+ *   - tag_id: 記録に付いているタグ。カンマ区切りで最大 10 個(順位のタグどうしは「いずれか」、ほかは「すべて」)
  *   - official_type_id: 公式イベントの種別(official_events.type_id)。知らない種別なら 400
  *
  * 種類(event_type)は知らない値を「絞り込まない」に丸めているが、こちらは 400 にする。
@@ -116,11 +118,20 @@ func parseRecordListFilter(ctx *gin.Context) (*entity.RecordListFilter, error) {
 	}
 	filter.Keywords = keywords
 
-	if tagId := helper.GetQueryTagId(ctx); tagId != "" {
-		if len(tagId) > recordListTagIdMaxLength || !entity.IsSafeQueryText(tagId) {
-			return nil, errors.New("invalid tag_id")
+	// タグはカンマ区切りで複数(ULID はカンマを含まない)。空の要素と重複は除く
+	if raw := helper.GetQueryTagId(ctx); raw != "" {
+		for _, tagId := range strings.Split(raw, ",") {
+			if tagId == "" || slices.Contains(filter.TagIds, tagId) {
+				continue
+			}
+			if len(tagId) > recordListTagIdMaxLength || !entity.IsSafeQueryText(tagId) {
+				return nil, errors.New("invalid tag_id")
+			}
+			filter.TagIds = append(filter.TagIds, tagId)
 		}
-		filter.TagId = tagId
+		if len(filter.TagIds) > entity.RecordListTagMaxCount {
+			return nil, errors.New("too many tag_id")
+		}
 	}
 
 	if environmentId := helper.GetQueryEnvironmentId(ctx); environmentId != "" {

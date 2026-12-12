@@ -238,6 +238,7 @@ func (i *DeckCodePost) assemble(ctx context.Context, rows []*deckCodePostRow) ([
 
 // findRecentLikersByPostIds は各投稿の直近のいいねした人(最大 deckCodePostRecentLikerLimit 人)を
 // 1クエリで引く。投稿ごとの上限は窓関数で切る。
+// 並びは窓関数の順(新しい順、同じ時刻ならユーザ ID 順)で、いいね一覧(FindLikers)と揃える。
 func (i *DeckCodePost) findRecentLikersByPostIds(ctx context.Context, postIds []string) (map[string][]*entity.User, error) {
 	if len(postIds) == 0 {
 		return map[string][]*entity.User{}, nil
@@ -260,7 +261,7 @@ func (i *DeckCodePost) findRecentLikersByPostIds(ctx context.Context, postIds []
 		) l
 		JOIN users ON users.id = l.user_id AND users.deleted_at IS NULL
 		WHERE l.rn <= ?
-		ORDER BY l.post_id, l.created_at DESC
+		ORDER BY l.post_id, l.rn
 	`, postIds, deckCodePostRecentLikerLimit).Scan(&rows); tx.Error != nil {
 		return nil, tx.Error
 	}
@@ -602,7 +603,10 @@ func (i *DeckCodePost) FindLikers(
 		`).
 		Joins("JOIN users ON users.id = deck_code_post_likes.user_id AND users.deleted_at IS NULL").
 		Where("deck_code_post_likes.post_id = ?", postId).
+		// 同じ時刻のいいねでもページ送りで重複・抜けが出ないよう、ユーザ ID で順を決める
+		// (直近のいいねした人 findRecentLikersByPostIds と同じ並び)
 		Order("deck_code_post_likes.created_at DESC").
+		Order("deck_code_post_likes.user_id").
 		Limit(limit).
 		Offset(offset).
 		Scan(&rows); tx.Error != nil {

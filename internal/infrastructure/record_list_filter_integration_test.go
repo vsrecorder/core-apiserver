@@ -43,6 +43,13 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 		('ue-f1', now(), now(), ?, '身内の大会', '2026-12-06')`, uid)
 
 	exec(`INSERT INTO tags (id, created_at, updated_at, user_id, name) VALUES ('tag-f1', now(), now(), ?, '優勝')`, uid)
+	// 大会順位のプリセット(全員共通、user_id は空)と、自分のタグ
+	exec(`INSERT INTO tags (id, created_at, updated_at, user_id, name, preset_flg, preset_category) VALUES
+		('tag-p-win',  now(), now(), '', '優勝',   true, 'placement'),
+		('tag-p-2nd',  now(), now(), '', '準優勝', true, 'placement'),
+		('tag-p-top4', now(), now(), '', 'ベスト4', true, 'placement'),
+		('tag-u-bomb', now(), now(), ?,  'ボムあり', false, ''),
+		('tag-u-mega', now(), now(), ?,  'メガユキメノコ型', false, '')`, uid, uid)
 
 	// created_at はずらしておき、同じ日の並び(作成日時の新しい順)を決まったものにする
 	exec(`INSERT INTO records (id, created_at, updated_at, deleted_at, user_id, event_date, official_event_id, tonamel_event_id, unofficial_event_id, deck_id) VALUES
@@ -56,6 +63,13 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 		uid, uid, uid, uid, uid, uid, other)
 
 	exec(`INSERT INTO record_tags (record_id, tag_id, position) VALUES ('rec-f1', 'tag-f1', 1)`)
+	// rec-f2: 優勝・ボムあり・メガユキメノコ型、rec-f3: 準優勝・ボムあり、rec-f4: メガユキメノコ型だけ。
+	// 他人の記録にも同じタグを付け、混ざらないことを見る
+	exec(`INSERT INTO record_tags (record_id, tag_id, position) VALUES
+		('rec-f2', 'tag-p-win', 1), ('rec-f2', 'tag-u-bomb', 2), ('rec-f2', 'tag-u-mega', 3),
+		('rec-f3', 'tag-p-2nd', 1), ('rec-f3', 'tag-u-bomb', 2),
+		('rec-f4', 'tag-u-mega', 1),
+		('rec-f-oth', 'tag-p-win', 1), ('rec-f-oth', 'tag-u-bomb', 2)`)
 
 	exec(`INSERT INTO matches (id, created_at, updated_at, deleted_at, record_id, user_id, bo3_flg, qualifying_round_flg, final_tournament_flg,
 	                           victory_flg, opponents_deck_info, memo) VALUES
@@ -96,9 +110,31 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 		require.Equal(t, []string{"rec-f1", "rec-f5"}, ids(&entity.RecordListFilter{DeckId: "deck-a"}))
 		require.Equal(t, []string{"rec-f4"}, ids(&entity.RecordListFilter{EventType: "unofficial"}))
 		require.Equal(t, []string{"rec-f2", "rec-f1"}, ids(&entity.RecordListFilter{EventType: "official"}))
-		require.Equal(t, []string{"rec-f1"}, ids(&entity.RecordListFilter{TagId: "tag-f1"}))
+		require.Equal(t, []string{"rec-f1"}, ids(&entity.RecordListFilter{TagIds: []string{"tag-f1"}}))
 		require.Equal(t, []string{"rec-f2"}, ids(&entity.RecordListFilter{OfficialEventTypeId: 1}))
 		require.Equal(t, []string{"rec-f1"}, ids(&entity.RecordListFilter{OfficialEventTypeId: 4}))
+	})
+
+	t.Run("正常系_複数のタグは順位どうしはいずれか_それ以外はすべてに当たる", func(t *testing.T) {
+		for _, tt := range []struct {
+			tags []string
+			want []string
+		}{
+			// 順位どうしは「いずれか」
+			{[]string{"tag-p-win", "tag-p-2nd"}, []string{"rec-f3", "rec-f2"}},
+			{[]string{"tag-p-win", "tag-p-top4"}, []string{"rec-f2"}},
+			// 順位以外は「すべて」
+			{[]string{"tag-u-bomb", "tag-u-mega"}, []string{"rec-f2"}},
+			{[]string{"tag-u-mega"}, []string{"rec-f4", "rec-f2"}},
+			// 両方を混ぜると「順位のいずれか」かつ「ほかのすべて」
+			{[]string{"tag-p-win", "tag-p-2nd", "tag-u-bomb"}, []string{"rec-f3", "rec-f2"}},
+			{[]string{"tag-p-win", "tag-p-2nd", "tag-u-mega"}, []string{"rec-f2"}},
+			// 表に無い ID は「すべて」の側に入り、条件が消えて全件にはならない
+			{[]string{"tag-p-win", "tag-unknown"}, []string{}},
+			{[]string{"tag-u-bomb", "tag-unknown"}, []string{}},
+		} {
+			require.Equal(t, tt.want, ids(&entity.RecordListFilter{TagIds: tt.tags}), tt.tags)
+		}
 	})
 
 	t.Run("正常系_キーワードはイベント名_店舗名_会場_対戦とゲームのメモ_相手デッキに当たる", func(t *testing.T) {

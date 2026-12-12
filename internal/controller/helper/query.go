@@ -133,7 +133,7 @@ func GetQueryRecordIds(ctx *gin.Context) string {
 	return ctx.Query("record_ids")
 }
 
-// GetQueryTagId は GET /records の絞り込み(記録に付いているタグ)。
+// GetQueryTagId は GET /records の絞り込み(記録に付いているタグ。カンマ区切りで複数)。
 func GetQueryTagId(ctx *gin.Context) string {
 	return ctx.Query("tag_id")
 }

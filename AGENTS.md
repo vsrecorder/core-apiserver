@@ -108,6 +108,8 @@ authentication → authorization → validation → ハンドラ
   `environment_id` は日付に置き換えず、usecase が環境別の成績と同じ `buildStatPeriod` で範囲に解決して
   渡す（いまの環境は終了日で区切らない・`official_event_environments` の例外）。呼び出し側で環境を
   暦日に直すと、レポートの数字と一覧の件数が食い違う。
+  `tag_id` はカンマ区切りで最大 10 個。大会順位のプリセット（`preset_category = 'placement'`）どうしは
+  「いずれか」、それ以外は「すべて」が付いた記録に当たる（順位は記録に1つなので、「すべて」だと必ず0件になる）。
 
 ### エラーの扱い
 

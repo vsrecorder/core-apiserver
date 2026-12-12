@@ -145,7 +145,7 @@ func test_RecordInfrastructure_FindByUserIdWithFilter(t *testing.T) {
 		filter := &entity.RecordListFilter{
 			From:                "2026-11-01",
 			To:                  "2026-11-30",
-			TagId:               "01JTAG00000000000000000000",
+			TagIds:              []string{"01JTAG00000000000000000000"},
 			OfficialEventTypeId: 1,
 			Keywords:            []string{"さーないと%", "幕張"},
 		}

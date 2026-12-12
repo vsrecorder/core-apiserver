@@ -391,8 +391,9 @@ func test_RecordController_GetByUserId(t *testing.T) {
 			From:      "2026-11-01",
 			To:        "2026-11-30",
 			// 全角の空白でも区切り、重複は除く
-			Keywords:            []string{"サーナイト", "幕張"},
-			TagId:               "01JTAG00000000000000000000",
+			Keywords: []string{"サーナイト", "幕張"},
+			// カンマ区切りで複数。空の要素と重複は除く
+			TagIds:              []string{"01JTAG00000000000000000000", "01JTAG00000000000000000001"},
 			OfficialEventTypeId: 1,
 			EnvironmentId:       "m6a",
 		}
@@ -405,7 +406,7 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		query.Set("from_date", "2026-11-01")
 		query.Set("to_date", "2026-11-30")
 		query.Set("keyword", " サーナイト　幕張 サーナイト ")
-		query.Set("tag_id", "01JTAG00000000000000000000")
+		query.Set("tag_id", "01JTAG00000000000000000000,,01JTAG00000000000000000001,01JTAG00000000000000000000")
 		query.Set("official_type_id", "1")
 		query.Set("environment_id", "m6a")
 
@@ -436,6 +437,8 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		{"異常系_キーワードにNULがあれば400を返す", url.Values{"keyword": {"a\x00b"}}},
 		{"異常系_キーワードが不正なUTF-8なら400を返す", url.Values{"keyword": {"\xff"}}},
 		{"異常系_タグのIDにNULがあれば400を返す", url.Values{"tag_id": {"01J\x00"}}},
+		{"異常系_複数のタグの1つが長すぎれば400を返す", url.Values{"tag_id": {"01JTAG00000000000000000000," + strings.Repeat("A", 27)}}},
+		{"異常系_タグが多すぎれば400を返す", url.Values{"tag_id": {"t1,t2,t3,t4,t5,t6,t7,t8,t9,t10,t11"}}},
 		{"異常系_デッキのIDにNULがあれば400を返す", url.Values{"deck_id": {"01J\x00"}}},
 		{"異常系_デッキのIDが不正なUTF-8なら400を返す", url.Values{"deck_id": {"\xff"}}},
 		{"異常系_対戦環境のIDが長すぎれば400を返す", url.Values{"environment_id": {"m6a456789"}}},

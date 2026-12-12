@@ -12,6 +12,9 @@ import (
  * 一覧は本人の記録だけを返す。どの条件を指定しても、利用者(uid)での絞り込みは外れない
  * (リポジトリの FindByUserIdWithFilter が必ず付ける)。
  */
+// RecordListTagMaxCount は一覧の絞り込みで指定できるタグの数の上限。
+const RecordListTagMaxCount = 10
+
 type RecordListFilter struct {
 	// EventType は記録が紐づくイベントの種類("official" / "tonamel" / "unofficial")。
 	EventType string
@@ -25,8 +28,11 @@ type RecordListFilter struct {
 	// 探す先はイベント名・店舗名・会場・記録のメモ・その記録の対戦のメモ・ゲームのメモ・相手デッキ。
 	// 大文字小文字と、ひらがな・カタカナの違いは区別しない。
 	Keywords []string
-	// TagId は記録に付いているタグ。
-	TagId string
+	// TagIds は記録に付いているタグ(最大 RecordListTagMaxCount 個)。
+	// 大会順位のプリセット(TagPresetCategoryPlacement)どうしは「いずれか」、それ以外のタグは
+	// 「すべて」が付いた記録に当たる。順位は1つの記録に1つしか付けないので、「すべて」にすると
+	// 2つ選んだだけで必ず0件になる(「優勝か準優勝」を探せない)ため。
+	TagIds []string
 	// OfficialEventTypeId は公式イベントの種別(official_events.type_id)。
 	// 指定すると公式イベントの記録だけになる。
 	OfficialEventTypeId uint

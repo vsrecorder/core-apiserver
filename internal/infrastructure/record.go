@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -159,6 +160,40 @@ func recordListEnvironmentCondition(period *entity.RecordListEnvironmentPeriod) 
 // recordListOrder は記録の一覧の並び。buildCursorCondition と対になっている。
 const recordListOrder = "event_date DESC NULLS LAST, created_at DESC"
 
+/*
+ * applyRecordListTagCondition は一覧のタグの条件を足す。
+ *
+ * 大会順位のプリセットどうしは「いずれか」(記録に付く順位は1つなので、「すべて」だと2つ選べば
+ * 必ず0件になる)、それ以外のタグ(自分のタグ・ACE SPEC など)は「すべて」が付いた記録に当たる。
+ * 順位か否かはタグの表で引く。表に無い ID は「すべて」の側に入れるので、記録に付いておらず0件になる
+ * (知らない ID で条件が消えて全件が返る、ということは起きない)。1つだけなら、どちらでも意味が同じなので引かない。
+ */
+func (i *Record) applyRecordListTagCondition(ctx context.Context, db *gorm.DB, tx *gorm.DB, tagIds []string) (*gorm.DB, error) {
+	const hasTag = "EXISTS (SELECT 1 FROM record_tags rt WHERE rt.record_id = records.id AND rt.tag_id = ?)"
+
+	if len(tagIds) == 1 {
+		return tx.Where(hasTag, tagIds[0]), nil
+	}
+
+	var placementIds []string
+	if err := db.WithContext(ctx).Table("tags").
+		Where("id IN ? AND preset_flg = true AND preset_category = ?", tagIds, entity.TagPresetCategoryPlacement).
+		Pluck("id", &placementIds).Error; err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	if len(placementIds) > 0 {
+		tx = tx.Where("EXISTS (SELECT 1 FROM record_tags rt WHERE rt.record_id = records.id AND rt.tag_id IN ?)", placementIds)
+	}
+	for _, tagId := range tagIds {
+		if !slices.Contains(placementIds, tagId) {
+			tx = tx.Where(hasTag, tagId)
+		}
+	}
+	return tx, nil
+}
+
 func (i *Record) FindByUserIdWithFilter(
 	ctx context.Context,
 	uid string,
@@ -212,8 +247,11 @@ func (i *Record) FindByUserIdWithFilter(
 		tx = tx.Where(cond, args...)
 	}
 
-	if filter.TagId != "" {
-		tx = tx.Where("EXISTS (SELECT 1 FROM record_tags rt WHERE rt.record_id = records.id AND rt.tag_id = ?)", filter.TagId)
+	if len(filter.TagIds) > 0 {
+		var err error
+		if tx, err = i.applyRecordListTagCondition(ctx, db, tx, filter.TagIds); err != nil {
+			return nil, err
+		}
 	}
 
 	if filter.OfficialEventTypeId != 0 {

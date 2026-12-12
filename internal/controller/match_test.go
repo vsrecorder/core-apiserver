@@ -429,6 +429,55 @@ func test_MatchController_Create(t *testing.T) {
 
 		require.Equal(t, http.StatusInternalServerError, w.Code)
 	})
+
+	t.Run("異常系_記録の対戦結果が上限に達していれば409を返す", func(t *testing.T) {
+		r := gin.Default()
+
+		uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+		secretKey, err := testutil.GenerateJWTSecret()
+		require.NoError(t, err)
+		t.Setenv("VSRECORDER_JWT_SECRET", secretKey)
+
+		c, _, _, mockUsecase := setup4TestMatchController(t, r)
+
+		recordId, _ := generateId()
+		deckId := ""
+
+		gameRequest := []*dto.GameRequest{
+			{
+				GoFirst:             false,
+				WinningFlg:          false,
+				YourPrizeCards:      0,
+				OpponentsPrizeCards: 0,
+				Memo:                "",
+			},
+		}
+
+		data := dto.MatchCreateRequest{
+			MatchRequest: dto.MatchRequest{
+				RecordId: recordId,
+				DeckId:   deckId,
+				Games:    gameRequest,
+			},
+		}
+
+		mockUsecase.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil, apperror.ErrTooManyMatches)
+
+		dataBytes, err := json.Marshal(data)
+		require.NoError(t, err)
+
+		w := httptest.NewRecorder()
+
+		req, err := http.NewRequest("POST", "/matches", strings.NewReader(string(dataBytes)))
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		// 利用者に「これ以上は足せない」と伝えられるよう、ほかの失敗(500)と分ける
+		require.Equal(t, http.StatusConflict, w.Code)
+		require.Contains(t, w.Body.String(), "too many matches")
+	})
 }
 
 func test_MatchController_Update(t *testing.T) {

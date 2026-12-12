@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
 	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 	"github.com/vsrecorder/core-apiserver/internal/mock/mock_repository"
 )
@@ -158,6 +159,8 @@ func TestMatchUsecase_Create_NotificationCreationOrder(t *testing.T) {
 		"", "", gameParams, nil,
 	)
 
+	mockRepository.EXPECT().LockAndCountByRecordId(context.Background(), gomock.Any()).Return(0, nil)
+
 	mockRepository.EXPECT().Create(context.Background(), gomock.Any()).Return(nil)
 	// OfficialEventId != 0 の記録として扱い、環境バッジ評価も呼ばれる経路を通す。
 	mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(&entity.Record{ID: recordId, UserId: userId, OfficialEventId: 1}, nil)
@@ -201,6 +204,8 @@ func TestMatchUsecase_Create_PassesOfficialEventIdToEnvironmentBadge(t *testing.
 		false, false, false, false, false, false, false, false, false,
 		"", "", []*GameParam{NewGameParam(true, false, 0, 0, "")}, nil,
 	)
+
+	mockRepository.EXPECT().LockAndCountByRecordId(context.Background(), gomock.Any()).Return(0, nil)
 
 	mockRepository.EXPECT().Create(context.Background(), gomock.Any()).Return(nil)
 	mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(
@@ -409,6 +414,8 @@ func TestMatchUsecase_Create_SucceedsEvenIfBadgeEvaluationFails(t *testing.T) {
 		nil,
 	)
 
+	mockRepository.EXPECT().LockAndCountByRecordId(context.Background(), gomock.Any()).Return(0, nil)
+
 	mockRepository.EXPECT().Create(context.Background(), gomock.Any()).Return(nil)
 	mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(&entity.Record{ID: recordId, UserId: userId}, nil).AnyTimes()
 
@@ -458,6 +465,8 @@ func test_MatchUsecase_Create(t *testing.T, mockRepository *mock_repository.Mock
 			gameParams,
 			pokemonSpriteParams,
 		)
+
+		mockRepository.EXPECT().LockAndCountByRecordId(context.Background(), gomock.Any()).Return(0, nil)
 
 		mockRepository.EXPECT().Create(context.Background(), gomock.Any()).Return(nil)
 		mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(&entity.Record{ID: recordId, UserId: userId}, nil)
@@ -539,6 +548,8 @@ func test_MatchUsecase_Create(t *testing.T, mockRepository *mock_repository.Mock
 			gameParams,
 			pokemonSpriteParams,
 		)
+
+		mockRepository.EXPECT().LockAndCountByRecordId(context.Background(), gomock.Any()).Return(0, nil)
 
 		mockRepository.EXPECT().Create(context.Background(), gomock.Any()).Return(nil)
 		mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(&entity.Record{ID: recordId, UserId: userId}, nil)
@@ -625,11 +636,165 @@ func test_MatchUsecase_Create(t *testing.T, mockRepository *mock_repository.Mock
 
 		// 作成時の所有者検証が親recordを引く(保存に失敗する前に通る)
 		mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(&entity.Record{ID: recordId, UserId: userId}, nil)
+		mockRepository.EXPECT().LockAndCountByRecordId(context.Background(), gomock.Any()).Return(0, nil)
 		mockRepository.EXPECT().Create(context.Background(), gomock.Any()).Return(errors.New(""))
 
 		ret, err := usecase.Create(context.Background(), matchParam)
 
 		require.Error(t, err)
+		require.Empty(t, ret)
+	})
+
+	t.Run("異常系_記録の対戦結果が上限に達していれば足さずにErrTooManyMatchesを返す", func(t *testing.T) {
+		recordId := "01JMPK4VF04QX714CG4PHYJ88K"
+		deckId := "01JMKRNBW5TVN902YAE8GYZ367"
+		userId := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+
+		var gameParams []*GameParam
+		gameParams = append(
+			gameParams,
+			NewGameParam(
+				true,
+				false,
+				0,
+				0,
+				"",
+			),
+		)
+
+		var pokemonSpriteParams []*PokemonSpriteParam
+
+		matchParam := NewMatchParam(
+			recordId,
+			deckId,
+			"",
+			userId,
+			"",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			false, // drawFlg
+			"",
+			"",
+			gameParams,
+			pokemonSpriteParams,
+		)
+
+		// 作成時の所有者検証が親recordを引く(保存に失敗する前に通る)
+		mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(&entity.Record{ID: recordId, UserId: userId}, nil)
+		mockRepository.EXPECT().LockAndCountByRecordId(context.Background(), recordId).Return(MaxMatchesPerRecord, nil)
+		// 上限に達しているので、保存(Create)は呼ばれない(呼ばれるとモックが失敗にする)
+
+		ret, err := usecase.Create(context.Background(), matchParam)
+
+		require.ErrorIs(t, err, apperror.ErrTooManyMatches)
+		require.Empty(t, ret)
+	})
+
+	t.Run("正常系_上限の1件手前までは足せる", func(t *testing.T) {
+		recordId := "01JMPK4VF04QX714CG4PHYJ88K"
+		deckId := "01JMKRNBW5TVN902YAE8GYZ367"
+		userId := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+
+		var gameParams []*GameParam
+		gameParams = append(
+			gameParams,
+			NewGameParam(
+				true,
+				false,
+				0,
+				0,
+				"",
+			),
+		)
+
+		var pokemonSpriteParams []*PokemonSpriteParam
+
+		matchParam := NewMatchParam(
+			recordId,
+			deckId,
+			"",
+			userId,
+			"",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			false, // drawFlg
+			"",
+			"",
+			gameParams,
+			pokemonSpriteParams,
+		)
+
+		// 作成時の所有者検証が親recordを引く(保存に失敗する前に通る)
+		mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(&entity.Record{ID: recordId, UserId: userId}, nil)
+		mockRepository.EXPECT().LockAndCountByRecordId(context.Background(), recordId).Return(MaxMatchesPerRecord-1, nil)
+		// 上限の判定を通ったことを、保存まで進むことで確かめる(保存の失敗は、そのあとの処理を省くため)
+		mockRepository.EXPECT().Create(context.Background(), gomock.Any()).Return(errors.New("stop here"))
+
+		ret, err := usecase.Create(context.Background(), matchParam)
+
+		require.ErrorContains(t, err, "stop here")
+		require.Empty(t, ret)
+	})
+
+	t.Run("異常系_件数の確認に失敗したら足さずにエラーを返す", func(t *testing.T) {
+		recordId := "01JMPK4VF04QX714CG4PHYJ88K"
+		deckId := "01JMKRNBW5TVN902YAE8GYZ367"
+		userId := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+
+		var gameParams []*GameParam
+		gameParams = append(
+			gameParams,
+			NewGameParam(
+				true,
+				false,
+				0,
+				0,
+				"",
+			),
+		)
+
+		var pokemonSpriteParams []*PokemonSpriteParam
+
+		matchParam := NewMatchParam(
+			recordId,
+			deckId,
+			"",
+			userId,
+			"",
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			false,
+			false, // drawFlg
+			"",
+			"",
+			gameParams,
+			pokemonSpriteParams,
+		)
+
+		// 作成時の所有者検証が親recordを引く(保存に失敗する前に通る)
+		mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(&entity.Record{ID: recordId, UserId: userId}, nil)
+		mockRepository.EXPECT().LockAndCountByRecordId(context.Background(), recordId).Return(0, errors.New("count failed"))
+
+		ret, err := usecase.Create(context.Background(), matchParam)
+
+		require.ErrorContains(t, err, "count failed")
 		require.Empty(t, ret)
 	})
 }

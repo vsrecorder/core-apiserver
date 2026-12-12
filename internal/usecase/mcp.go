@@ -45,10 +45,11 @@ const (
 
 	// McpDesignationDistributionAggregateTimeout は、称号の分布の集計1回にかけてよい時間の上限。
 	//
-	// 集計は、集計役になった呼び出しの要求の期限ではなく、この期限で止める。集計の結果は同じシーズンを
-	// 待っている呼び出し全員が受け取るので、集計役の要求がたまたま期限の近くで始まった(枠を待って
+	// 集計は、集計を始めた呼び出しの要求の期限ではなく、この期限で止める。集計の結果は同じシーズンを
+	// 待っている呼び出し全員が受け取るので、始めた要求がたまたま期限の近くで始まった(枠を待って
 	// いた)ときに、待っている全員が道連れで失敗しないようにするため。MCP の要求の期限
 	// (controller の mcpRequestTimeout)と同じ長さにしてある。
+	// 集計は別のゴルーチンで流れるので、始めた呼び出しも自分の要求の期限で戻る(枠を持ち続けない)。
 	McpDesignationDistributionAggregateTimeout = 15 * time.Second
 )
 
@@ -1094,30 +1095,54 @@ func (u *Mcp) GetDesignationDistribution(
 		}
 	}
 
-	if entry != nil {
-		u.designationDistributionMu.Unlock()
+	if entry == nil {
+		// 集計は別のゴルーチンで流し、始めた呼び出しも、ほかの呼び出しと同じように終わるのを待つ。
+		//
+		// 以前は始めた呼び出しが自分で集計していたので、枠(controller の同時実行の上限)を待ってから
+		// 始めると、待ち(最大 5 秒)+集計の期限(15 秒)のあいだ枠を持ち続けた。別にしておけば、
+		// どの呼び出しも自分の要求の期限で戻り、枠を持つ時間はほかのツールと同じ上限に収まる
+		// (集計そのものは続き、次の呼び出しが結果を使う)。
+		entry = &mcpDesignationDistributionEntry{ready: make(chan struct{})}
+		u.designationDistributions[season] = entry
 
-		select {
-		case <-entry.ready:
-			return entry.distribution, entry.err
-		case <-ctx.Done():
-			// ほかの呼び出しの集計を待っている間に、自分の期限が来た(集計は続いている)。
-			// ここで残さないと、集計が長引いたことがログのどこにも出ない
-			err := ctx.Err()
-			logError(ctx, err)
-
-			return nil, err
-		}
+		// 集計は、始めた要求の取り消し・期限から切り離して、専用の期限で流す
+		// (McpDesignationDistributionAggregateTimeout を参照。ログに付ける値は引き継ぐ)。
+		go u.runDesignationDistributionAggregation(context.WithoutCancel(ctx), season, entry)
 	}
-
-	entry = &mcpDesignationDistributionEntry{ready: make(chan struct{})}
-	u.designationDistributions[season] = entry
 	u.designationDistributionMu.Unlock()
+
+	select {
+	case <-entry.ready:
+		return entry.distribution, entry.err
+	case <-ctx.Done():
+		// 集計を待っている間に、自分の期限が来た(集計は続いている)。
+		// ここで残さないと、集計が長引いたことがログのどこにも出ない
+		err := ctx.Err()
+		logError(ctx, err)
+
+		return nil, err
+	}
+}
+
+// runDesignationDistributionAggregation は、season の称号の分布を集計して entry に入れ、
+// 待っている呼び出しを起こす。GetDesignationDistribution が別のゴルーチンで呼ぶ。
+func (u *Mcp) runDesignationDistributionAggregation(
+	ctx context.Context,
+	season string,
+	entry *mcpDesignationDistributionEntry,
+) {
+	ctx, cancel := context.WithTimeout(ctx, McpDesignationDistributionAggregateTimeout)
+	defer cancel()
 
 	// 集計の途中でパニックしても、待っている呼び出しを起こし、集計中のまま残さない
 	// (残ると、そのシーズンの分布がプロセスの再起動まで取れなくなる)。
+	// 要求のゴルーチンではないので、ここで受け止めないとプロセスごと落ちる。
 	entry.err = errMcpDesignationDistributionAborted
 	defer func() {
+		if recovered := recover(); recovered != nil {
+			logError(ctx, fmt.Errorf("designation distribution aggregation panicked: %v", recovered))
+		}
+
 		if entry.err != nil {
 			// 失敗(無いシーズン・DB のエラー)は持ち置かない。待っていた呼び出しには同じ失敗を返し、
 			// 次の呼び出しで集計し直す。無いシーズンの識別子で表が膨らむことも無い。
@@ -1131,16 +1156,9 @@ func (u *Mcp) GetDesignationDistribution(
 		close(entry.ready)
 	}()
 
-	// 集計は、呼び出した要求の取り消し・期限から切り離して、専用の期限で流す
-	// (McpDesignationDistributionAggregateTimeout を参照。ログに付ける値は引き継ぐ)。
-	aggregateCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), McpDesignationDistributionAggregateTimeout)
-	defer cancel()
-
-	distribution, err := u.aggregateDesignationDistribution(aggregateCtx, season)
+	distribution, err := u.aggregateDesignationDistribution(ctx, season)
 	entry.expiresAt = timeNow().Add(McpDesignationDistributionTTL)
 	entry.distribution, entry.err = distribution, err
-
-	return distribution, err
 }
 
 // errMcpDesignationDistributionAborted は、称号の分布の集計が終わらずに打ち切られたときに、

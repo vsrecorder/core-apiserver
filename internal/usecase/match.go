@@ -147,6 +147,15 @@ type MatchInterface interface {
 	) error
 }
 
+// MaxMatchesPerRecord は、1つの記録に入れられる対戦結果の数。
+//
+// 記録の対戦一覧(GET /records/{id}/matches)や MCP の get_record は、記録の対戦結果を全件まとめて
+// 返す。上限が無いと、1つの記録へ対戦結果を大量に作り込むだけで、1回の読み取りが使うメモリと
+// 時間をいくらでも大きくできる。大会の1日の対戦は多くても十数戦で、フリー対戦をまとめて
+// 付ける使い方でも届かない数にしてある(2026-12-12 の本番は、最大 40 件・99% の記録が 11 件以内)。
+// すでに上限を超えている記録があっても、読むこと・直すこと・消すことはできる(足せないだけ)。
+const MaxMatchesPerRecord = 100
+
 type Match struct {
 	repository       repository.MatchInterface
 	recordRepository repository.RecordInterface
@@ -396,6 +405,17 @@ func (u *Match) Create(
 	// 1つのトランザクションにまとめる。ここが失敗したときだけ matches に行が残らず、
 	// 呼び出し側はそのまま再試行できる。
 	if err := u.transactionManager.Do(ctx, func(ctx context.Context) error {
+		// 「今の件数を数える」と「1件足す」の間に同じ記録への別の追加が割り込むと、双方が上限未満と
+		// 判断して上限を超える。記録単位のロックを取ってから数える(MaxMatchesPerRecord を参照)。
+		count, err := u.repository.LockAndCountByRecordId(ctx, param.RecordId)
+		if err != nil {
+			logError(ctx, err)
+			return err
+		}
+		if count >= MaxMatchesPerRecord {
+			return apperror.ErrTooManyMatches
+		}
+
 		if err := u.repository.Create(ctx, match); err != nil {
 			logError(ctx, err)
 			return err

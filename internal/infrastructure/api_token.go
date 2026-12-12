@@ -115,7 +115,9 @@ func (i *ApiToken) FindByTokenHash(
 ) (*entity.ApiToken, error) {
 	var m model.ApiToken
 
-	if tx := dbFromContext(ctx, i.db).Where("token_hash = ?", tokenHash).First(&m); tx.Error != nil {
+	// 認証のたびに引くので、ctx の期限(authentication の apiTokenAuthTimeout)で止める。
+	// DB が詰まったときに、要求が DB の接続を持ったまま止まり続けないようにするため
+	if tx := dbWithDeadline(ctx, dbFromContext(ctx, i.db)).Where("token_hash = ?", tokenHash).First(&m); tx.Error != nil {
 		logError(ctx, tx.Error)
 		return nil, wrapError(tx.Error)
 	}
@@ -133,7 +135,8 @@ func (i *ApiToken) TouchLastUsedAt(
 	usedAt time.Time,
 	staleBefore time.Time,
 ) error {
-	tx := dbFromContext(ctx, i.db).Model(&model.ApiToken{}).
+	// FindByTokenHash と同じく、認証の途中で流れるので ctx の期限で止める
+	tx := dbWithDeadline(ctx, dbFromContext(ctx, i.db)).Model(&model.ApiToken{}).
 		Where("id = ? AND (last_used_at IS NULL OR last_used_at < ?)", id, staleBefore).
 		UpdateColumn("last_used_at", usedAt)
 	if tx.Error != nil {

@@ -80,6 +80,10 @@ var (
 	// HTTP では 409 Conflict に対応する。
 	ErrTooManyUserGyms = errors.New("too many user gyms")
 
+	// ErrTooManyMatches は1つの記録の対戦結果が上限に達している場合に返す。
+	// HTTP では 409 Conflict に対応する。
+	ErrTooManyMatches = errors.New("too many matches")
+
 	// ErrTooManyApiTokens は1ユーザーの使える個人用アクセストークンが上限に達している場合に返す。
 	// どれを失効させるかは利用者に選ばせる(古いものを黙って止めると、預け先が急に動かなくなる)。
 	// HTTP では 409 Conflict に対応する。

@@ -1833,38 +1833,57 @@ func TestMcpUsecase_DesignationDistribution(t *testing.T) {
 		require.Zero(t, calls.Load())
 	})
 
-	t.Run("正常系_集計は呼び出した要求の期限から切り離して専用の期限で流す", func(t *testing.T) {
-		u, m, _ := setup(t)
+	t.Run("正常系_集計は要求の期限から切り離して流し集計を始めた呼び出しも自分の期限で戻る", func(t *testing.T) {
+		// 集計は別のゴルーチンで流れる。synctest の中なら、「集計中で、始めた呼び出しが待っている」
+		// 状態を sleep なしで作れ、時計も止まっているので期限をちょうどの値で確かめられる
+		synctest.Test(t, func(t *testing.T) {
+			u, m, calls := setup(t)
 
-		type ctxKey struct{}
+			type ctxKey struct{}
 
-		// 集計役の要求は、期限まであと少し(枠を待っていた)
-		parent, cancel := context.WithTimeout(context.WithValue(context.Background(), ctxKey{}, "request-id"), time.Hour)
-		parentDeadline, _ := parent.Deadline()
+			parent, cancel := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "request-id"))
+			defer cancel()
 
-		m.designation.getRankStats = func(string) (*DesignationRankStatsView, error) {
-			// 集計の途中で、集計役の要求が取り消されても、集計は止まらない
-			cancel()
+			release := make(chan struct{})
+			m.designation.getRankStats = func(string) (*DesignationRankStatsView, error) {
+				calls.Add(1)
+				<-release
+				return stats(10, 5, 3, 2), nil
+			}
 
-			ctx := *m.designation.rankStatsCtx.Load()
-			require.NoError(t, ctx.Err())
+			// 集計を始めた呼び出し
+			var startedErr error
+			var wg sync.WaitGroup
+			wg.Go(func() { _, startedErr = u.GetDesignationDistribution(parent, "2027") })
+			synctest.Wait()
+			require.EqualValues(t, 1, calls.Load())
 
 			// 専用の期限が付き、要求の ctx の値(ログに付ける ID など)は引き継ぐ
-			deadline, ok := ctx.Deadline()
+			aggregateCtx := *m.designation.rankStatsCtx.Load()
+			deadline, ok := aggregateCtx.Deadline()
 			require.True(t, ok)
-			require.WithinDuration(t, time.Now().Add(McpDesignationDistributionAggregateTimeout), deadline, 5*time.Second)
-			require.NotEqual(t, parentDeadline, deadline)
-			require.Equal(t, "request-id", ctx.Value(ctxKey{}))
+			require.Equal(t, time.Now().Add(McpDesignationDistributionAggregateTimeout), deadline)
+			require.Equal(t, "request-id", aggregateCtx.Value(ctxKey{}))
 
-			return stats(10, 5, 3, 2), nil
-		}
+			// 始めた呼び出しの要求が取り消されると、その呼び出しは集計を待たずに戻る
+			// (枠を持ち続けない)。集計は止まらない
+			cancel()
+			wg.Wait()
+			require.ErrorIs(t, startedErr, context.Canceled)
+			require.NoError(t, aggregateCtx.Err())
 
-		got, err := u.GetDesignationDistribution(parent, "2027")
-		require.NoError(t, err)
-		require.Equal(t, 10, got.TotalUsers)
+			// 集計が終わると結果は持ち置かれ、次の呼び出しは集計し直さずに受け取る
+			close(release)
+			synctest.Wait()
 
-		// 集計が終わったら、集計用の ctx は片付ける
-		require.ErrorIs(t, (*m.designation.rankStatsCtx.Load()).Err(), context.Canceled)
+			got, err := u.GetDesignationDistribution(context.Background(), "2027")
+			require.NoError(t, err)
+			require.Equal(t, 10, got.TotalUsers)
+			require.EqualValues(t, 1, calls.Load())
+
+			// 集計が終わったら、集計用の ctx は片付ける
+			require.ErrorIs(t, aggregateCtx.Err(), context.Canceled)
+		})
 	})
 
 	t.Run("異常系_集計が失敗やパニックで終わると待っていた呼び出しもすぐ同じ失敗で戻る", func(t *testing.T) {
@@ -1935,7 +1954,10 @@ func TestMcpUsecase_DesignationDistribution(t *testing.T) {
 			return stats(10, 5, 3, 2), nil
 		}
 
-		require.Panics(t, func() { _, _ = u.GetDesignationDistribution(context.Background(), "2027") })
+		// 集計は別のゴルーチンで流れるので、パニックは呼び出しまで届かない(届くとプロセスごと落ちる)。
+		// 受け止めて、打ち切りの失敗として返す
+		_, err := u.GetDesignationDistribution(context.Background(), "2027")
+		require.ErrorIs(t, err, errMcpDesignationDistributionAborted)
 		require.Empty(t, u.(*Mcp).designationDistributions)
 
 		// 次の呼び出しは、待たされずに集計し直せる

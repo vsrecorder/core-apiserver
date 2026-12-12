@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -167,6 +168,101 @@ func TestRequiredApiTokenMiddleware(t *testing.T) {
 		// 検査を黙って省いて通す(fail open)ことはしない
 		require.True(t, ctx.IsAborted())
 		require.Equal(t, http.StatusInternalServerError, w.Code)
+	})
+
+	t.Run("正常系_認証の照会には期限を付け後続のハンドラへは持ち越さない", func(t *testing.T) {
+		var tokenCtx, userCtx context.Context
+
+		setApiTokenVerifierForTest(t, func(ctx context.Context, _ string) (string, string, bool, error) {
+			tokenCtx = ctx
+			return "token-deadline", testApiTokenUid, true, nil
+		})
+		setUserVerifierForTest(t, func(ctx context.Context, _ string) (bool, error) {
+			userCtx = ctx
+			return true, nil
+		})
+
+		ctx, w := newApiTokenContext(t, "Bearer "+testApiTokenPlaintext)
+
+		before := time.Now()
+		RequiredApiTokenMiddleware()(ctx)
+
+		require.False(t, ctx.IsAborted())
+		require.Equal(t, http.StatusOK, w.Code)
+
+		// トークンの照合にも、退会済みの確認にも、同じ期限が付いている
+		for name, lookupCtx := range map[string]context.Context{"トークンの照合": tokenCtx, "退会済みの確認": userCtx} {
+			require.NotNil(t, lookupCtx, name)
+
+			deadline, ok := lookupCtx.Deadline()
+			require.True(t, ok, name)
+			require.WithinDuration(t, before.Add(apiTokenAuthTimeout), deadline, time.Second, name)
+
+			// 認証が終わったら、照会用の ctx は片付ける
+			require.ErrorIs(t, lookupCtx.Err(), context.Canceled, name)
+		}
+
+		// 後続のハンドラが受け取る要求の ctx には、認証用の期限を付けない
+		// (付けると、MCP の処理が認証用の短い期限で止まる)
+		_, ok := ctx.Request.Context().Deadline()
+		require.False(t, ok)
+		require.NoError(t, ctx.Request.Context().Err())
+	})
+
+	t.Run("異常系_照会が期限までに終わらなければ通さず500で止める", func(t *testing.T) {
+		original := apiTokenAuthTimeout
+		apiTokenAuthTimeout = 20 * time.Millisecond
+		t.Cleanup(func() { apiTokenAuthTimeout = original })
+
+		// DB が詰まっている(期限が来るまで返らない)。本物の照会は、期限が来るとその失敗を返す
+		stuck := func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+
+		tests := []struct {
+			name      string
+			tokenErr  func(ctx context.Context) error
+			activeErr func(ctx context.Context) error
+		}{
+			{"トークンの照合が詰まる", stuck, nil},
+			{"退会済みの確認が詰まる", nil, stuck},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				setApiTokenVerifierForTest(t, func(ctx context.Context, _ string) (string, string, bool, error) {
+					if tt.tokenErr != nil {
+						return "", "", false, tt.tokenErr(ctx)
+					}
+					return "token-stuck", testApiTokenUid, true, nil
+				})
+				setUserVerifierForTest(t, func(ctx context.Context, _ string) (bool, error) {
+					if tt.activeErr != nil {
+						return false, tt.activeErr(ctx)
+					}
+					return true, nil
+				})
+
+				ctx, w := newApiTokenContext(t, "Bearer "+testApiTokenPlaintext)
+
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					RequiredApiTokenMiddleware()(ctx)
+				}()
+
+				select {
+				case <-done:
+				case <-time.After(5 * time.Second):
+					t.Fatal("認証が期限を過ぎても戻らない")
+				}
+
+				// 確認できないまま通す(fail open)ことはしない
+				require.True(t, ctx.IsAborted())
+				require.Equal(t, http.StatusInternalServerError, w.Code)
+			})
+		}
 	})
 
 	t.Run("異常系_同じトークンの要求が上限を超えたら429で返し別のトークンは巻き込まない", func(t *testing.T) {

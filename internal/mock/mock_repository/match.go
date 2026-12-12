@@ -129,6 +129,21 @@ func (mr *MockMatchInterfaceMockRecorder) FindSummariesByRecordIds(ctx, userId, 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindSummariesByRecordIds", reflect.TypeOf((*MockMatchInterface)(nil).FindSummariesByRecordIds), ctx, userId, recordIds)
 }
 
+// LockAndCountByRecordId mocks base method.
+func (m *MockMatchInterface) LockAndCountByRecordId(ctx context.Context, recordId string) (int, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LockAndCountByRecordId", ctx, recordId)
+	ret0, _ := ret[0].(int)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// LockAndCountByRecordId indicates an expected call of LockAndCountByRecordId.
+func (mr *MockMatchInterfaceMockRecorder) LockAndCountByRecordId(ctx, recordId any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockAndCountByRecordId", reflect.TypeOf((*MockMatchInterface)(nil).LockAndCountByRecordId), ctx, recordId)
+}
+
 // Reorder mocks base method.
 func (m *MockMatchInterface) Reorder(ctx context.Context, recordId string, orders []*entity.MatchOrder) error {
 	m.ctrl.T.Helper()

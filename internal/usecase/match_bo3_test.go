@@ -122,6 +122,7 @@ func test_MatchUsecaseBO3_Create(t *testing.T, mockRepository *mock_repository.M
 		param := bo3MatchParam(recordId, userId, bo3GameParams(true, false, true))
 
 		var saved *entity.Match
+		mockRepository.EXPECT().LockAndCountByRecordId(ctx, gomock.Any()).Return(0, nil)
 		mockRepository.EXPECT().Create(ctx, gomock.Any()).DoAndReturn(
 			func(_ context.Context, m *entity.Match) error {
 				saved = m

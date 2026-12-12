@@ -563,6 +563,35 @@ func (i *Match) FindSummariesByRecordIds(
 	return summaries, nil
 }
 
+// LockAndCountByRecordId は、recordId の記録への対戦結果の追加を直列化するロックを取り、
+// その記録の未削除の対戦結果の数を返す。ロックはトランザクションの終わりに外れる
+// (トランザクションの外で呼ぶと、ロックは文の終わりで外れて直列化にならない)。
+func (i *Match) LockAndCountByRecordId(
+	ctx context.Context,
+	recordId string,
+) (int, error) {
+	db := dbFromContext(ctx, i.db)
+
+	// 記録の行そのものは掴まない(記録の編集を待たせない)。記録 ID ごとの助言ロックで足りる。
+	// 名前空間を付けて、利用者 ID などほかの助言ロックの鍵とぶつからないようにする
+	if tx := db.Exec(
+		"SELECT pg_advisory_xact_lock(hashtext(?))", "record_matches:"+recordId,
+	); tx.Error != nil {
+		logError(ctx, tx.Error)
+		return 0, wrapError(tx.Error)
+	}
+
+	var count int64
+	if tx := db.Model(&model.Match{}).
+		Where("record_id = ? AND deleted_at IS NULL", recordId).
+		Count(&count); tx.Error != nil {
+		logError(ctx, tx.Error)
+		return 0, wrapError(tx.Error)
+	}
+
+	return int(count), nil
+}
+
 func (i *Match) Create(
 	ctx context.Context,
 	entity *entity.Match,

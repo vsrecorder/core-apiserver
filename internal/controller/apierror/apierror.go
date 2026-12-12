@@ -166,6 +166,9 @@ var (
 	// ErrTooManyUserGyms は1ユーザーのMyジム登録数が上限に達している場合(409)。
 	ErrTooManyUserGyms = New(http.StatusConflict, errors.New("too many user gyms"))
 
+	// ErrTooManyMatches は1つの記録の対戦結果が上限に達している場合(409)。
+	ErrTooManyMatches = New(http.StatusConflict, errors.New("too many matches"))
+
 	// ErrTooManyApiTokens は1ユーザーの使える個人用アクセストークンが上限に達している場合(409)。
 	ErrTooManyApiTokens = New(http.StatusConflict, errors.New("too many api tokens"))
 

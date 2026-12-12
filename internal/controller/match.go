@@ -268,6 +268,11 @@ func (c *Match) Create(ctx *gin.Context) {
 			apierror.ErrBadRequest.JSON(ctx, err)
 			return
 		}
+		// 1つの記録に入れられる対戦結果の上限(usecase.MaxMatchesPerRecord)に達している。
+		if errors.Is(err, apperror.ErrTooManyMatches) {
+			apierror.ErrTooManyMatches.JSON(ctx, err)
+			return
+		}
 		apierror.ErrInternalServerError.JSON(ctx, err)
 		return
 	}

@@ -119,12 +119,18 @@ func authenticate(ctx *gin.Context) (uid string, ok bool) {
 // verifyActiveUser は uid が登録済みで退会していないことを確認する。
 // 未登録・退会済みは 401、確認できない(未設定・DBエラー)場合は 500 を書き込んで false を返す。
 func verifyActiveUser(ctx *gin.Context, uid string) bool {
+	return verifyActiveUserWithContext(ctx, ctx.Request.Context(), uid)
+}
+
+// verifyActiveUserWithContext は verifyActiveUser と同じだが、照会に使う context を別に受け取る
+// (個人用アクセストークンの経路が、照会に期限を付けるために使う)。
+func verifyActiveUserWithContext(ctx *gin.Context, lookupCtx context.Context, uid string) bool {
 	if userVerifier == nil {
 		apierror.ErrInternalServerError.JSON(ctx, errUserVerifierNotConfigured)
 		return false
 	}
 
-	active, err := userVerifier.IsActiveUser(ctx.Request.Context(), uid)
+	active, err := userVerifier.IsActiveUser(lookupCtx, uid)
 	if err != nil {
 		apierror.ErrInternalServerError.JSON(ctx, err)
 		return false
@@ -233,6 +239,14 @@ var errApiTokenVerifierNotConfigured = errors.New("api token verifier is not con
 // 当たらないようにしてある(役目は、ツールを呼ばない要求の連打の歯止め)。
 const ApiTokenRequestsPerMinute = 240
 
+// apiTokenAuthTimeout は、個人用アクセストークンの認証で DB を引くのにかけてよい時間の上限
+// (トークンの照合・最終利用日時の更新・退会済みの確認の合計)。
+//
+// どれも索引の1行を引くだけで、ふつうは数ミリ秒で終わる。上限が無いと、DB が詰まったときに
+// 要求が DB の接続を持ったまま止まり続ける(このあとの MCP の処理には mcpRequestTimeout の期限が
+// あるが、認証はその手前で流れる)。超えたら照会を止めて 500 を返す(通しはしない)。
+var apiTokenAuthTimeout = 3 * time.Second
+
 // apiTokenLimiterByTokenId はトークン単位のレート制限。uid 単位にしないのは、
 // 預け先のサービスの1つが暴走しても、同じ利用者の他のトークンを巻き込まないため。
 var apiTokenLimiterByTokenId = ratelimit.New(ApiTokenRequestsPerMinute, time.Minute)
@@ -276,7 +290,11 @@ func RequiredApiTokenMiddleware() gin.HandlerFunc {
 
 		plaintext := apiTokenFromAuthorization(ctx.GetHeader("Authorization"))
 
-		tokenId, uid, ok, err := apiTokenVerifier.VerifyApiToken(ctx.Request.Context(), plaintext)
+		// 認証の照会にだけ期限を付ける(後続のハンドラへは渡さない。apiTokenAuthTimeout を参照)
+		authCtx, cancel := context.WithTimeout(ctx.Request.Context(), apiTokenAuthTimeout)
+		defer cancel()
+
+		tokenId, uid, ok, err := apiTokenVerifier.VerifyApiToken(authCtx, plaintext)
 		if err != nil {
 			apierror.ErrInternalServerError.JSON(ctx, err)
 			return
@@ -291,7 +309,7 @@ func RequiredApiTokenMiddleware() gin.HandlerFunc {
 		helper.SetApiTokenId(ctx, tokenId)
 
 		// 退会済みの uid のトークンは、行が残っていても通さない。
-		if !verifyActiveUser(ctx, uid) {
+		if !verifyActiveUserWithContext(ctx, authCtx, uid) {
 			return
 		}
 

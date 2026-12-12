@@ -32,6 +32,14 @@ type MatchInterface interface {
 		recordIds []string,
 	) ([]*entity.MatchSummary, error)
 
+	// LockAndCountByRecordId は、recordId の記録への対戦結果の追加を直列化するロックを取り
+	// (トランザクションの終わりまで)、その記録の未削除の対戦結果の数を返す。
+	// 「数える」と「1件足す」の間に別の追加が割り込まないよう、トランザクションの中で呼ぶこと。
+	LockAndCountByRecordId(
+		ctx context.Context,
+		recordId string,
+	) (int, error)
+
 	Create(
 		ctx context.Context,
 		entity *entity.Match,

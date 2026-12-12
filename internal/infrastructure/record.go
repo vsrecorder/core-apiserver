@@ -3,7 +3,9 @@ package infrastructure
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -121,6 +123,39 @@ func buildCursorCondition(cursorEventDate, cursorCreatedAt time.Time) (string, [
 	return "(event_date IS NULL AND created_at < ?)", []interface{}{cursorCreatedAt}
 }
 
+/*
+ * recordListEnvironmentCondition は、対戦環境で絞る条件を作る(統計の applyStatPeriod と同じ形)。
+ *
+ *	((event_date >= From AND event_date < To AND official_event_id NOT IN (Exclude)) OR official_event_id IN (Include))
+ *
+ * 日付は文字列を DATE に直して比べる(期間の絞り込みと同じ理由)。
+ */
+func recordListEnvironmentCondition(period *entity.RecordListEnvironmentPeriod) (string, []any) {
+	conds := []string{"records.event_date >= CAST(? AS DATE)"}
+	args := []any{period.From}
+
+	if period.To != "" {
+		conds = append(conds, "records.event_date < CAST(? AS DATE)")
+		args = append(args, period.To)
+	}
+
+	// 公式イベントに紐づかない記録(official_event_id が NULL / 0)は除外の対象にならない。
+	// NOT IN は NULL に対して不定になるため、明示的に許可する
+	if len(period.ExcludeOfficialEventIds) > 0 {
+		conds = append(conds, "(records.official_event_id IS NULL OR records.official_event_id NOT IN (?))")
+		args = append(args, period.ExcludeOfficialEventIds)
+	}
+
+	cond := strings.Join(conds, " AND ")
+	if len(period.IncludeOfficialEventIds) == 0 {
+		return cond, args
+	}
+
+	// 全体を括弧で囲む。囲まないと、ほかの条件(user_id を含む)と AND でつないだときに
+	// OR の右側だけで当たり、他人の記録が返る(GORM が括ることには頼らない)
+	return "((" + cond + ") OR records.official_event_id IN (?))", append(args, period.IncludeOfficialEventIds)
+}
+
 // recordListOrder は記録の一覧の並び。buildCursorCondition と対になっている。
 const recordListOrder = "event_date DESC NULLS LAST, created_at DESC"
 
@@ -165,6 +200,18 @@ func (i *Record) FindByUserIdWithFilter(
 		tx = tx.Where("records.event_date <= CAST(? AS DATE)", filter.To)
 	}
 
+	if filter.EnvironmentId != "" {
+		// 環境の範囲は usecase が環境の表と例外の表から解決して渡す。解決されていないまま
+		// 環境の条件を落とすと、絞り込んだつもりで全期間を返すことになるのでエラーにする
+		if filter.EnvironmentPeriod == nil {
+			err := errors.New("environment period is not resolved")
+			logError(ctx, err)
+			return nil, err
+		}
+		cond, args := recordListEnvironmentCondition(filter.EnvironmentPeriod)
+		tx = tx.Where(cond, args...)
+	}
+
 	if filter.TagId != "" {
 		tx = tx.Where("EXISTS (SELECT 1 FROM record_tags rt WHERE rt.record_id = records.id AND rt.tag_id = ?)", filter.TagId)
 	}
@@ -177,8 +224,8 @@ func (i *Record) FindByUserIdWithFilter(
 		)
 	}
 
-	for _, keyword := range filter.Keywords {
-		tx = tx.Where(recordKeywordCondition, recordKeywordArgs(keyword)...)
+	if len(filter.Keywords) > 0 {
+		tx = tx.Where(recordKeywordCondition(filter.Keywords), recordKeywordArgs(filter.Keywords)...)
 	}
 
 	if !cursorCreatedAt.IsZero() {

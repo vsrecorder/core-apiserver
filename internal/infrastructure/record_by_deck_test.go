@@ -132,29 +132,22 @@ func test_RecordInfrastructure_FindByUserIdWithFilter(t *testing.T) {
 		r, mock, err := setup4RecordInfrastructure()
 		require.NoError(t, err)
 
-		// キーワードの引数は、ひらがなをカタカナに寄せて LIKE のワイルドカードを無効にしたもの
-		pattern := `%サーナイト\%%`
-		keywordArgs := make([]driver.Value, recordKeywordPlaceholders)
-		for i := range keywordArgs {
-			keywordArgs[i] = pattern
-		}
-
-		args := append([]driver.Value{uid, "2026-11-01", "2026-11-30", "01JTAG00000000000000000000", 1}, keywordArgs...)
-		args = append(args, limit)
+		// キーワードの引数は語ごとに1つ。ひらがなをカタカナに寄せて LIKE のワイルドカードを無効にしたもの
+		args := []driver.Value{uid, "2026-11-01", "2026-11-30", "01JTAG00000000000000000000", 1, `%サーナイト\%%`, `%幕張%`, limit}
 
 		mock.ExpectQuery(regexp.QuoteMeta(
-			`SELECT * FROM "records" WHERE records.user_id = $1 AND records.event_date >= CAST($2 AS DATE) AND records.event_date <= CAST($3 AS DATE)` +
-				` AND (EXISTS (SELECT 1 FROM record_tags rt WHERE rt.record_id = records.id AND rt.tag_id = $4))` +
-				` AND (EXISTS (SELECT 1 FROM official_events oe WHERE oe.id = records.official_event_id AND oe.type_id = $5))` +
-				` AND ((translate(COALESCE(records.memo, ''),`,
-		)).WithArgs(args...).WillReturnRows(sqlmock.NewRows([]string{"id"}))
+			`SELECT * FROM "records" WHERE records.user_id = $1 AND records.event_date >= CAST($2 AS DATE) AND records.event_date <= CAST($3 AS DATE)`+
+				` AND (EXISTS (SELECT 1 FROM record_tags rt WHERE rt.record_id = records.id AND rt.tag_id = $4))`+
+				` AND (EXISTS (SELECT 1 FROM official_events oe WHERE oe.id = records.official_event_id AND oe.type_id = $5))`+
+				` AND (translate(concat_ws(chr(10), records.memo,`,
+		) + `.*` + regexp.QuoteMeta(` ILIKE ALL (CAST(ARRAY[$6, $7] AS text[]))) AND "records"."deleted_at" IS NULL ORDER BY`)).WithArgs(args...).WillReturnRows(sqlmock.NewRows([]string{"id"}))
 
 		filter := &entity.RecordListFilter{
 			From:                "2026-11-01",
 			To:                  "2026-11-30",
 			TagId:               "01JTAG00000000000000000000",
 			OfficialEventTypeId: 1,
-			Keywords:            []string{"さーないと%"},
+			Keywords:            []string{"さーないと%", "幕張"},
 		}
 		records, err := r.FindByUserIdWithFilter(context.Background(), uid, filter, limit, 0, time.Time{}, time.Time{})
 

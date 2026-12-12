@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
@@ -141,6 +142,10 @@ type Record struct {
 	// transactionManager は記録本体(records)とタグの付与(record_tags)を
 	// 1つのトランザクションにまとめるために使う。
 	transactionManager repository.TransactionManager
+	// environmentRepo / officialEventEnvironmentRepo は、一覧を対戦環境で絞るときに
+	// 環境の範囲(統計と同じ buildStatPeriod)を解決するために使う。
+	environmentRepo              repository.EnvironmentInterface
+	officialEventEnvironmentRepo repository.OfficialEventEnvironmentInterface
 }
 
 func NewRecord(
@@ -155,19 +160,23 @@ func NewRecord(
 	tonamelEventRepo repository.TonamelEventInterface,
 	tonamelEventStore repository.TonamelEventStoreInterface,
 	transactionManager repository.TransactionManager,
+	environmentRepo repository.EnvironmentInterface,
+	officialEventEnvironmentRepo repository.OfficialEventEnvironmentInterface,
 ) RecordInterface {
 	return &Record{
-		logger:                    logger,
-		repository:                repository,
-		deckRepository:            deckRepository,
-		deckCodeRepository:        deckCodeRepository,
-		unofficialEventRepository: unofficialEventRepository,
-		tag:                       tag,
-		badgeEvaluation:           badgeEvaluation,
-		designationEvaluation:     designationEvaluation,
-		tonamelEventRepo:          tonamelEventRepo,
-		tonamelEventStore:         tonamelEventStore,
-		transactionManager:        transactionManager,
+		environmentRepo:              environmentRepo,
+		officialEventEnvironmentRepo: officialEventEnvironmentRepo,
+		logger:                       logger,
+		repository:                   repository,
+		deckRepository:               deckRepository,
+		deckCodeRepository:           deckCodeRepository,
+		unofficialEventRepository:    unofficialEventRepository,
+		tag:                          tag,
+		badgeEvaluation:              badgeEvaluation,
+		designationEvaluation:        designationEvaluation,
+		tonamelEventRepo:             tonamelEventRepo,
+		tonamelEventStore:            tonamelEventStore,
+		transactionManager:           transactionManager,
 	}
 }
 
@@ -220,6 +229,14 @@ func (u *Record) FindByUserIdWithFilter(
 	cursorEventDate time.Time,
 	cursorCreatedAt time.Time,
 ) ([]*entity.Record, error) {
+	if filter != nil && filter.EnvironmentId != "" {
+		resolved, err := u.resolveRecordListEnvironment(ctx, filter)
+		if err != nil {
+			return nil, err
+		}
+		filter = resolved
+	}
+
 	records, err := u.repository.FindByUserIdWithFilter(ctx, uid, filter, limit, offset, cursorEventDate, cursorCreatedAt)
 
 	if err != nil {
@@ -228,6 +245,39 @@ func (u *Record) FindByUserIdWithFilter(
 	}
 
 	return records, nil
+}
+
+/*
+ * resolveRecordListEnvironment は、一覧の絞り込みの対戦環境を、環境別の成績と同じ範囲に解決する
+ * (buildStatPeriod: いまの環境は終了日で区切らない・開催日と環境がずれる公式イベントの例外を効かせる)。
+ * 呼び出し元の filter は書き換えず、範囲を詰めた写しを返す。
+ * 知らない環境なら apperror.ErrEnvironmentNotFound を返す。
+ */
+func (u *Record) resolveRecordListEnvironment(
+	ctx context.Context,
+	filter *entity.RecordListFilter,
+) (*entity.RecordListFilter, error) {
+	period, err := buildStatPeriod(ctx, u.environmentRepo, u.officialEventEnvironmentRepo, filter.EnvironmentId, time.Time{}, time.Time{})
+	if err != nil {
+		if errors.Is(err, apperror.ErrRecordNotFound) {
+			return nil, apperror.ErrEnvironmentNotFound
+		}
+		return nil, err
+	}
+
+	// period.From / To は環境の暦日の 0 時(time.Local)。日付だけを渡す
+	envPeriod := &entity.RecordListEnvironmentPeriod{
+		From:                    period.From.Format(time.DateOnly),
+		IncludeOfficialEventIds: period.IncludeOfficialEventIds,
+		ExcludeOfficialEventIds: period.ExcludeOfficialEventIds,
+	}
+	if !period.To.IsZero() {
+		envPeriod.To = period.To.Format(time.DateOnly)
+	}
+
+	resolved := *filter
+	resolved.EnvironmentPeriod = envPeriod
+	return &resolved, nil
 }
 
 func (u *Record) FindByOfficialEventId(

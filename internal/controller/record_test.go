@@ -349,6 +349,21 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		require.Equal(t, http.StatusInternalServerError, w.Code)
 	})
 
+	t.Run("異常系_知らない対戦環境なら400を返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{EnvironmentId: "zz9"}, 10, 0, time.Time{}, time.Time{}).
+			Return(nil, apperror.ErrEnvironmentNotFound)
+
+		w := httptest.NewRecorder()
+
+		req, err := http.NewRequest("GET", RecordsPath+"?environment_id=zz9", nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
 	t.Run("異常系_カーソル取得のエラーで500を返す", func(t *testing.T) {
 		cursorEventDate, err := time.Parse(time.RFC3339, time.Now().Local().Format(time.RFC3339))
 		require.NoError(t, err)
@@ -379,6 +394,7 @@ func test_RecordController_GetByUserId(t *testing.T) {
 			Keywords:            []string{"サーナイト", "幕張"},
 			TagId:               "01JTAG00000000000000000000",
 			OfficialEventTypeId: 1,
+			EnvironmentId:       "m6a",
 		}
 
 		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, filter, 10, 0, time.Time{}, time.Time{}).Return([]*entity.Record{}, nil)
@@ -391,6 +407,7 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		query.Set("keyword", " サーナイト　幕張 サーナイト ")
 		query.Set("tag_id", "01JTAG00000000000000000000")
 		query.Set("official_type_id", "1")
+		query.Set("environment_id", "m6a")
 
 		w := httptest.NewRecorder()
 
@@ -414,6 +431,15 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		{"異常系_キーワードが長すぎれば400を返す", url.Values{"keyword": {strings.Repeat("あ", entity.RecordListKeywordMaxLength+1)}}},
 		{"異常系_キーワードの語が多すぎれば400を返す", url.Values{"keyword": {"a b c d e f"}}},
 		{"異常系_タグのIDが長すぎれば400を返す", url.Values{"tag_id": {strings.Repeat("A", 27)}}},
+		{"異常系_0年の日付は400を返す", url.Values{"from_date": {"0000-01-01"}}},
+		{"異常系_0年の終了日も400を返す", url.Values{"to_date": {"0000-12-31"}}},
+		{"異常系_キーワードにNULがあれば400を返す", url.Values{"keyword": {"a\x00b"}}},
+		{"異常系_キーワードが不正なUTF-8なら400を返す", url.Values{"keyword": {"\xff"}}},
+		{"異常系_タグのIDにNULがあれば400を返す", url.Values{"tag_id": {"01J\x00"}}},
+		{"異常系_デッキのIDにNULがあれば400を返す", url.Values{"deck_id": {"01J\x00"}}},
+		{"異常系_デッキのIDが不正なUTF-8なら400を返す", url.Values{"deck_id": {"\xff"}}},
+		{"異常系_対戦環境のIDが長すぎれば400を返す", url.Values{"environment_id": {"m6a456789"}}},
+		{"異常系_対戦環境のIDにNULがあれば400を返す", url.Values{"environment_id": {"m6\x00"}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			w := httptest.NewRecorder()

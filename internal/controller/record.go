@@ -98,6 +98,11 @@ func (c *Record) GetByUserId(ctx *gin.Context) {
 
 	records, err := c.usecase.FindByUserIdWithFilter(ctx.Request.Context(), uid, filter, limit, offset, cursorEventDate, cursorCreatedAt)
 	if err != nil {
+		// 知らない対戦環境で絞ろうとした(入力の誤り)
+		if errors.Is(err, apperror.ErrEnvironmentNotFound) {
+			apierror.ErrBadRequest.JSON(ctx, err)
+			return
+		}
 		apierror.ErrInternalServerError.JSON(ctx, err)
 		return
 	}

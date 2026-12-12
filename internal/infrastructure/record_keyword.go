@@ -1,7 +1,6 @@
 package infrastructure
 
 import (
-	"fmt"
 	"strings"
 )
 
@@ -20,8 +19,16 @@ import (
  *
  * 大文字小文字は ILIKE で、ひらがな・カタカナの違いは両辺をカタカナに寄せて吸収する
  * (「さーないと」で「サーナイト」に当たる。webapp の相手デッキ候補の toKatakana と同じ考え方)。
- * 1人の記録は多くて百数十件・対戦は数百件なので、索引の効かない部分一致でも重くない
- * (2026-12-12 の本番で、最多の利用者が記録 143 件・対戦 465 件)。
+ *
+ * 作りは「記録1件ぶんの探す先を1本の文字列にまとめ、カタカナに寄せるのは1回だけ」にしている。
+ * 重いのは照合ではなく translate() で、素の ILIKE の約15倍かかる(22.7 万行の対戦のメモで
+ * 1,000ms 対 66ms。2026-12-12 に計測)。最初は語ごと・列ごとに EXISTS で translate() していて、
+ * 記録 1,500 件・対戦 7,500 件の利用者(本番の最多の約10倍)で 1語 370ms・5語 1,100ms かかった。
+ * 対戦を `m.user_id = records.user_id` で引くと、記録1件ごとに利用者の全対戦の索引を読む計画
+ * (BitmapAnd)にもなっていた。いまの形は語の数によらず translate() が記録1件につき1回で、
+ * 持ち主の確認は FILTER に置いて索引の選択に使わせない(対戦は record_id の索引だけで引く)。
+ *
+ * 項目の区切りは改行。語は空白で区切られたものなので改行を含まず、項目をまたいで当たることは無い。
  */
 
 // hiraganaChars / katakanaChars は、ひらがな(ぁ〜ゖ)と、それぞれに対応するカタカナ(ァ〜ヶ)。
@@ -36,7 +43,7 @@ var hiraganaChars, katakanaChars = func() (string, string) {
 	return h.String(), k.String()
 }()
 
-// foldKana は、利用者が入力した語のひらがなをカタカナに寄せる(SQL 側の kanaFoldSQL と対)。
+// foldKana は、利用者が入力した語のひらがなをカタカナに寄せる(SQL 側の recordKeywordHaystackSQL と対)。
 func foldKana(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r >= 'ぁ' && r <= 'ゖ' {
@@ -46,40 +53,40 @@ func foldKana(s string) string {
 	}, s)
 }
 
-// kanaFoldSQL は、列の値のひらがなをカタカナに寄せて ILIKE で比べる SQL 片を返す。
-// NULL の列は空文字として扱う(当たらない)。変換表は定数なので、引数にせず SQL に書き込む。
-func kanaFoldSQL(column string) string {
-	return fmt.Sprintf(
-		`translate(COALESCE(%s, ''), '%s', '%s') ILIKE ? ESCAPE '\'`,
-		column, hiraganaChars, katakanaChars,
-	)
+/*
+ * recordKeywordHaystackSQL は、記録1件ぶんの探す先(イベント名・店舗名・会場・記録のメモ・
+ * 対戦の相手デッキとメモ・ゲームのメモ)を改行でつなぎ、ひらがなをカタカナに寄せた文字列を作る式。
+ *
+ * イベントはスカラー副問い合わせで主キーから引く(EXISTS にすると、プランナが表全体を
+ * translate() しながら読む hashed SubPlan を選ぶことがあった)。NULL の項目は concat_ws が飛ばす。
+ * 変換表は定数なので、引数にせず SQL に書き込む。
+ */
+var recordKeywordHaystackSQL = "translate(concat_ws(chr(10), records.memo," +
+	" (SELECT concat_ws(chr(10), oe.title, oe.shop_name, oe.venue) FROM official_events oe WHERE oe.id = records.official_event_id)," +
+	" (SELECT te.title FROM tonamel_events te WHERE te.id = records.tonamel_event_id)," +
+	" (SELECT ue.title FROM unofficial_events ue WHERE ue.id = records.unofficial_event_id" +
+	" AND ue.user_id = records.user_id AND ue.deleted_at IS NULL)," +
+	" (SELECT string_agg(concat_ws(chr(10), m.opponents_deck_info, m.memo," +
+	" (SELECT string_agg(g.memo, chr(10)) FILTER (WHERE g.user_id = records.user_id AND g.deleted_at IS NULL)" +
+	" FROM games g WHERE g.match_id = m.id)), chr(10))" +
+	" FILTER (WHERE m.user_id = records.user_id AND m.deleted_at IS NULL)" +
+	" FROM matches m WHERE m.record_id = records.id))," +
+	" '" + hiraganaChars + "', '" + katakanaChars + "')"
+
+// recordKeywordCondition は、すべての語を含む記録に当たる条件を返す。? は語の数だけあり、
+// recordKeywordArgs が同じ順に埋める。ESCAPE は付けられない書き方(ILIKE ALL)だが、
+// LIKE の既定のエスケープ文字は \ なので、escapeLikePattern のエスケープはそのまま効く。
+func recordKeywordCondition(keywords []string) string {
+	placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(keywords)), ", ")
+
+	return recordKeywordHaystackSQL + " ILIKE ALL (CAST(ARRAY[" + placeholders + "] AS text[]))"
 }
 
-// recordKeywordCondition は1語ぶんの条件。プレースホルダは recordKeywordArgs が同じ数だけ埋める。
-var recordKeywordCondition = "(" + strings.Join([]string{
-	kanaFoldSQL("records.memo"),
-	"EXISTS (SELECT 1 FROM official_events oe WHERE oe.id = records.official_event_id AND (" +
-		kanaFoldSQL("oe.title") + " OR " + kanaFoldSQL("oe.shop_name") + " OR " + kanaFoldSQL("oe.venue") + "))",
-	"EXISTS (SELECT 1 FROM tonamel_events te WHERE te.id = records.tonamel_event_id AND " + kanaFoldSQL("te.title") + ")",
-	"EXISTS (SELECT 1 FROM unofficial_events ue WHERE ue.id = records.unofficial_event_id" +
-		" AND ue.user_id = records.user_id AND ue.deleted_at IS NULL AND " + kanaFoldSQL("ue.title") + ")",
-	"EXISTS (SELECT 1 FROM matches m WHERE m.record_id = records.id" +
-		" AND m.user_id = records.user_id AND m.deleted_at IS NULL AND (" +
-		kanaFoldSQL("m.opponents_deck_info") + " OR " + kanaFoldSQL("m.memo") +
-		" OR EXISTS (SELECT 1 FROM games g WHERE g.match_id = m.id" +
-		" AND g.user_id = records.user_id AND g.deleted_at IS NULL AND " + kanaFoldSQL("g.memo") + ")))",
-}, " OR ") + ")"
-
-// recordKeywordPlaceholders は recordKeywordCondition の ? の数。
-var recordKeywordPlaceholders = strings.Count(recordKeywordCondition, "?")
-
-// recordKeywordArgs は1語ぶんの条件の引数。どのプレースホルダも同じパターンで埋める。
-func recordKeywordArgs(keyword string) []any {
-	pattern := "%" + escapeLikePattern(foldKana(keyword)) + "%"
-
-	args := make([]any, recordKeywordPlaceholders)
-	for i := range args {
-		args[i] = pattern
+// recordKeywordArgs は recordKeywordCondition の引数(語ごとの部分一致のパターン)。
+func recordKeywordArgs(keywords []string) []any {
+	args := make([]any, len(keywords))
+	for i, keyword := range keywords {
+		args[i] = "%" + escapeLikePattern(foldKana(keyword)) + "%"
 	}
 
 	return args

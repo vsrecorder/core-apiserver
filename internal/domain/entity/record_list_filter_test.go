@@ -38,6 +38,15 @@ func TestParseRecordListKeywords(t *testing.T) {
 		_, ok := ParseRecordListKeywords("a b c d e f")
 		require.False(t, ok)
 	})
+
+	t.Run("異常系_NULや不正なUTF-8は受け付けない", func(t *testing.T) {
+		// NUL は空白として扱われず語に残り、PostgreSQL が受け付けずに 500 になる
+		_, ok := ParseRecordListKeywords("a\x00b")
+		require.False(t, ok)
+
+		_, ok = ParseRecordListKeywords("\xff")
+		require.False(t, ok)
+	})
 }
 
 func TestIsValidOfficialEventTypeId(t *testing.T) {

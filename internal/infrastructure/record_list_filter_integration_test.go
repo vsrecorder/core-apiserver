@@ -154,4 +154,70 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, third)
 	})
+
+	t.Run("正常系_対戦環境の範囲は終わりを含まず_例外の公式イベントを足し引きする", func(t *testing.T) {
+		envFilter := func(period entity.RecordListEnvironmentPeriod) *entity.RecordListFilter {
+			return &entity.RecordListFilter{EnvironmentId: "env", EnvironmentPeriod: &period}
+		}
+
+		// 11/22〜11/30(12/01 は含まない)
+		require.Equal(t, []string{"rec-f3", "rec-f2"}, ids(envFilter(entity.RecordListEnvironmentPeriod{From: "2026-11-22", To: "2026-12-01"})))
+		require.Equal(t, []string{"rec-f3", "rec-f2"}, ids(envFilter(entity.RecordListEnvironmentPeriod{From: "2026-11-22", To: "2026-12-06"})))
+		// 範囲内でも別の環境とする大会(9501)を外し、範囲外でもこの環境とする大会(9502、10/10)を足す。
+		// 公式イベントに紐づかない記録(rec-f3 は Tonamel)は除外の対象にならない
+		require.Equal(t, []string{"rec-f3", "rec-f1"}, ids(envFilter(entity.RecordListEnvironmentPeriod{
+			From: "2026-11-22", To: "2026-12-01", IncludeOfficialEventIds: []uint{9502}, ExcludeOfficialEventIds: []uint{9501},
+		})))
+		// いまの環境は終わりで区切らない
+		require.Equal(t, []string{"rec-f4", "rec-f3", "rec-f2"}, ids(envFilter(entity.RecordListEnvironmentPeriod{From: "2026-11-22"})))
+		// 例外で足す大会(9501)には他人の記録(rec-f-oth)も付いているが、返るのは本人の記録だけ
+		require.Equal(t, []string{"rec-f4", "rec-f2"}, ids(envFilter(entity.RecordListEnvironmentPeriod{
+			From: "2026-12-01", IncludeOfficialEventIds: []uint{9501},
+		})))
+		// ほかの条件とは AND で効く
+		require.Equal(t, []string{"rec-f1"}, ids(&entity.RecordListFilter{
+			EnvironmentId:     "env",
+			EnvironmentPeriod: &entity.RecordListEnvironmentPeriod{From: "2026-11-22", IncludeOfficialEventIds: []uint{9502}},
+			DeckId:            "deck-a",
+		}))
+	})
+
+	t.Run("異常系_対戦環境の範囲が解決されていなければエラーを返す", func(t *testing.T) {
+		// 範囲を落として全期間を返すと、絞り込んだつもりの利用者が気づけない
+		_, err := r.FindByUserIdWithFilter(ctx, uid, &entity.RecordListFilter{EnvironmentId: "env"}, 100, 0, time.Time{}, time.Time{})
+		require.Error(t, err)
+	})
+
+	// ここから先は行を足すので、ほかのサブテストより後に置く
+	t.Run("正常系_自分の記録に付いた他人の対戦_ゲームや他人_削除済みの自由形式イベントには当たらない", func(t *testing.T) {
+		// 自分の記録が他人の自由形式イベント・削除済みの自由形式イベントを指している
+		exec(`INSERT INTO unofficial_events (id, created_at, updated_at, deleted_at, user_id, title, date) VALUES
+			('ue-f-oth', now(), now(), NULL,  ?, 'ヨソの大会', '2026-12-08'),
+			('ue-f-del', now(), now(), now(), ?, 'ケシタ大会', '2026-12-09')`, other, uid)
+		exec(`INSERT INTO records (id, created_at, updated_at, user_id, event_date, official_event_id, tonamel_event_id, unofficial_event_id, deck_id) VALUES
+			('rec-f6', '2026-12-08 20:00', now(), ?, '2026-12-08', 0, '', 'ue-f-oth', NULL),
+			('rec-f7', '2026-12-09 20:00', now(), ?, '2026-12-09', 0, '', 'ue-f-del', NULL)`, uid, uid)
+		// 自分の記録(rec-f2)に付いた他人の対戦、自分の対戦(mat-f1)に付いた他人のゲームと削除済みのゲーム
+		exec(`INSERT INTO matches (id, created_at, updated_at, record_id, user_id, bo3_flg, qualifying_round_flg, final_tournament_flg,
+		                           victory_flg, opponents_deck_info, memo) VALUES
+			('mat-f2-oth', now(), now(), 'rec-f2', ?, false, false, false, true, 'ヨソデッキ', 'ヨソモノ'),
+			('mat-f6',     now(), now(), 'rec-f6', ?, false, false, false, true, '', 'ひらがなのめも')`, other, uid)
+		exec(`INSERT INTO games (id, created_at, updated_at, deleted_at, match_id, user_id, memo) VALUES
+			('gm-f1-oth', now(), now(), NULL,  'mat-f1', ?, 'ヨソゲーム'),
+			('gm-f1-del', now(), now(), now(), 'mat-f1', ?, 'ケシタゲーム')`, other, uid)
+
+		for keyword, want := range map[string][]string{
+			"ヨソモノ":   {},         // 他人の対戦のメモ
+			"ヨソデッキ":  {},         // 他人の対戦の相手デッキ
+			"ヨソゲーム":  {},         // 他人のゲームのメモ
+			"ケシタゲーム": {},         // 削除済みのゲームのメモ
+			"ヨソの大会":  {},         // 他人の自由形式イベント
+			"ケシタ大会":  {},         // 削除済みの自由形式イベント
+			"メモ":     {"rec-f6"}, // 列がひらがなでも、カタカナの語で当たる
+			"_":      {},         // 1文字のワイルドカードとしては効かない
+			`\`:      {},         // エスケープ文字そのものも文字どおりに扱う
+		} {
+			require.Equal(t, want, ids(&entity.RecordListFilter{Keywords: []string{keyword}}), keyword)
+		}
+	})
 }

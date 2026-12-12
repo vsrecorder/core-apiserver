@@ -100,11 +100,14 @@ authentication → authorization → validation → ハンドラ
   見せる機能を作るときは、ここを開け直さず、返す項目を絞った専用の API を別に用意する
   （`internal/controller/record.go` の `RegisterRoute` のコメント）。
 - 記録の一覧の絞り込み（`event_type`・`deck_id`・`from_date`・`to_date`・`keyword`・`tag_id`・
-  `official_type_id`）は `entity.RecordListFilter` にまとめ、`Record.FindByUserIdWithFilter` の1か所で
+  `official_type_id`・`environment_id`）は `entity.RecordListFilter` にまとめ、`Record.FindByUserIdWithFilter` の1か所で
   SQL にする（カーソルの有無・デッキの有無で分かれていた4本を 2026-12-12 に1本へ統合した）。
   条件を足すときもここへ足す。`user_id` の条件はどの絞り込みでも外さない。キーワードの探し先
   （イベント名・会場・対戦とゲームのメモ・相手デッキ）は `infrastructure/record_keyword.go`。
   意味の確認は実DBの `TestIntegrationRecordListFilter` で行う。
+  `environment_id` は日付に置き換えず、usecase が環境別の成績と同じ `buildStatPeriod` で範囲に解決して
+  渡す（いまの環境は終了日で区切らない・`official_event_environments` の例外）。呼び出し側で環境を
+  暦日に直すと、レポートの数字と一覧の件数が食い違う。
 
 ### エラーの扱い
 

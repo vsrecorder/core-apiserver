@@ -267,7 +267,8 @@ func (i *Record) FindByUserIdWithFilter(
 	}
 
 	if len(filter.Keywords) > 0 {
-		tx = tx.Where(recordKeywordCondition(filter.Keywords), recordKeywordArgs(filter.Keywords)...)
+		condition, args := recordKeywordQuery(filter.Keywords)
+		tx = tx.Where(condition, args...)
 	}
 
 	if !cursorCreatedAt.IsZero() {

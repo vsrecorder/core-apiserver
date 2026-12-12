@@ -77,7 +77,7 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 
 	exec(`INSERT INTO matches (id, created_at, updated_at, deleted_at, record_id, user_id, bo3_flg, qualifying_round_flg, final_tournament_flg,
 	                           victory_flg, opponents_deck_info, memo) VALUES
-		('mat-f1',    now(), now(), NULL,  'rec-f1',    ?, false, false, false, true,  'サーナイトex', ''),
+		('mat-f1',    now(), now(), NULL,  'rec-f1',    ?, false, false, false, true,  'サーナイトex', 'CLに向けた調整'),
 		('mat-f3',    now(), now(), NULL,  'rec-f3',    ?, false, false, false, false, 'ドラパルトex', '先攻でワンキルされた'),
 		('mat-f4del', now(), now(), now(), 'rec-f4',    ?, false, false, false, true,  'ピカチュウex', ''),
 		('mat-f-oth', now(), now(), NULL,  'rec-f-oth', ?, false, false, false, true,  'サーナイトex', 'ワンキル')`,
@@ -167,6 +167,21 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 		} {
 			require.Equal(t, want, ids(&entity.RecordListFilter{Keywords: []string{keyword}}), keyword)
 		}
+	})
+
+	t.Run("正常系_CLとチャンピオンズリーグは同じものとして当たる", func(t *testing.T) {
+		// rec-f2 は大会名「チャンピオンズリーグ2027 千葉」、rec-f1 は対戦のメモに「CL」
+		for _, keyword := range []string{"CL", "cl", "ＣＬ", "チャンピオンズリーグ", "ちゃんぴおんずりーぐ"} {
+			require.Equal(t, []string{"rec-f2", "rec-f1"}, ids(&entity.RecordListFilter{Keywords: []string{keyword}}), keyword)
+		}
+		// ほかの語と一緒なら、すべてを含む記録(正規表現の側でも大文字小文字・ひらがなを区別しない)
+		require.Equal(t, []string{"rec-f2"}, ids(&entity.RecordListFilter{Keywords: []string{"CL", "幕張"}}))
+		require.Equal(t, []string{"rec-f1"}, ids(&entity.RecordListFilter{Keywords: []string{"cl", "さーないとEX"}}))
+		// 記号は正規表現として効かない
+		require.Equal(t, []string{}, ids(&entity.RecordListFilter{Keywords: []string{"CL", "."}}))
+		require.Equal(t, []string{}, ids(&entity.RecordListFilter{Keywords: []string{"CL", "%"}}))
+		// 語全体が一致したときだけ言い換える(「チャンピオンズ」は部分一致のまま)
+		require.Equal(t, []string{"rec-f2"}, ids(&entity.RecordListFilter{Keywords: []string{"チャンピオンズ"}}))
 	})
 
 	t.Run("正常系_キーワードの語はすべてを含む記録に当たる", func(t *testing.T) {

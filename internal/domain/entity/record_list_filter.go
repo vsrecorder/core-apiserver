@@ -12,6 +12,12 @@ import (
  * 一覧は本人の記録だけを返す。どの条件を指定しても、利用者(uid)での絞り込みは外れない
  * (リポジトリの FindByUserIdWithFilter が必ず付ける)。
  */
+// 使用デッキの状態(RecordListFilter.DeckStatus)
+const (
+	RecordListDeckStatusInUse    = "inuse"
+	RecordListDeckStatusArchived = "archived"
+)
+
 // RecordListTagMaxCount は一覧の絞り込みで指定できるタグの数の上限。
 const RecordListTagMaxCount = 10
 
@@ -20,6 +26,11 @@ type RecordListFilter struct {
 	EventType string
 	// DeckId は使用デッキ。
 	DeckId string
+	// DeckStatus は使用デッキの状態("inuse" / "archived")。
+	// inuse は利用中のデッキ(本人の、アーカイブも削除もされていないデッキ。GET /decks/all と同じ)を使った記録、
+	// archived はデッキを使った記録のうち、そのデッキが利用中でないもの(アーカイブ済み・削除済み)。
+	// デッキを使っていない記録はどちらにも当たらない。
+	DeckStatus string
 	// From / To は対戦した日の範囲(YYYY-MM-DD、両端を含む)。
 	// どちらかを指定すると、対戦した日が未設定の記録は含まれなくなる。
 	From string

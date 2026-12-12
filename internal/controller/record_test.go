@@ -423,6 +423,7 @@ func test_RecordController_GetByUserId(t *testing.T) {
 			Season:               "2026",
 			StandardRegulationId: "HIJ",
 			RegulationId:         2,
+			DeckStatus:           "archived",
 		}
 
 		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, filter, 10, 0, time.Time{}, time.Time{}).Return([]*entity.Record{}, nil)
@@ -439,6 +440,7 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		query.Set("season", "2026")
 		query.Set("standard_regulation_id", "HIJ")
 		query.Set("regulation_id", "2")
+		query.Set("deck_status", "archived")
 
 		w := httptest.NewRecorder()
 
@@ -473,6 +475,7 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		{"異常系_デッキのIDが不正なUTF-8なら400を返す", url.Values{"deck_id": {"\xff"}}},
 		{"異常系_対戦環境のIDが長すぎれば400を返す", url.Values{"environment_id": {"m6a456789"}}},
 		{"異常系_対戦環境のIDにNULがあれば400を返す", url.Values{"environment_id": {"m6\x00"}}},
+		{"異常系_知らない使用デッキの状態なら400を返す", url.Values{"deck_status": {"all"}}},
 		{"異常系_知らないレギュレーションの区分なら400を返す", url.Values{"regulation_id": {"9"}}},
 		{"異常系_レギュレーションの区分が数でなければ400を返す", url.Values{"regulation_id": {"HIJ"}}},
 		{"異常系_レギュレーションの区分が0なら400を返す", url.Values{"regulation_id": {"0"}}},

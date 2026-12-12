@@ -174,6 +174,67 @@ func (i *Deck) FindAll(
 	return ret, nil
 }
 
+// usedDeckResult は FindUsedByUserId の1行。
+type usedDeckResult struct {
+	Id       string
+	Name     string
+	Archived bool
+}
+
+// FindUsedByUserId は本人の記録(削除済みを除く)で使ったデッキを、ID(ULID)の新しい順に返す。
+//
+// 対戦の有無は問わない(デッキの使用状況は対戦から数えるので、対戦の無い記録のデッキが載らない)。
+// 削除済みのデッキも、記録が残っていれば名前ごと返す。利用中かどうか(archived の反対)は、
+// 記録の一覧の deck_status(record.go の inUseDeck)と同じ条件で決める。
+func (i *Deck) FindUsedByUserId(
+	ctx context.Context,
+	uid string,
+) ([]*entity.UsedDeck, error) {
+	var results []usedDeckResult
+
+	if tx := i.db.WithContext(ctx).Raw(`
+		SELECT
+			used.deck_id AS id,
+			COALESCE(decks.name, '') AS name,
+			NOT (
+				decks.id IS NOT NULL AND decks.user_id = used.user_id
+				AND decks.archived_at IS NULL AND decks.deleted_at IS NULL
+			) AS archived
+		FROM (
+			SELECT DISTINCT deck_id, user_id
+			FROM records
+			WHERE user_id = ? AND deleted_at IS NULL AND COALESCE(deck_id, '') <> ''
+		) AS used
+		LEFT JOIN decks ON decks.id = used.deck_id
+		ORDER BY used.deck_id DESC
+	`, uid).Scan(&results); tx.Error != nil {
+		logError(ctx, tx.Error)
+		return nil, tx.Error
+	}
+
+	ids := make([]string, 0, len(results))
+	for _, r := range results {
+		ids = append(ids, r.Id)
+	}
+	spritesByDeckId, err := findDeckPokemonSpritesByDeckIds(ctx, i.db, ids)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	ret := make([]*entity.UsedDeck, 0, len(results))
+	for _, r := range results {
+		ret = append(ret, &entity.UsedDeck{
+			Id:             r.Id,
+			Name:           r.Name,
+			Archived:       r.Archived,
+			PokemonSprites: spritesByDeckId[r.Id],
+		})
+	}
+
+	return ret, nil
+}
+
 func (i *Deck) FindById(
 	ctx context.Context,
 	id string,

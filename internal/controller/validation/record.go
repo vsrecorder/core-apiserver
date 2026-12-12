@@ -82,6 +82,7 @@ const recordListStandardRegulationIdMaxLength = 9
  *   - keyword: 空白区切りの語(すべてを含む記録)。長すぎる・語が多すぎるなら 400
  *   - tag_id: 記録に付いているタグ。カンマ区切りで最大 10 個(順位のタグどうしは「いずれか」、ほかは「すべて」)
  *   - official_type_id: 公式イベントの種別(official_events.type_id)。知らない種別なら 400
+ *   - deck_status: 使用デッキの状態(inuse / archived)。ほかの値なら 400
  *   - regulation_id: 記録のレギュレーション(スタンダード・エクストラ・殿堂・その他)。知らない値なら 400
  *     (統計の regulation_id は知らない値を「絞らない」に丸めるが、一覧は種別と同じく 400 にする)
  *   - season: シーズン(YYYY)。形が違えば 400、知らないシーズンは usecase が 400 にする
@@ -147,6 +148,14 @@ func parseRecordListFilter(ctx *gin.Context) (*entity.RecordListFilter, error) {
 			return nil, errors.New("invalid environment_id")
 		}
 		filter.EnvironmentId = environmentId
+	}
+
+	switch value := helper.GetQueryDeckStatus(ctx); value {
+	case "":
+	case entity.RecordListDeckStatusInUse, entity.RecordListDeckStatusArchived:
+		filter.DeckStatus = value
+	default:
+		return nil, errors.New("invalid deck_status")
 	}
 
 	if value := helper.GetQueryRegulationId(ctx); value != "" {

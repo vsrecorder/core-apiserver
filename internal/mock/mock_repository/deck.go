@@ -130,6 +130,21 @@ func (mr *MockDeckInterfaceMockRecorder) FindByUserIdOnCursor(ctx, uid, archived
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByUserIdOnCursor", reflect.TypeOf((*MockDeckInterface)(nil).FindByUserIdOnCursor), ctx, uid, archivedFlg, limit, cursor)
 }
 
+// FindUsedByUserId mocks base method.
+func (m *MockDeckInterface) FindUsedByUserId(ctx context.Context, uid string) ([]*entity.UsedDeck, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindUsedByUserId", ctx, uid)
+	ret0, _ := ret[0].([]*entity.UsedDeck)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindUsedByUserId indicates an expected call of FindUsedByUserId.
+func (mr *MockDeckInterfaceMockRecorder) FindUsedByUserId(ctx, uid any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindUsedByUserId", reflect.TypeOf((*MockDeckInterface)(nil).FindUsedByUserId), ctx, uid)
+}
+
 // ReplacePokemonSprites mocks base method.
 func (m *MockDeckInterface) ReplacePokemonSprites(ctx context.Context, deckId string, sprites []*entity.PokemonSprite) error {
 	m.ctrl.T.Helper()

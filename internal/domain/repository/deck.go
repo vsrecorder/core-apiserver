@@ -13,6 +13,13 @@ type DeckInterface interface {
 		uid string,
 	) ([]*entity.Deck, error)
 
+	// FindUsedByUserId は本人の記録で使ったデッキを、ID(ULID)の新しい順に返す。
+	// アーカイブ済み・削除済みのデッキも含む(Archived で見分ける)。
+	FindUsedByUserId(
+		ctx context.Context,
+		uid string,
+	) ([]*entity.UsedDeck, error)
+
 	FindById(
 		ctx context.Context,
 		id string,

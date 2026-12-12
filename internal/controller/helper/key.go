@@ -140,17 +140,6 @@ func GetLeagueType(ctx *gin.Context) uint {
 	return leagueType
 }
 
-func SetEventType(ctx *gin.Context, value string) {
-	ctx.Set("event_type", value)
-}
-
-func GetEventType(ctx *gin.Context) string {
-	value, _ := ctx.Get("event_type")
-	eventType, _ := value.(string)
-
-	return eventType
-}
-
 func SetOfficialEventId(ctx *gin.Context, value uint) {
 	ctx.Set("official_event_id", value)
 }
@@ -160,6 +149,21 @@ func GetOfficialEventId(ctx *gin.Context) uint {
 	officialEventId, _ := value.(uint)
 
 	return officialEventId
+}
+
+// SetRecordListFilter は GET /records の絞り込み(validation.RecordGetMiddleware が検査済み)を載せる。
+func SetRecordListFilter(ctx *gin.Context, value *entity.RecordListFilter) {
+	ctx.Set("record_list_filter", value)
+}
+
+// GetRecordListFilter は SetRecordListFilter で載せた絞り込みを返す。載っていなければ空の絞り込み。
+func GetRecordListFilter(ctx *gin.Context) *entity.RecordListFilter {
+	value, _ := ctx.Get("record_list_filter")
+	if filter, ok := value.(*entity.RecordListFilter); ok && filter != nil {
+		return filter
+	}
+
+	return &entity.RecordListFilter{}
 }
 
 func SetDeckId(ctx *gin.Context, value string) {

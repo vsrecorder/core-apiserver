@@ -2143,7 +2143,7 @@ func TestIntegrationRecordTagRepository(t *testing.T) {
 	t.Run("正常系_一覧取得でも付与タグがまとめて載る", func(t *testing.T) {
 		require.NoError(t, r.ReplaceRecordTags(ctx, "rec-t1", []string{"rtag-p1", "rtag-2"}))
 
-		records, err := recordRepository.FindByUserId(ctx, uid, 10, 0, "")
+		records, err := recordRepository.FindByUserIdWithFilter(ctx, uid, &entity.RecordListFilter{}, 10, 0, time.Time{}, time.Time{})
 		require.NoError(t, err)
 		require.Len(t, records, 1)
 		require.Len(t, records[0].Tags, 2)

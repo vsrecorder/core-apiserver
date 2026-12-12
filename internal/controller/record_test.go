@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -212,9 +213,8 @@ func test_RecordController_GetByUserId(t *testing.T) {
 
 		limit := 10
 		offset := 0
-		eventType := ""
 
-		mockUsecase.EXPECT().FindByUserId(gomock.Any(), uid, limit, offset, eventType).Return(records, nil)
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{}, limit, offset, time.Time{}, time.Time{}).Return(records, nil)
 
 		w := httptest.NewRecorder()
 
@@ -245,9 +245,8 @@ func test_RecordController_GetByUserId(t *testing.T) {
 
 		limit := 10
 		offset := 0
-		eventType := ""
 
-		mockUsecase.EXPECT().FindByUserId(gomock.Any(), uid, limit, offset, eventType).Return(records, nil)
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{}, limit, offset, time.Time{}, time.Time{}).Return(records, nil)
 
 		w := httptest.NewRecorder()
 
@@ -273,9 +272,8 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		limit := 10
 		offset := 0
 		cursor := encodeTestCursor(time.Time{}, time.Time{})
-		eventType := ""
 
-		mockUsecase.EXPECT().FindByUserId(gomock.Any(), uid, limit, offset, eventType).Return(records, nil)
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{}, limit, offset, time.Time{}, time.Time{}).Return(records, nil)
 
 		w := httptest.NewRecorder()
 
@@ -295,7 +293,7 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		require.Equal(t, "{\"limit\":10,\"offset\":0,\"cursor\":\""+cursor+"\",\"records\":[]}", w.Body.String())
 	})
 
-	t.Run("正常系_カーソル指定時はFindByUserIdOnCursorで取得する", func(t *testing.T) {
+	t.Run("正常系_カーソル指定時はその続きを取得する", func(t *testing.T) {
 		record := entity.Record{
 			UserId: uid,
 		}
@@ -310,9 +308,8 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		require.NoError(t, err)
 		cursorCreatedAt, err := time.Parse(time.RFC3339, time.Now().Local().Format(time.RFC3339))
 		require.NoError(t, err)
-		eventType := ""
 
-		mockUsecase.EXPECT().FindByUserIdOnCursor(gomock.Any(), uid, limit, cursorEventDate, cursorCreatedAt, eventType).Return(records, nil)
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{}, limit, offset, cursorEventDate, cursorCreatedAt).Return(records, nil)
 
 		compositeCursor := encodeTestCursor(cursorEventDate, cursorCreatedAt)
 
@@ -338,9 +335,8 @@ func test_RecordController_GetByUserId(t *testing.T) {
 	t.Run("異常系_ユースケースのエラーで500を返す", func(t *testing.T) {
 		limit := 10
 		offset := 0
-		eventType := ""
 
-		mockUsecase.EXPECT().FindByUserId(gomock.Any(), uid, limit, offset, eventType).Return(nil, errors.New(""))
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{}, limit, offset, time.Time{}, time.Time{}).Return(nil, errors.New(""))
 
 		w := httptest.NewRecorder()
 
@@ -359,7 +355,7 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		cursorCreatedAt, err := time.Parse(time.RFC3339, time.Now().Local().Format(time.RFC3339))
 		require.NoError(t, err)
 
-		mockUsecase.EXPECT().FindByUserIdOnCursor(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, errors.New(""))
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil, errors.New(""))
 
 		compositeCursor := encodeTestCursor(cursorEventDate, cursorCreatedAt)
 
@@ -373,6 +369,64 @@ func test_RecordController_GetByUserId(t *testing.T) {
 
 		require.Equal(t, http.StatusInternalServerError, w.Code)
 	})
+	t.Run("正常系_絞り込みのクエリを読んでユースケースへ渡す", func(t *testing.T) {
+		filter := &entity.RecordListFilter{
+			EventType: "official",
+			DeckId:    "01JDECK0000000000000000000",
+			From:      "2026-11-01",
+			To:        "2026-11-30",
+			// 全角の空白でも区切り、重複は除く
+			Keywords:            []string{"サーナイト", "幕張"},
+			TagId:               "01JTAG00000000000000000000",
+			OfficialEventTypeId: 1,
+		}
+
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, filter, 10, 0, time.Time{}, time.Time{}).Return([]*entity.Record{}, nil)
+
+		query := url.Values{}
+		query.Set("event_type", "official")
+		query.Set("deck_id", "01JDECK0000000000000000000")
+		query.Set("from_date", "2026-11-01")
+		query.Set("to_date", "2026-11-30")
+		query.Set("keyword", " サーナイト　幕張 サーナイト ")
+		query.Set("tag_id", "01JTAG00000000000000000000")
+		query.Set("official_type_id", "1")
+
+		w := httptest.NewRecorder()
+
+		req, err := http.NewRequest("GET", RecordsPath+"?"+query.Encode(), nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+	})
+
+	for _, tt := range []struct {
+		name  string
+		query url.Values
+	}{
+		{"異常系_日付の形式が違えば400を返す", url.Values{"from_date": {"2026/11/01"}}},
+		{"異常系_開始日が終了日より後なら400を返す", url.Values{"from_date": {"2026-12-01"}, "to_date": {"2026-11-30"}}},
+		{"異常系_知らない公式イベントの種別なら400を返す", url.Values{"official_type_id": {"5"}}},
+		{"異常系_公式イベントの種別が数でなければ400を返す", url.Values{"official_type_id": {"gym"}}},
+		{"異常系_キーワードが長すぎれば400を返す", url.Values{"keyword": {strings.Repeat("あ", entity.RecordListKeywordMaxLength+1)}}},
+		{"異常系_キーワードの語が多すぎれば400を返す", url.Values{"keyword": {"a b c d e f"}}},
+		{"異常系_タグのIDが長すぎれば400を返す", url.Values{"tag_id": {strings.Repeat("A", 27)}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+
+			req, err := http.NewRequest("GET", RecordsPath+"?"+tt.query.Encode(), nil)
+			require.NoError(t, err)
+			setJWTAuthHeader(t, req, uid, secretKey)
+
+			c.router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusBadRequest, w.Code)
+		})
+	}
 }
 
 // recordRequestBodyWithoutPrivateFlg は、private_flg のキーを含まない記録の要求本文を返す。

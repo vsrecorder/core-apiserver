@@ -68,21 +68,16 @@ type RecordInterface interface {
 		id string,
 	) (*entity.Record, error)
 
-	FindByUserId(
+	// FindByUserIdWithFilter は uid 自身の記録の一覧を、絞り込みを掛けて返す
+	// (repository.RecordInterface.FindByUserIdWithFilter)。
+	FindByUserIdWithFilter(
 		ctx context.Context,
 		uid string,
+		filter *entity.RecordListFilter,
 		limit int,
 		offset int,
-		eventType string,
-	) ([]*entity.Record, error)
-
-	FindByUserIdOnCursor(
-		ctx context.Context,
-		uid string,
-		limit int,
 		cursorEventDate time.Time,
 		cursorCreatedAt time.Time,
-		eventType string,
 	) ([]*entity.Record, error)
 
 	FindByOfficialEventId(
@@ -99,27 +94,8 @@ type RecordInterface interface {
 		offset int,
 	) ([]*entity.Record, error)
 
-	// FindByDeckId / FindByDeckIdOnCursor / FindByDeckCodeId は uid 自身の記録に限って返す
-	// (他人のデッキIDを指定しても、その人の記録は返らない)。
-	FindByDeckId(
-		ctx context.Context,
-		uid string,
-		deckId string,
-		limit int,
-		offset int,
-		eventType string,
-	) ([]*entity.Record, error)
-
-	FindByDeckIdOnCursor(
-		ctx context.Context,
-		uid string,
-		deckId string,
-		limit int,
-		cursorEventDate time.Time,
-		cursorCreatedAt time.Time,
-		eventType string,
-	) ([]*entity.Record, error)
-
+	// FindByDeckCodeId は uid 自身の記録に限って返す
+	// (他人のデッキコードIDを指定しても、その人の記録は返らない)。
 	FindByDeckCodeId(
 		ctx context.Context,
 		uid string,
@@ -235,32 +211,16 @@ func (u *Record) FindById(
 	return record, nil
 }
 
-func (u *Record) FindByUserId(
+func (u *Record) FindByUserIdWithFilter(
 	ctx context.Context,
 	uid string,
+	filter *entity.RecordListFilter,
 	limit int,
 	offset int,
-	eventType string,
-) ([]*entity.Record, error) {
-	records, err := u.repository.FindByUserId(ctx, uid, limit, offset, eventType)
-
-	if err != nil {
-		logError(ctx, err)
-		return nil, err
-	}
-
-	return records, nil
-}
-
-func (u *Record) FindByUserIdOnCursor(
-	ctx context.Context,
-	uid string,
-	limit int,
 	cursorEventDate time.Time,
 	cursorCreatedAt time.Time,
-	eventType string,
 ) ([]*entity.Record, error) {
-	records, err := u.repository.FindByUserIdOnCursor(ctx, uid, limit, cursorEventDate, cursorCreatedAt, eventType)
+	records, err := u.repository.FindByUserIdWithFilter(ctx, uid, filter, limit, offset, cursorEventDate, cursorCreatedAt)
 
 	if err != nil {
 		logError(ctx, err)
@@ -293,43 +253,6 @@ func (u *Record) FindByTonamelEventId(
 	offset int,
 ) ([]*entity.Record, error) {
 	records, err := u.repository.FindByTonamelEventId(ctx, tonamelEventId, limit, offset)
-
-	if err != nil {
-		logError(ctx, err)
-		return nil, err
-	}
-
-	return records, nil
-}
-
-func (u *Record) FindByDeckId(
-	ctx context.Context,
-	uid string,
-	deckId string,
-	limit int,
-	offset int,
-	eventType string,
-) ([]*entity.Record, error) {
-	records, err := u.repository.FindByDeckId(ctx, uid, deckId, limit, offset, eventType)
-
-	if err != nil {
-		logError(ctx, err)
-		return nil, err
-	}
-
-	return records, nil
-}
-
-func (u *Record) FindByDeckIdOnCursor(
-	ctx context.Context,
-	uid string,
-	deckId string,
-	limit int,
-	cursorEventDate time.Time,
-	cursorCreatedAt time.Time,
-	eventType string,
-) ([]*entity.Record, error) {
-	records, err := u.repository.FindByDeckIdOnCursor(ctx, uid, deckId, limit, cursorEventDate, cursorCreatedAt, eventType)
 
 	if err != nil {
 		logError(ctx, err)

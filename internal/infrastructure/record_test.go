@@ -60,17 +60,14 @@ func TestRecordInfrastructure(t *testing.T) {
 	for scenario, fn := range map[string]func(
 		t *testing.T,
 	){
-		"FindById":              test_RecordInfrastructure_FindById,
-		"FindByUserId":          test_RecordInfrastructure_FindByUserId,
-		"FindByUserIdOnCursor":  test_RecordInfrastructure_FindByUserIdOnCursor,
-		"FindByOfficialEventId": test_RecordInfrastructure_FindByOfficialEventId,
-		"FindByTonamelEventId":  test_RecordInfrastructure_FindByTonamelEventId,
-		"FindByDeckId":          test_RecordInfrastructure_FindByDeckId,
-		"FindByDeckIdOnCursor":  test_RecordInfrastructure_FindByDeckIdOnCursor,
-		"FindByDeckCodeId":      test_RecordInfrastructure_FindByDeckCodeId,
-		"DeleteByUserId":        test_RecordInfrastructure_DeleteByUserId,
-		"Save":                  test_RecordInfrastructure_Save,
-		"Delete":                test_RecordInfrastructure_Delete,
+		"FindById":               test_RecordInfrastructure_FindById,
+		"FindByUserIdWithFilter": test_RecordInfrastructure_FindByUserIdWithFilter,
+		"FindByOfficialEventId":  test_RecordInfrastructure_FindByOfficialEventId,
+		"FindByTonamelEventId":   test_RecordInfrastructure_FindByTonamelEventId,
+		"FindByDeckCodeId":       test_RecordInfrastructure_FindByDeckCodeId,
+		"DeleteByUserId":         test_RecordInfrastructure_DeleteByUserId,
+		"Save":                   test_RecordInfrastructure_Save,
+		"Delete":                 test_RecordInfrastructure_Delete,
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			fn(t)
@@ -127,156 +124,6 @@ func test_RecordInfrastructure_FindById(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, "01HD7Y3K8D6FDHMHTZ2GT41TN2", record.ID)
-}
-
-func test_RecordInfrastructure_FindByUserId(t *testing.T) {
-	r, mock, err := setup4RecordInfrastructure()
-	require.NoError(t, err)
-
-	datetime := time.Now().Local()
-	limit := 10
-	offset := 10
-	eventType := ""
-
-	rows := sqlmock.NewRows([]string{
-		"id",
-		"created_at",
-		"updated_at",
-		"deleted_at",
-		"official_event_id",
-		"tonamel_event_id",
-		"friend_id",
-		"user_id",
-		"deck_id",
-		"deck_code_id",
-		"private_flg",
-		"tcg_meister_url",
-		"memo",
-	}).AddRow(
-		"01HD7Y3K8D6FDHMHTZ2GT41TN2",
-		datetime,
-		datetime,
-		gorm.DeletedAt{},
-		236790,
-		"",
-		"",
-		"CeQ0Oa9g9uRThL11lj4l45VAg8p1",
-		"",
-		"",
-		false,
-		"",
-		"",
-	)
-
-	mock.ExpectQuery(regexp.QuoteMeta(
-		`SELECT * FROM "records" WHERE user_id = $1 AND "records"."deleted_at" IS NULL ORDER BY event_date DESC NULLS LAST, created_at DESC LIMIT $2 OFFSET $3`,
-	)).WithArgs(
-		"CeQ0Oa9g9uRThL11lj4l45VAg8p1",
-		limit,
-		offset,
-	).WillReturnRows(rows)
-
-	expectRecordTagsQuery(mock)
-
-	records, err := r.FindByUserId(context.Background(), "CeQ0Oa9g9uRThL11lj4l45VAg8p1", limit, offset, eventType)
-
-	require.NoError(t, err)
-	require.Equal(t, 1, len(records))
-	require.Equal(t, "CeQ0Oa9g9uRThL11lj4l45VAg8p1", records[0].UserId)
-}
-
-func test_RecordInfrastructure_FindByUserIdOnCursor(t *testing.T) {
-	r, mock, err := setup4RecordInfrastructure()
-	require.NoError(t, err)
-
-	cursorEventDate := time.Now().Local()
-	cursorCreatedAt := time.Now().Local()
-	datetime := time.Now().Local()
-	limit := 10
-	eventType := ""
-
-	// event_date あり区間のカーソル
-	{
-		rows := sqlmock.NewRows([]string{
-			"id",
-			"created_at",
-			"updated_at",
-			"deleted_at",
-			"official_event_id",
-			"tonamel_event_id",
-			"friend_id",
-			"user_id",
-			"deck_id",
-			"deck_code_id",
-			"private_flg",
-			"tcg_meister_url",
-			"memo",
-		}).AddRow(
-			"01HD7Y3K8D6FDHMHTZ2GT41TN2",
-			datetime,
-			datetime,
-			gorm.DeletedAt{},
-			236790,
-			"",
-			"",
-			"CeQ0Oa9g9uRThL11lj4l45VAg8p1",
-			"",
-			"",
-			false,
-			"",
-			"",
-		)
-
-		mock.ExpectQuery(regexp.QuoteMeta(
-			`SELECT * FROM "records" WHERE (((event_date < $1 AND event_date IS NOT NULL) OR (event_date = $2 AND created_at < $3) OR event_date IS NULL) AND user_id = $4) AND "records"."deleted_at" IS NULL ORDER BY event_date DESC NULLS LAST, created_at DESC LIMIT $5`,
-		)).WithArgs(
-			cursorEventDate,
-			cursorEventDate,
-			cursorCreatedAt,
-			"CeQ0Oa9g9uRThL11lj4l45VAg8p1",
-			limit,
-		).WillReturnRows(rows)
-
-		expectRecordTagsQuery(mock)
-
-		records, err := r.FindByUserIdOnCursor(context.Background(), "CeQ0Oa9g9uRThL11lj4l45VAg8p1", limit, cursorEventDate, cursorCreatedAt, eventType)
-
-		require.NoError(t, err)
-		require.Equal(t, 1, len(records))
-		require.Equal(t, "CeQ0Oa9g9uRThL11lj4l45VAg8p1", records[0].UserId)
-	}
-
-	// event_date なし区間のカーソル（cursorEventDate がゼロ）
-	{
-		rows := sqlmock.NewRows([]string{
-			"id",
-			"created_at",
-			"updated_at",
-			"deleted_at",
-			"official_event_id",
-			"tonamel_event_id",
-			"friend_id",
-			"user_id",
-			"deck_id",
-			"deck_code_id",
-			"private_flg",
-			"tcg_meister_url",
-			"memo",
-		})
-
-		mock.ExpectQuery(regexp.QuoteMeta(
-			`SELECT * FROM "records" WHERE ((event_date IS NULL AND created_at < $1) AND user_id = $2) AND "records"."deleted_at" IS NULL ORDER BY event_date DESC NULLS LAST, created_at DESC LIMIT $3`,
-		)).WithArgs(
-			cursorCreatedAt,
-			"CeQ0Oa9g9uRThL11lj4l45VAg8p1",
-			limit,
-		).WillReturnRows(rows)
-
-		records, err := r.FindByUserIdOnCursor(context.Background(), "CeQ0Oa9g9uRThL11lj4l45VAg8p1", limit, time.Time{}, cursorCreatedAt, eventType)
-
-		require.NoError(t, err)
-		require.Equal(t, 0, len(records))
-	}
 }
 
 func test_RecordInfrastructure_FindByOfficialEventId(t *testing.T) {
@@ -391,65 +238,6 @@ func test_RecordInfrastructure_FindByTonamelEventId(t *testing.T) {
 	require.Equal(t, "YFUVY", records[0].TonamelEventId)
 }
 
-func test_RecordInfrastructure_FindByDeckId(t *testing.T) {
-	r, mock, err := setup4RecordInfrastructure()
-	require.NoError(t, err)
-
-	datetime := time.Now().Local()
-	limit := 10
-	offset := 10
-	eventType := ""
-
-	rows := sqlmock.NewRows([]string{
-		"id",
-		"created_at",
-		"updated_at",
-		"deleted_at",
-		"official_event_id",
-		"tonamel_event_id",
-		"friend_id",
-		"user_id",
-		"deck_id",
-		"deck_code_id",
-		"private_flg",
-		"tcg_meister_url",
-		"memo",
-	}).AddRow(
-		"01HD7Y3K8D6FDHMHTZ2GT41TN2",
-		datetime,
-		datetime,
-		gorm.DeletedAt{},
-		236790,
-		"",
-		"",
-		"CeQ0Oa9g9uRThL11lj4l45VAg8p1",
-		"01JHAKSVXZ4XW91TDQ8EDP1N8P",
-		"",
-		false,
-		"",
-		"",
-	)
-
-	mock.ExpectQuery(regexp.QuoteMeta(
-		`SELECT * FROM "records" WHERE (user_id = $1 AND deck_id = $2) AND "records"."deleted_at" IS NULL ORDER BY event_date DESC NULLS LAST, created_at DESC LIMIT $3 OFFSET $4`,
-	)).WithArgs(
-		"CeQ0Oa9g9uRThL11lj4l45VAg8p1",
-		"01JHAKSVXZ4XW91TDQ8EDP1N8P",
-		limit,
-		offset,
-	).WillReturnRows(rows)
-
-	expectRecordTagsQuery(mock)
-
-	records, err := r.FindByDeckId(context.Background(), "CeQ0Oa9g9uRThL11lj4l45VAg8p1", "01JHAKSVXZ4XW91TDQ8EDP1N8P", limit, offset, eventType)
-
-	require.NoError(t, err)
-	require.Equal(t, 1, len(records))
-	require.Equal(t, "01JHAKSVXZ4XW91TDQ8EDP1N8P", records[0].DeckId)
-}
-
-// 退会時の一括削除。記録の件数によらず、対局→対戦結果→自由形式イベント→記録の
-// 順に1文ずつ発行することを確認する(記録ごとにクエリを撃たない)。
 func test_RecordInfrastructure_DeleteByUserId(t *testing.T) {
 	r, mock, err := setup4RecordInfrastructure()
 	require.NoError(t, err)

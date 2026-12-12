@@ -1,6 +1,10 @@
 package validation
 
 import (
+	"errors"
+	"strconv"
+	"time"
+
 	"github.com/gin-gonic/gin"
 
 	"github.com/vsrecorder/core-apiserver/internal/controller/apierror"
@@ -35,14 +39,84 @@ func RecordGetMiddleware() gin.HandlerFunc {
 			return
 		}
 
+		filter, err := parseRecordListFilter(ctx)
+		if err != nil {
+			apierror.ErrBadRequest.JSON(ctx, err)
+			return
+		}
+		filter.EventType = eventType
+		filter.DeckId = helper.GetQueryDeckId(ctx)
+
 		helper.SetLimit(ctx, limit)
 		helper.SetOffset(ctx, offset)
 		helper.SetCursorEventDate(ctx, cursorEventDate)
 		helper.SetCursorCreatedAt(ctx, cursorCreatedAt)
-		helper.SetEventType(ctx, eventType)
-
-		helper.SetDeckId(ctx, helper.GetQueryDeckId(ctx))
+		helper.SetRecordListFilter(ctx, filter)
 	}
+}
+
+// recordListTagIdMaxLength は tag_id の長さの上限(タグの ID は ULID の 26 文字)。
+const recordListTagIdMaxLength = 26
+
+/*
+ * parseRecordListFilter は GET /records の絞り込みのうち、期間・キーワード・タグ・公式イベントの種別を読む
+ * (種類と使用デッキは呼び出し側が詰める)。
+ *
+ *   - from_date / to_date: 対戦した日の範囲(YYYY-MM-DD、両端を含む)。from_date が to_date より後なら 400
+ *   - keyword: 空白区切りの語(すべてを含む記録)。長すぎる・語が多すぎるなら 400
+ *   - tag_id: 記録に付いているタグ
+ *   - official_type_id: 公式イベントの種別(official_events.type_id)。知らない種別なら 400
+ *
+ * 種類(event_type)は知らない値を「絞り込まない」に丸めているが、こちらは 400 にする。
+ * 丸めると、利用者は絞り込んだつもりで全件を見ることになり、誤りに気づけないため。
+ */
+func parseRecordListFilter(ctx *gin.Context) (*entity.RecordListFilter, error) {
+	filter := &entity.RecordListFilter{}
+
+	parseDate := func(value string) (string, error) {
+		if value == "" {
+			return "", nil
+		}
+		if _, err := time.Parse(time.DateOnly, value); err != nil {
+			return "", err
+		}
+		return value, nil
+	}
+
+	var err error
+	if filter.From, err = parseDate(helper.GetQueryFromDate(ctx)); err != nil {
+		return nil, err
+	}
+	if filter.To, err = parseDate(helper.GetQueryToDate(ctx)); err != nil {
+		return nil, err
+	}
+	// YYYY-MM-DD どうしは文字列の大小が日付の前後と一致する
+	if filter.From != "" && filter.To != "" && filter.From > filter.To {
+		return nil, errors.New("from_date is after to_date")
+	}
+
+	keywords, ok := entity.ParseRecordListKeywords(helper.GetQueryKeyword(ctx))
+	if !ok {
+		return nil, errors.New("keyword is too long or has too many words")
+	}
+	filter.Keywords = keywords
+
+	if tagId := helper.GetQueryTagId(ctx); tagId != "" {
+		if len(tagId) > recordListTagIdMaxLength {
+			return nil, errors.New("invalid tag_id")
+		}
+		filter.TagId = tagId
+	}
+
+	if value := helper.GetQueryOfficialTypeId(ctx); value != "" {
+		typeId, err := strconv.ParseUint(value, 10, 32)
+		if err != nil || !entity.IsValidOfficialEventTypeId(uint(typeId)) {
+			return nil, errors.New("invalid official_type_id")
+		}
+		filter.OfficialEventTypeId = uint(typeId)
+	}
+
+	return filter, nil
 }
 
 func RecordCreateMiddleware() gin.HandlerFunc {

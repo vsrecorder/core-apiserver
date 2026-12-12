@@ -121,69 +121,77 @@ func buildCursorCondition(cursorEventDate, cursorCreatedAt time.Time) (string, [
 	return "(event_date IS NULL AND created_at < ?)", []interface{}{cursorCreatedAt}
 }
 
-func (i *Record) FindByUserId(
+// recordListOrder は記録の一覧の並び。buildCursorCondition と対になっている。
+const recordListOrder = "event_date DESC NULLS LAST, created_at DESC"
+
+func (i *Record) FindByUserIdWithFilter(
 	ctx context.Context,
 	uid string,
+	filter *entity.RecordListFilter,
 	limit int,
 	offset int,
-	eventType string,
-) ([]*entity.Record, error) {
-	var models []*model.Record
-
-	switch eventType {
-	case "official":
-		if tx := i.db.Where("official_event_id != 0 AND user_id = ?", uid).Limit(limit).Offset(offset).Order("event_date DESC NULLS LAST, created_at DESC").Find(&models); tx.Error != nil {
-			logError(ctx, tx.Error)
-			return nil, tx.Error
-		}
-	case "tonamel":
-		if tx := i.db.Where("tonamel_event_id != '' AND user_id = ?", uid).Limit(limit).Offset(offset).Order("event_date DESC NULLS LAST, created_at DESC").Find(&models); tx.Error != nil {
-			logError(ctx, tx.Error)
-			return nil, tx.Error
-		}
-	case "unofficial":
-		if tx := i.db.Where("unofficial_event_id != '' AND user_id = ?", uid).Limit(limit).Offset(offset).Order("event_date DESC NULLS LAST, created_at DESC").Find(&models); tx.Error != nil {
-			logError(ctx, tx.Error)
-			return nil, tx.Error
-		}
-	default:
-		if tx := i.db.Where("user_id = ?", uid).Limit(limit).Offset(offset).Order("event_date DESC NULLS LAST, created_at DESC").Find(&models); tx.Error != nil {
-			logError(ctx, tx.Error)
-			return nil, tx.Error
-		}
-	}
-
-	return i.newRecordEntitiesWithTags(ctx, models)
-}
-
-func (i *Record) FindByUserIdOnCursor(
-	ctx context.Context,
-	uid string,
-	limit int,
 	cursorEventDate time.Time,
 	cursorCreatedAt time.Time,
-	eventType string,
 ) ([]*entity.Record, error) {
-	var models []*model.Record
+	db := dbFromContext(ctx, i.db)
 
-	cursorCond, cursorArgs := buildCursorCondition(cursorEventDate, cursorCreatedAt)
-	uidArgs := append(cursorArgs, uid)
+	// user_id を条件から外さないこと(リポジトリのインタフェースのコメント)。
+	tx := db.WithContext(ctx).Model(&model.Record{}).Where("records.user_id = ?", uid)
 
-	var cond string
-	switch eventType {
-	case "official":
-		cond = "official_event_id != 0 AND " + cursorCond + " AND user_id = ?"
-	case "tonamel":
-		cond = "tonamel_event_id != '' AND " + cursorCond + " AND user_id = ?"
-	case "unofficial":
-		cond = "unofficial_event_id != '' AND " + cursorCond + " AND user_id = ?"
-	default:
-		cond = cursorCond + " AND user_id = ?"
+	if filter == nil {
+		filter = &entity.RecordListFilter{}
 	}
 
-	if tx := i.db.Where(cond, uidArgs...).Limit(limit).Order("event_date DESC NULLS LAST, created_at DESC").Find(&models); tx.Error != nil {
-		logError(ctx, tx.Error)
-		return nil, tx.Error
+	switch filter.EventType {
+	case "official":
+		tx = tx.Where("records.official_event_id != 0")
+	case "tonamel":
+		tx = tx.Where("records.tonamel_event_id != ''")
+	case "unofficial":
+		tx = tx.Where("records.unofficial_event_id != ''")
+	}
+
+	if filter.DeckId != "" {
+		tx = tx.Where("records.deck_id = ?", filter.DeckId)
+	}
+
+	// 日付は文字列を DATE に直して比べる。time.Time で渡すと、接続のタイムゾーンしだいで
+	// 暦日が1日ずれる(event_date は時刻を持たない DATE。mcp_record.go と同じ)。
+	if filter.From != "" {
+		tx = tx.Where("records.event_date >= CAST(? AS DATE)", filter.From)
+	}
+
+	if filter.To != "" {
+		tx = tx.Where("records.event_date <= CAST(? AS DATE)", filter.To)
+	}
+
+	if filter.TagId != "" {
+		tx = tx.Where("EXISTS (SELECT 1 FROM record_tags rt WHERE rt.record_id = records.id AND rt.tag_id = ?)", filter.TagId)
+	}
+
+	if filter.OfficialEventTypeId != 0 {
+		// official_event_id が 0・NULL の記録は、当たる公式イベントが無いので外れる
+		tx = tx.Where(
+			"EXISTS (SELECT 1 FROM official_events oe WHERE oe.id = records.official_event_id AND oe.type_id = ?)",
+			filter.OfficialEventTypeId,
+		)
+	}
+
+	for _, keyword := range filter.Keywords {
+		tx = tx.Where(recordKeywordCondition, recordKeywordArgs(keyword)...)
+	}
+
+	if !cursorCreatedAt.IsZero() {
+		cursorCond, cursorArgs := buildCursorCondition(cursorEventDate, cursorCreatedAt)
+		tx = tx.Where(cursorCond, cursorArgs...)
+	} else {
+		tx = tx.Offset(offset)
+	}
+
+	var models []*model.Record
+	if err := tx.Order(recordListOrder).Limit(limit).Find(&models).Error; err != nil {
+		logError(ctx, err)
+		return nil, err
 	}
 
 	return i.newRecordEntitiesWithTags(ctx, models)
@@ -224,76 +232,6 @@ func (i *Record) FindByTonamelEventId(
 // デッキ・デッキコードで絞る一覧には必ず user_id を含める。deck_id / deck_code_id は
 // 公開デッキ一覧やみんなの公開デッキから誰でも知り得る値なので、それだけで絞ると
 // 他人の非公開記録まで返してしまう(認可は上位層ではなくクエリで完結させる)。
-func (i *Record) FindByDeckId(
-	ctx context.Context,
-	uid string,
-	deckId string,
-	limit int,
-	offset int,
-	eventType string,
-) ([]*entity.Record, error) {
-	var models []*model.Record
-
-	switch eventType {
-	case "official":
-		if tx := i.db.Where("official_event_id != 0 AND user_id = ? AND deck_id = ?", uid, deckId).Limit(limit).Offset(offset).Order("event_date DESC NULLS LAST, created_at DESC").Find(&models); tx.Error != nil {
-			logError(ctx, tx.Error)
-			return nil, tx.Error
-		}
-	case "tonamel":
-		if tx := i.db.Where("tonamel_event_id != '' AND user_id = ? AND deck_id = ?", uid, deckId).Limit(limit).Offset(offset).Order("event_date DESC NULLS LAST, created_at DESC").Find(&models); tx.Error != nil {
-			logError(ctx, tx.Error)
-			return nil, tx.Error
-		}
-	case "unofficial":
-		if tx := i.db.Where("unofficial_event_id != '' AND user_id = ? AND deck_id = ?", uid, deckId).Limit(limit).Offset(offset).Order("event_date DESC NULLS LAST, created_at DESC").Find(&models); tx.Error != nil {
-			logError(ctx, tx.Error)
-			return nil, tx.Error
-		}
-	default:
-		if tx := i.db.Where("user_id = ? AND deck_id = ?", uid, deckId).Limit(limit).Offset(offset).Order("event_date DESC NULLS LAST, created_at DESC").Find(&models); tx.Error != nil {
-			logError(ctx, tx.Error)
-			return nil, tx.Error
-		}
-	}
-
-	return i.newRecordEntitiesWithTags(ctx, models)
-}
-
-func (i *Record) FindByDeckIdOnCursor(
-	ctx context.Context,
-	uid string,
-	deckId string,
-	limit int,
-	cursorEventDate time.Time,
-	cursorCreatedAt time.Time,
-	eventType string,
-) ([]*entity.Record, error) {
-	var models []*model.Record
-
-	cursorCond, cursorArgs := buildCursorCondition(cursorEventDate, cursorCreatedAt)
-	deckArgs := append([]interface{}{uid, deckId}, cursorArgs...)
-
-	var cond string
-	switch eventType {
-	case "official":
-		cond = "official_event_id != 0 AND user_id = ? AND deck_id = ? AND " + cursorCond
-	case "tonamel":
-		cond = "tonamel_event_id != '' AND user_id = ? AND deck_id = ? AND " + cursorCond
-	case "unofficial":
-		cond = "unofficial_event_id != '' AND user_id = ? AND deck_id = ? AND " + cursorCond
-	default:
-		cond = "user_id = ? AND deck_id = ? AND " + cursorCond
-	}
-
-	if tx := i.db.Where(cond, deckArgs...).Limit(limit).Order("event_date DESC NULLS LAST, created_at DESC").Find(&models); tx.Error != nil {
-		logError(ctx, tx.Error)
-		return nil, tx.Error
-	}
-
-	return i.newRecordEntitiesWithTags(ctx, models)
-}
-
 func (i *Record) FindByDeckCodeId(
 	ctx context.Context,
 	uid string,

@@ -132,3 +132,13 @@ func GetQueryChampionsleagueScheduleId(ctx *gin.Context) string {
 func GetQueryRecordIds(ctx *gin.Context) string {
 	return ctx.Query("record_ids")
 }
+
+// GetQueryTagId は GET /records の絞り込み(記録に付いているタグ)。
+func GetQueryTagId(ctx *gin.Context) string {
+	return ctx.Query("tag_id")
+}
+
+// GetQueryOfficialTypeId は GET /records の絞り込み(公式イベントの種別 = official_events.type_id)。
+func GetQueryOfficialTypeId(ctx *gin.Context) string {
+	return ctx.Query("official_type_id")
+}

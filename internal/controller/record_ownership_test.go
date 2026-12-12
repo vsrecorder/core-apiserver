@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -104,7 +105,7 @@ func TestRecordController_GetByUserId_DeckFilter(t *testing.T) {
 		records := []*entity.Record{{ID: "01HD7Y3K8D6FDHMHTZ2GT41TR1", UserId: uid, DeckId: deckId}}
 
 		// usecase には認証済みの uid が渡ること(deck_id だけで引かない)
-		mockUsecase.EXPECT().FindByDeckId(gomock.Any(), uid, deckId, limit, offset, "").Return(records, nil)
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{DeckId: deckId}, limit, offset, time.Time{}, time.Time{}).Return(records, nil)
 
 		w := httptest.NewRecorder()
 		req, err := http.NewRequest("GET", fmt.Sprintf(RecordsPath+"?deck_id=%s&limit=%d&offset=%d", deckId, limit, offset), nil)
@@ -123,7 +124,7 @@ func TestRecordController_GetByUserId_DeckFilter(t *testing.T) {
 		cursorEventDate := testControllerEventDate
 		cursorCreatedAt := testControllerEventDate
 
-		mockUsecase.EXPECT().FindByDeckIdOnCursor(gomock.Any(), uid, deckId, 10, cursorEventDate, cursorCreatedAt, "").Return([]*entity.Record{}, nil)
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{DeckId: deckId}, 10, 0, cursorEventDate, cursorCreatedAt).Return([]*entity.Record{}, nil)
 
 		w := httptest.NewRecorder()
 		req, err := http.NewRequest("GET", fmt.Sprintf(RecordsPath+"?deck_id=%s&cursor=%s", deckId, encodeTestCursor(cursorEventDate, cursorCreatedAt)), nil)

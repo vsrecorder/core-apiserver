@@ -99,18 +99,18 @@ func TestDeckUsecase(t *testing.T) {
 		mockDeckCodePost *mock_repository.MockDeckCodePostInterface,
 		usecase DeckInterface,
 	){
-		"FindAll":              test_DeckUsecase_FindAll,
-		"FindUsedByUserId":     test_DeckUsecase_FindUsedByUserId,
-		"FindById":             test_DeckUsecase_FindById,
-		"FindByUserId":         test_DeckUsecase_FindByUserId,
-		"FindByUserIdOnCursor": test_DeckUsecase_FindByUserIdOnCursor,
-		"Create":               test_DeckUsecase_Create,
-		"Update":               test_DeckUsecase_Update,
-		"Archive":              test_DeckUsecase_Archive,
-		"Unarchive":            test_DeckUsecase_Unarchive,
-		"Favorite":             test_DeckUsecase_Favorite,
-		"Unfavorite":           test_DeckUsecase_Unfavorite,
-		"Delete":               test_DeckUsecase_Delete,
+		"FindAll":                test_DeckUsecase_FindAll,
+		"FindSelectableByUserId": test_DeckUsecase_FindSelectableByUserId,
+		"FindById":               test_DeckUsecase_FindById,
+		"FindByUserId":           test_DeckUsecase_FindByUserId,
+		"FindByUserIdOnCursor":   test_DeckUsecase_FindByUserIdOnCursor,
+		"Create":                 test_DeckUsecase_Create,
+		"Update":                 test_DeckUsecase_Update,
+		"Archive":                test_DeckUsecase_Archive,
+		"Unarchive":              test_DeckUsecase_Unarchive,
+		"Favorite":               test_DeckUsecase_Favorite,
+		"Unfavorite":             test_DeckUsecase_Unfavorite,
+		"Delete":                 test_DeckUsecase_Delete,
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			mockCtrl := gomock.NewController(t)
@@ -135,7 +135,7 @@ func TestDeckUsecase(t *testing.T) {
 	}
 }
 
-func test_DeckUsecase_FindUsedByUserId(
+func test_DeckUsecase_FindSelectableByUserId(
 	t *testing.T,
 	mockRepository *mock_repository.MockDeckInterface,
 	mockDeckAsset *mock_repository.MockDeckAssetInterface,
@@ -146,19 +146,19 @@ func test_DeckUsecase_FindUsedByUserId(
 	uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
 
 	t.Run("正常系_リポジトリの結果をそのまま返す", func(t *testing.T) {
-		decks := []*entity.UsedDeck{{Id: "01KDECK0000000000000000001", Name: "ドラパルトex", Archived: true}}
-		mockRepository.EXPECT().FindUsedByUserId(context.Background(), uid).Return(decks, nil)
+		decks := []*entity.SelectableDeck{{Id: "01KDECK0000000000000000001", Name: "ドラパルトex", Archived: true}}
+		mockRepository.EXPECT().FindSelectableByUserId(context.Background(), uid).Return(decks, nil)
 
-		ret, err := usecase.FindUsedByUserId(context.Background(), uid)
+		ret, err := usecase.FindSelectableByUserId(context.Background(), uid)
 
 		require.NoError(t, err)
 		require.Equal(t, decks, ret)
 	})
 
 	t.Run("異常系_リポジトリのエラーを返す", func(t *testing.T) {
-		mockRepository.EXPECT().FindUsedByUserId(context.Background(), uid).Return(nil, errors.New(""))
+		mockRepository.EXPECT().FindSelectableByUserId(context.Background(), uid).Return(nil, errors.New(""))
 
-		ret, err := usecase.FindUsedByUserId(context.Background(), uid)
+		ret, err := usecase.FindSelectableByUserId(context.Background(), uid)
 
 		require.Error(t, err)
 		require.Nil(t, ret)

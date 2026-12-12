@@ -90,16 +90,16 @@ func TestDeckController(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	for scenario, fn := range map[string]func(t *testing.T){
-		"Get":         test_DeckController_Get,
-		"GetAll":      test_DeckController_GetAll,
-		"GetUsed":     test_DeckController_GetUsed,
-		"GetById":     test_DeckController_GetById,
-		"GetByUserId": test_DeckController_GetByUserId,
-		"Create":      test_DeckController_Create,
-		"Update":      test_DeckController_Update,
-		"Archive":     test_DeckController_Archive,
-		"Unarchive":   test_DeckController_Unarchive,
-		"Delete":      test_DeckController_Delete,
+		"Get":           test_DeckController_Get,
+		"GetAll":        test_DeckController_GetAll,
+		"GetSelectable": test_DeckController_GetSelectable,
+		"GetById":       test_DeckController_GetById,
+		"GetByUserId":   test_DeckController_GetByUserId,
+		"Create":        test_DeckController_Create,
+		"Update":        test_DeckController_Update,
+		"Archive":       test_DeckController_Archive,
+		"Unarchive":     test_DeckController_Unarchive,
+		"Delete":        test_DeckController_Delete,
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			fn(t)
@@ -208,9 +208,9 @@ func test_DeckController_GetAll(t *testing.T) {
 	})
 }
 
-// test_DeckController_GetUsed は、本人の記録で使ったデッキ(GET /decks/used)を確かめる。
-// /decks/:id より先に一致し(ID として扱わない)、ログイン必須であること。
-func test_DeckController_GetUsed(t *testing.T) {
+// test_DeckController_GetSelectable は、記録の一覧の絞り込みで選べるデッキ(GET /decks/selectable)を確かめる。
+// /decks/:id より先に一致し(ID として扱わない)、ログイン必須であること。移行用の /decks/used も同じものを返す。
+func test_DeckController_GetSelectable(t *testing.T) {
 	r := gin.Default()
 
 	uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
@@ -220,8 +220,8 @@ func test_DeckController_GetUsed(t *testing.T) {
 
 	c, _, _, mockUsecase := setup4TestDeckController(t, r)
 
-	t.Run("正常系_使ったデッキを利用中かどうかとスプライトつきで返す", func(t *testing.T) {
-		mockUsecase.EXPECT().FindUsedByUserId(gomock.Any(), uid).Return([]*entity.UsedDeck{
+	t.Run("正常系_デッキを利用中かどうかとスプライトつきで返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindSelectableByUserId(gomock.Any(), uid).Return([]*entity.SelectableDeck{
 			{Id: "01KDECK0000000000000000002", Name: "サーナイトex", PokemonSprites: []*entity.PokemonSprite{
 				entity.NewPokemonSpriteWithPosition("0282", 1),
 			}},
@@ -229,7 +229,7 @@ func test_DeckController_GetUsed(t *testing.T) {
 		}, nil)
 
 		w := httptest.NewRecorder()
-		req, err := http.NewRequest("GET", DecksPath+"/used", nil)
+		req, err := http.NewRequest("GET", DecksPath+"/selectable", nil)
 		require.NoError(t, err)
 		setJWTAuthHeader(t, req, uid, secretKey)
 
@@ -242,11 +242,27 @@ func test_DeckController_GetUsed(t *testing.T) {
 		]`, w.Body.String())
 	})
 
-	t.Run("正常系_使ったデッキが無ければ空の配列を返す", func(t *testing.T) {
-		mockUsecase.EXPECT().FindUsedByUserId(gomock.Any(), uid).Return([]*entity.UsedDeck{}, nil)
+	t.Run("正常系_移行用の古い経路でも同じものを返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindSelectableByUserId(gomock.Any(), uid).Return([]*entity.SelectableDeck{
+			{Id: "01KDECK0000000000000000001", Name: "ドラパルトex", Archived: true},
+		}, nil)
 
 		w := httptest.NewRecorder()
 		req, err := http.NewRequest("GET", DecksPath+"/used", nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		require.JSONEq(t, `[{"id": "01KDECK0000000000000000001", "name": "ドラパルトex", "archived": true, "pokemon_sprites": []}]`, w.Body.String())
+	})
+
+	t.Run("正常系_選べるデッキが無ければ空の配列を返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindSelectableByUserId(gomock.Any(), uid).Return([]*entity.SelectableDeck{}, nil)
+
+		w := httptest.NewRecorder()
+		req, err := http.NewRequest("GET", DecksPath+"/selectable", nil)
 		require.NoError(t, err)
 		setJWTAuthHeader(t, req, uid, secretKey)
 
@@ -258,7 +274,7 @@ func test_DeckController_GetUsed(t *testing.T) {
 
 	t.Run("異常系_未認証なら401を返す", func(t *testing.T) {
 		w := httptest.NewRecorder()
-		req, err := http.NewRequest("GET", DecksPath+"/used", nil)
+		req, err := http.NewRequest("GET", DecksPath+"/selectable", nil)
 		require.NoError(t, err)
 
 		c.router.ServeHTTP(w, req)
@@ -267,10 +283,10 @@ func test_DeckController_GetUsed(t *testing.T) {
 	})
 
 	t.Run("異常系_ユースケースのエラーで500を返す", func(t *testing.T) {
-		mockUsecase.EXPECT().FindUsedByUserId(gomock.Any(), uid).Return(nil, errors.New(""))
+		mockUsecase.EXPECT().FindSelectableByUserId(gomock.Any(), uid).Return(nil, errors.New(""))
 
 		w := httptest.NewRecorder()
-		req, err := http.NewRequest("GET", DecksPath+"/used", nil)
+		req, err := http.NewRequest("GET", DecksPath+"/selectable", nil)
 		require.NoError(t, err)
 		setJWTAuthHeader(t, req, uid, secretKey)
 

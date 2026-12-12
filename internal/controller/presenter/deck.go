@@ -59,10 +59,10 @@ func NewDeckGetAllResponse(
 	return &ret
 }
 
-func NewDeckGetUsedResponse(
-	decks []*entity.UsedDeck,
-) dto.DeckGetUsedResponse {
-	ret := dto.DeckGetUsedResponse{}
+func NewDeckGetSelectableResponse(
+	decks []*entity.SelectableDeck,
+) dto.DeckGetSelectableResponse {
+	ret := dto.DeckGetSelectableResponse{}
 	for _, deck := range decks {
 		sprites := []*dto.PokemonSpriteResponse{}
 		for _, sprite := range deck.PokemonSprites {
@@ -71,7 +71,7 @@ func NewDeckGetUsedResponse(
 				Position: sprite.Position,
 			})
 		}
-		ret = append(ret, dto.DeckUsedResponse{
+		ret = append(ret, dto.DeckSelectableResponse{
 			ID:             deck.Id,
 			Name:           deck.Name,
 			Archived:       deck.Archived,

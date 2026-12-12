@@ -174,25 +174,33 @@ func (i *Deck) FindAll(
 	return ret, nil
 }
 
-// usedDeckResult は FindUsedByUserId の1行。
-type usedDeckResult struct {
+// selectableDeckResult は FindSelectableByUserId の1行。
+type selectableDeckResult struct {
 	Id       string
 	Name     string
 	Archived bool
 }
 
-// FindUsedByUserId は本人の記録(削除済みを除く)で使ったデッキを、ID(ULID)の新しい順に返す。
+// FindSelectableByUserId は記録の一覧の絞り込みで選べるデッキを、ID(ULID)の新しい順に返す。
 //
-// 対戦の有無は問わない(デッキの使用状況は対戦から数えるので、対戦の無い記録のデッキが載らない)。
-// 削除済みのデッキも、記録が残っていれば名前ごと返す。利用中かどうか(archived の反対)は、
-// 記録の一覧の deck_status(record.go の inUseDeck)と同じ条件で決める。
-func (i *Deck) FindUsedByUserId(
+// 本人のデッキすべて(利用中・アーカイブ済み。記録で使っていないデッキも含む)と、本人の記録(削除済みを
+// 除く)に残っているデッキ。後者は削除済みのデッキを名前ごと拾うため(記録で使っていない削除済みの
+// デッキは出さない)。利用中かどうか(archived の反対)は、記録の一覧の deck_status(record.go の
+// inUseDeck)と同じ条件で決める。両方に当たるデッキは同じ行になり、UNION で1つにまとまる。
+func (i *Deck) FindSelectableByUserId(
 	ctx context.Context,
 	uid string,
-) ([]*entity.UsedDeck, error) {
-	var results []usedDeckResult
+) ([]*entity.SelectableDeck, error) {
+	var results []selectableDeckResult
 
 	if tx := i.db.WithContext(ctx).Raw(`
+		SELECT
+			decks.id AS id,
+			COALESCE(decks.name, '') AS name,
+			decks.archived_at IS NOT NULL AS archived
+		FROM decks
+		WHERE decks.user_id = ? AND decks.deleted_at IS NULL
+		UNION
 		SELECT
 			used.deck_id AS id,
 			COALESCE(decks.name, '') AS name,
@@ -206,8 +214,8 @@ func (i *Deck) FindUsedByUserId(
 			WHERE user_id = ? AND deleted_at IS NULL AND COALESCE(deck_id, '') <> ''
 		) AS used
 		LEFT JOIN decks ON decks.id = used.deck_id
-		ORDER BY used.deck_id DESC
-	`, uid).Scan(&results); tx.Error != nil {
+		ORDER BY id DESC
+	`, uid, uid).Scan(&results); tx.Error != nil {
 		logError(ctx, tx.Error)
 		return nil, tx.Error
 	}
@@ -222,9 +230,9 @@ func (i *Deck) FindUsedByUserId(
 		return nil, err
 	}
 
-	ret := make([]*entity.UsedDeck, 0, len(results))
+	ret := make([]*entity.SelectableDeck, 0, len(results))
 	for _, r := range results {
-		ret = append(ret, &entity.UsedDeck{
+		ret = append(ret, &entity.SelectableDeck{
 			Id:             r.Id,
 			Name:           r.Name,
 			Archived:       r.Archived,

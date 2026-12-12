@@ -73,6 +73,11 @@ type DeckInterface interface {
 		uid string,
 	) ([]*entity.Deck, error)
 
+	FindUsedByUserId(
+		ctx context.Context,
+		uid string,
+	) ([]*entity.UsedDeck, error)
+
 	FindById(
 		ctx context.Context,
 		id string,
@@ -213,6 +218,20 @@ func (u *Deck) FindAll(
 ) ([]*entity.Deck, error) {
 	decks, err := u.repository.FindAll(ctx, uid)
 
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	return decks, nil
+}
+
+// FindUsedByUserId は本人の記録で使ったデッキを返す(記録の一覧の絞り込みの候補)。
+func (u *Deck) FindUsedByUserId(
+	ctx context.Context,
+	uid string,
+) ([]*entity.UsedDeck, error) {
+	decks, err := u.repository.FindUsedByUserId(ctx, uid)
 	if err != nil {
 		logError(ctx, err)
 		return nil, err

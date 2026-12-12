@@ -225,6 +225,17 @@ func (i *Record) FindByUserIdWithFilter(
 		tx = tx.Where("records.deck_id = ?", filter.DeckId)
 	}
 
+	// 利用中のデッキの条件は GET /decks/all(Deck.FindAll)と同じ
+	const inUseDeck = "EXISTS (SELECT 1 FROM decks d WHERE d.id = records.deck_id AND d.user_id = records.user_id" +
+		" AND d.archived_at IS NULL AND d.deleted_at IS NULL)"
+	switch filter.DeckStatus {
+	case entity.RecordListDeckStatusInUse:
+		tx = tx.Where(inUseDeck)
+	case entity.RecordListDeckStatusArchived:
+		// デッキを使っていない記録(deck_id が空・NULL)は当てない
+		tx = tx.Where("COALESCE(records.deck_id, '') <> '' AND NOT " + inUseDeck)
+	}
+
 	// 日付は文字列を DATE に直して比べる。time.Time で渡すと、接続のタイムゾーンしだいで
 	// 暦日が1日ずれる(event_date は時刻を持たない DATE。mcp_record.go と同じ)。
 	if filter.From != "" {

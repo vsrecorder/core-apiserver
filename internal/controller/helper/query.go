@@ -138,6 +138,11 @@ func GetQueryTagId(ctx *gin.Context) string {
 	return ctx.Query("tag_id")
 }
 
+// GetQueryDeckStatus は GET /records の絞り込み(使用デッキの状態 = inuse / archived)。
+func GetQueryDeckStatus(ctx *gin.Context) string {
+	return ctx.Query("deck_status")
+}
+
 // GetQueryOfficialTypeId は GET /records の絞り込み(公式イベントの種別 = official_events.type_id)。
 func GetQueryOfficialTypeId(ctx *gin.Context) string {
 	return ctx.Query("official_type_id")

@@ -100,6 +100,7 @@ func TestDeckUsecase(t *testing.T) {
 		usecase DeckInterface,
 	){
 		"FindAll":              test_DeckUsecase_FindAll,
+		"FindUsedByUserId":     test_DeckUsecase_FindUsedByUserId,
 		"FindById":             test_DeckUsecase_FindById,
 		"FindByUserId":         test_DeckUsecase_FindByUserId,
 		"FindByUserIdOnCursor": test_DeckUsecase_FindByUserIdOnCursor,
@@ -132,6 +133,36 @@ func TestDeckUsecase(t *testing.T) {
 			fn(t, mockRepository, mockDeckAsset, mockUserFavoriteDeck, mockDeckCodePost, usecase)
 		})
 	}
+}
+
+func test_DeckUsecase_FindUsedByUserId(
+	t *testing.T,
+	mockRepository *mock_repository.MockDeckInterface,
+	mockDeckAsset *mock_repository.MockDeckAssetInterface,
+	mockUserFavoriteDeck *mock_repository.MockUserFavoriteDeckInterface,
+	mockDeckCodePost *mock_repository.MockDeckCodePostInterface,
+	usecase DeckInterface,
+) {
+	uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+
+	t.Run("正常系_リポジトリの結果をそのまま返す", func(t *testing.T) {
+		decks := []*entity.UsedDeck{{Id: "01KDECK0000000000000000001", Name: "ドラパルトex", Archived: true}}
+		mockRepository.EXPECT().FindUsedByUserId(context.Background(), uid).Return(decks, nil)
+
+		ret, err := usecase.FindUsedByUserId(context.Background(), uid)
+
+		require.NoError(t, err)
+		require.Equal(t, decks, ret)
+	})
+
+	t.Run("異常系_リポジトリのエラーを返す", func(t *testing.T) {
+		mockRepository.EXPECT().FindUsedByUserId(context.Background(), uid).Return(nil, errors.New(""))
+
+		ret, err := usecase.FindUsedByUserId(context.Background(), uid)
+
+		require.Error(t, err)
+		require.Nil(t, ret)
+	})
 }
 
 func test_DeckUsecase_FindAll(

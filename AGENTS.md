@@ -100,13 +100,16 @@ authentication → authorization → validation → ハンドラ
   見せる機能を作るときは、ここを開け直さず、返す項目を絞った専用の API を別に用意する
   （`internal/controller/record.go` の `RegisterRoute` のコメント）。
 - 記録の一覧の絞り込み（`event_type`・`deck_id`・`from_date`・`to_date`・`keyword`・`tag_id`・
-  `official_type_id`・`regulation_id`・`environment_id`・`season`・`standard_regulation_id`）は `entity.RecordListFilter` にまとめ、`Record.FindByUserIdWithFilter` の1か所で
+  `official_type_id`・`regulation_id`・`deck_status`・`environment_id`・`season`・`standard_regulation_id`）は `entity.RecordListFilter` にまとめ、`Record.FindByUserIdWithFilter` の1か所で
   SQL にする（カーソルの有無・デッキの有無で分かれていた4本を 2026-12-12 に1本へ統合した）。
   条件を足すときもここへ足す。`user_id` の条件はどの絞り込みでも外さない。キーワードの探し先
   （イベント名・会場・対戦とゲームのメモ・相手デッキ）は `infrastructure/record_keyword.go`。
   「CL」と「チャンピオンズリーグ」のような言い換えは同じファイルの `recordKeywordAliases` に足す
   （語全体が一致したときだけ言い換え、そのときは ILIKE ではなく語ごとの正規表現で照合する）。
   意味の確認は実DBの `TestIntegrationRecordListFilter` で行う。
+  使用デッキの候補は `GET /decks/used`（`Deck.FindUsedByUserId`。記録から引くので対戦の無い記録の
+  デッキも返る。デッキの使用状況は対戦から数えるので候補には使わない）。利用中かどうか（`archived`）は
+  `deck_status` と同じ条件で決めているので、片方を変えるときはもう片方も揃える。
   `environment_id` は日付に置き換えず、usecase が環境別の成績と同じ `buildStatPeriod` で範囲に解決して
   渡す（いまの環境は終了日で区切らない・`official_event_environments` の例外）。呼び出し側で環境を
   暦日に直すと、レポートの数字と一覧の件数が食い違う。

@@ -42,6 +42,11 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 	exec(`INSERT INTO unofficial_events (id, created_at, updated_at, user_id, title, date) VALUES
 		('ue-f1', now(), now(), ?, '身内の大会', '2026-12-06')`, uid)
 
+	// deck-a は利用中、deck-b はアーカイブ済み。他人の rec-f-oth も deck-a を指すが、他人の記録なので出ない
+	exec(`INSERT INTO decks (id, created_at, updated_at, deleted_at, archived_at, user_id, name) VALUES
+		('deck-a', now(), now(), NULL, NULL,  ?, '利用中のデッキ'),
+		('deck-b', now(), now(), NULL, now(), ?, 'アーカイブ済みのデッキ')`, uid, uid)
+
 	exec(`INSERT INTO tags (id, created_at, updated_at, user_id, name) VALUES ('tag-f1', now(), now(), ?, '優勝')`, uid)
 	// 大会順位のプリセット(全員共通、user_id は空)と、自分のタグ
 	exec(`INSERT INTO tags (id, created_at, updated_at, user_id, name, preset_flg, preset_category) VALUES
@@ -117,6 +122,21 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 		require.Equal(t, []string{"rec-f1"}, ids(&entity.RecordListFilter{TagIds: []string{"tag-f1"}}))
 		require.Equal(t, []string{"rec-f2"}, ids(&entity.RecordListFilter{OfficialEventTypeId: 1}))
 		require.Equal(t, []string{"rec-f1"}, ids(&entity.RecordListFilter{OfficialEventTypeId: 4}))
+	})
+
+	t.Run("正常系_使用デッキの状態で絞る", func(t *testing.T) {
+		require.Equal(t, []string{"rec-f1", "rec-f5"}, ids(&entity.RecordListFilter{DeckStatus: entity.RecordListDeckStatusInUse}))
+		// デッキを使っていない rec-f4 はどちらにも当たらない
+		require.Equal(t, []string{"rec-f3", "rec-f2"}, ids(&entity.RecordListFilter{DeckStatus: entity.RecordListDeckStatusArchived}))
+		require.Equal(t, []string{"rec-f3"}, ids(&entity.RecordListFilter{DeckStatus: entity.RecordListDeckStatusArchived, Keywords: []string{"ワンキル"}}))
+	})
+
+	t.Run("正常系_削除済みのデッキはアーカイブ済みの側に入る", func(t *testing.T) {
+		exec(`UPDATE decks SET deleted_at = now() WHERE id = 'deck-a'`)
+		t.Cleanup(func() { exec(`UPDATE decks SET deleted_at = NULL WHERE id = 'deck-a'`) })
+
+		require.Equal(t, []string{}, ids(&entity.RecordListFilter{DeckStatus: entity.RecordListDeckStatusInUse}))
+		require.Equal(t, []string{"rec-f3", "rec-f2", "rec-f1", "rec-f5"}, ids(&entity.RecordListFilter{DeckStatus: entity.RecordListDeckStatusArchived}))
 	})
 
 	t.Run("正常系_レギュレーションで絞る", func(t *testing.T) {

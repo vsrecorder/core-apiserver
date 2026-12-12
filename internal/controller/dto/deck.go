@@ -38,6 +38,17 @@ type DeckResponse struct {
 
 type DeckGetAllResponse []DeckResponse
 
+// DeckUsedResponse は GET /decks/used の1件(本人の記録で使ったデッキ)。
+// 記録の一覧の絞り込みの候補に要る項目だけを返す。
+type DeckUsedResponse struct {
+	ID             string                   `json:"id"`
+	Name           string                   `json:"name"`
+	Archived       bool                     `json:"archived"`
+	PokemonSprites []*PokemonSpriteResponse `json:"pokemon_sprites"`
+}
+
+type DeckGetUsedResponse []DeckUsedResponse
+
 type DeckGetByIdResponse struct {
 	DeckResponse
 }

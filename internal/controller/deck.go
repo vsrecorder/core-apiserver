@@ -64,6 +64,12 @@ func (c *Deck) RegisterRoute(relativePath string) {
 		authentication.RequiredAuthenticationMiddleware(),
 		c.GetAll,
 	)
+	// 本人の記録で使ったデッキ(記録の一覧の絞り込みの候補)。ログインしていなければ 401
+	r.GET(
+		"/used",
+		authentication.RequiredAuthenticationMiddleware(),
+		c.GetUsed,
+	)
 	r.GET(
 		"/:id",
 		authentication.OptionalAuthenticationMiddleware(),
@@ -126,6 +132,18 @@ func (c *Deck) GetAll(ctx *gin.Context) {
 	res := presenter.NewDeckGetAllResponse(decks)
 
 	ctx.JSON(http.StatusOK, res)
+}
+
+// GetUsed は本人の記録で使ったデッキを返す。アーカイブ済み・削除済みのデッキも含む(archived で見分ける)。
+func (c *Deck) GetUsed(ctx *gin.Context) {
+	uid := helper.GetUID(ctx)
+	decks, err := c.usecase.FindUsedByUserId(ctx.Request.Context(), uid)
+	if err != nil {
+		apierror.ErrInternalServerError.JSON(ctx, err)
+		return
+	}
+
+	ctx.JSON(http.StatusOK, presenter.NewDeckGetUsedResponse(decks))
 }
 
 func (c *Deck) GetByUserId(ctx *gin.Context) {

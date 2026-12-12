@@ -100,7 +100,7 @@ authentication → authorization → validation → ハンドラ
   見せる機能を作るときは、ここを開け直さず、返す項目を絞った専用の API を別に用意する
   （`internal/controller/record.go` の `RegisterRoute` のコメント）。
 - 記録の一覧の絞り込み（`event_type`・`deck_id`・`from_date`・`to_date`・`keyword`・`tag_id`・
-  `official_type_id`・`environment_id`）は `entity.RecordListFilter` にまとめ、`Record.FindByUserIdWithFilter` の1か所で
+  `official_type_id`・`regulation_id`・`environment_id`・`season`・`standard_regulation_id`）は `entity.RecordListFilter` にまとめ、`Record.FindByUserIdWithFilter` の1か所で
   SQL にする（カーソルの有無・デッキの有無で分かれていた4本を 2026-12-12 に1本へ統合した）。
   条件を足すときもここへ足す。`user_id` の条件はどの絞り込みでも外さない。キーワードの探し先
   （イベント名・会場・対戦とゲームのメモ・相手デッキ）は `infrastructure/record_keyword.go`。
@@ -110,6 +110,8 @@ authentication → authorization → validation → ハンドラ
   暦日に直すと、レポートの数字と一覧の件数が食い違う。
   `tag_id` はカンマ区切りで最大 10 個。大会順位のプリセット（`preset_category = 'placement'`）どうしは
   「いずれか」、それ以外は「すべて」が付いた記録に当たる（順位は記録に1つなので、「すべて」だと必ず0件になる）。
+  `season`・`standard_regulation_id` は usecase（`resolveRecordListPeriod`）が統計と同じ from_date〜to_date に
+  解決し、`From`/`To` を狭める（ほかの期間と同時なら交差）。リポジトリはこの2つを見ない。知らない値は 400。
 
 ### エラーの扱い
 

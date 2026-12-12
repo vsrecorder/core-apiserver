@@ -38,7 +38,7 @@ func TestRecordUsecase_FindByUserIdWithFilter_Environment(t *testing.T) {
 		usecase := NewRecord(
 			testLogger(), records, stubDeckRepository{}, stubDeckCodeRepository{}, stubOwnedUnofficialEventRepository{},
 			stubTagRepository{}, stubBadgeEvaluation{}, stubDesignationEvaluation{}, &stubTonamelEventFetcher{},
-			&stubTonamelEventStore{}, stubTransactionManager{}, environments, overrides,
+			&stubTonamelEventStore{}, stubTransactionManager{}, environments, overrides, nil, nil,
 		)
 		return records, environments, usecase
 	}
@@ -90,5 +90,101 @@ func TestRecordUsecase_FindByUserIdWithFilter_Environment(t *testing.T) {
 
 		_, err := usecase.FindByUserIdWithFilter(context.Background(), uid, &entity.RecordListFilter{EnvironmentId: "zz9"}, 10, 0, time.Time{}, time.Time{})
 		require.ErrorIs(t, err, apperror.ErrEnvironmentNotFound)
+	})
+}
+
+// 記録の一覧をシーズン・スタンダードレギュレーションで絞るときは、統計と同じ from_date〜to_date に
+// 解決して From / To(両端を含む日)を狭める。ほかの期間と同時に指定されれば交差になる。
+func TestRecordUsecase_FindByUserIdWithFilter_SeasonAndRegulation(t *testing.T) {
+	const uid = "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+
+	original := timeNow
+	timeNow = func() time.Time { return time.Date(2026, 12, 12, 10, 0, 0, 0, time.Local) }
+	t.Cleanup(func() { timeNow = original })
+
+	// GORM の DATE は UTC の0時で返る(暦日だけを使う)
+	series2026 := &entity.ChampionshipSeries{ID: "series_2026", FromDate: time.Date(2025, 9, 1, 0, 0, 0, 0, time.UTC), ToDate: time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC)}
+	hij := &entity.StandardRegulation{ID: "HIJ", FromDate: time.Date(2026, 1, 23, 0, 0, 0, 0, time.UTC), ToDate: time.Date(2027, 1, 21, 0, 0, 0, 0, time.UTC)}
+
+	setup := func(t *testing.T) (*mock_repository.MockRecordInterface, *mock_repository.MockChampionshipSeriesInterface, *mock_repository.MockStandardRegulationInterface, RecordInterface) {
+		ctrl := gomock.NewController(t)
+		records := mock_repository.NewMockRecordInterface(ctrl)
+		series := mock_repository.NewMockChampionshipSeriesInterface(ctrl)
+		regulations := mock_repository.NewMockStandardRegulationInterface(ctrl)
+
+		usecase := NewRecord(
+			testLogger(), records, stubDeckRepository{}, stubDeckCodeRepository{}, stubOwnedUnofficialEventRepository{},
+			stubTagRepository{}, stubBadgeEvaluation{}, stubDesignationEvaluation{}, &stubTonamelEventFetcher{},
+			&stubTonamelEventStore{}, stubTransactionManager{}, nil, nil, series, regulations,
+		)
+		return records, series, regulations, usecase
+	}
+
+	t.Run("正常系_シーズンはその期間の初日から最終日までに解決する", func(t *testing.T) {
+		records, series, _, usecase := setup(t)
+		series.EXPECT().FindById(gomock.Any(), "series_2026").Return(series2026, nil)
+
+		filter := &entity.RecordListFilter{Season: "2026", DeckId: "deck-a"}
+		want := &entity.RecordListFilter{Season: "2026", DeckId: "deck-a", From: "2025-09-01", To: "2026-08-31"}
+		records.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, want, 10, 0, time.Time{}, time.Time{}).Return([]*entity.Record{}, nil)
+
+		_, err := usecase.FindByUserIdWithFilter(context.Background(), uid, filter, 10, 0, time.Time{}, time.Time{})
+		require.NoError(t, err)
+		// 呼び出し元の filter は書き換えない
+		require.Empty(t, filter.From)
+		require.Empty(t, filter.To)
+	})
+
+	t.Run("正常系_レギュレーションはその適用期間に解決する", func(t *testing.T) {
+		records, _, regulations, usecase := setup(t)
+		regulations.EXPECT().FindById(gomock.Any(), "HIJ").Return(hij, nil)
+
+		want := &entity.RecordListFilter{StandardRegulationId: "HIJ", From: "2026-01-23", To: "2027-01-21"}
+		records.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, want, 10, 0, time.Time{}, time.Time{}).Return([]*entity.Record{}, nil)
+
+		_, err := usecase.FindByUserIdWithFilter(context.Background(), uid, &entity.RecordListFilter{StandardRegulationId: "HIJ"}, 10, 0, time.Time{}, time.Time{})
+		require.NoError(t, err)
+	})
+
+	t.Run("正常系_日付・シーズン・レギュレーションを同時に指定すると交差になる", func(t *testing.T) {
+		records, series, regulations, usecase := setup(t)
+		series.EXPECT().FindById(gomock.Any(), "series_2026").Return(series2026, nil)
+		regulations.EXPECT().FindById(gomock.Any(), "HIJ").Return(hij, nil)
+
+		filter := &entity.RecordListFilter{Season: "2026", StandardRegulationId: "HIJ", From: "2025-12-01", To: "2026-12-31"}
+		// 始まりはレギュレーション(1/23)、終わりはシーズン(8/31)が狭い
+		want := &entity.RecordListFilter{Season: "2026", StandardRegulationId: "HIJ", From: "2026-01-23", To: "2026-08-31"}
+		records.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, want, 10, 0, time.Time{}, time.Time{}).Return([]*entity.Record{}, nil)
+
+		_, err := usecase.FindByUserIdWithFilter(context.Background(), uid, filter, 10, 0, time.Time{}, time.Time{})
+		require.NoError(t, err)
+	})
+
+	t.Run("正常系_日付の指定のほうが狭ければそれを残す", func(t *testing.T) {
+		records, series, _, usecase := setup(t)
+		series.EXPECT().FindById(gomock.Any(), "series_2026").Return(series2026, nil)
+
+		filter := &entity.RecordListFilter{Season: "2026", From: "2026-03-01", To: "2026-03-31"}
+		want := &entity.RecordListFilter{Season: "2026", From: "2026-03-01", To: "2026-03-31"}
+		records.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, want, 10, 0, time.Time{}, time.Time{}).Return([]*entity.Record{}, nil)
+
+		_, err := usecase.FindByUserIdWithFilter(context.Background(), uid, filter, 10, 0, time.Time{}, time.Time{})
+		require.NoError(t, err)
+	})
+
+	t.Run("異常系_知らないシーズンはErrSeasonNotFoundを返しリポジトリを呼ばない", func(t *testing.T) {
+		_, series, _, usecase := setup(t)
+		series.EXPECT().FindById(gomock.Any(), "series_1999").Return(nil, apperror.ErrRecordNotFound)
+
+		_, err := usecase.FindByUserIdWithFilter(context.Background(), uid, &entity.RecordListFilter{Season: "1999"}, 10, 0, time.Time{}, time.Time{})
+		require.ErrorIs(t, err, apperror.ErrSeasonNotFound)
+	})
+
+	t.Run("異常系_知らないレギュレーションはErrStandardRegulationNotFoundを返しリポジトリを呼ばない", func(t *testing.T) {
+		_, _, regulations, usecase := setup(t)
+		regulations.EXPECT().FindById(gomock.Any(), "ZZZ").Return(nil, apperror.ErrRecordNotFound)
+
+		_, err := usecase.FindByUserIdWithFilter(context.Background(), uid, &entity.RecordListFilter{StandardRegulationId: "ZZZ"}, 10, 0, time.Time{}, time.Time{})
+		require.ErrorIs(t, err, apperror.ErrStandardRegulationNotFound)
 	})
 }

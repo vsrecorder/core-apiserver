@@ -222,6 +222,8 @@ func TestRecordUsecase_RejectsOthersDeckReferences(t *testing.T) {
 			stubTransactionManager{},
 			nil,
 			nil,
+			nil,
+			nil,
 		)
 	}
 
@@ -304,6 +306,8 @@ func TestRecordUsecase_RejectsOthersUnofficialEventReferences(t *testing.T) {
 			&stubTonamelEventFetcher{},
 			&stubTonamelEventStore{},
 			stubTransactionManager{},
+			nil,
+			nil,
 			nil,
 			nil,
 		)

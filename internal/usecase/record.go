@@ -146,6 +146,10 @@ type Record struct {
 	// 環境の範囲(統計と同じ buildStatPeriod)を解決するために使う。
 	environmentRepo              repository.EnvironmentInterface
 	officialEventEnvironmentRepo repository.OfficialEventEnvironmentInterface
+	// championshipSeriesRepo / standardRegulationRepo は、一覧をシーズン・スタンダードレギュレーションで
+	// 絞るときに、その期間(統計と同じ from_date〜to_date)を引くために使う。
+	championshipSeriesRepo repository.ChampionshipSeriesInterface
+	standardRegulationRepo repository.StandardRegulationInterface
 }
 
 func NewRecord(
@@ -162,10 +166,14 @@ func NewRecord(
 	transactionManager repository.TransactionManager,
 	environmentRepo repository.EnvironmentInterface,
 	officialEventEnvironmentRepo repository.OfficialEventEnvironmentInterface,
+	championshipSeriesRepo repository.ChampionshipSeriesInterface,
+	standardRegulationRepo repository.StandardRegulationInterface,
 ) RecordInterface {
 	return &Record{
 		environmentRepo:              environmentRepo,
 		officialEventEnvironmentRepo: officialEventEnvironmentRepo,
+		championshipSeriesRepo:       championshipSeriesRepo,
+		standardRegulationRepo:       standardRegulationRepo,
 		logger:                       logger,
 		repository:                   repository,
 		deckRepository:               deckRepository,
@@ -229,6 +237,14 @@ func (u *Record) FindByUserIdWithFilter(
 	cursorEventDate time.Time,
 	cursorCreatedAt time.Time,
 ) ([]*entity.Record, error) {
+	if filter != nil && (filter.Season != "" || filter.StandardRegulationId != "") {
+		resolved, err := u.resolveRecordListPeriod(ctx, filter)
+		if err != nil {
+			return nil, err
+		}
+		filter = resolved
+	}
+
 	if filter != nil && filter.EnvironmentId != "" {
 		resolved, err := u.resolveRecordListEnvironment(ctx, filter)
 		if err != nil {
@@ -245,6 +261,61 @@ func (u *Record) FindByUserIdWithFilter(
 	}
 
 	return records, nil
+}
+
+/*
+ * resolveRecordListPeriod は、一覧の絞り込みのシーズン・スタンダードレギュレーションを、それぞれの
+ * 期間(統計の season / standard_regulation_id と同じ from_date〜to_date)に解決し、From / To を狭める。
+ * 日付の指定(From / To)と同時に指定されていれば、すべての期間の交差になる。交差が空なら From > To になり、
+ * リポジトリは0件を返す。呼び出し元の filter は書き換えず、範囲を詰めた写しを返す。
+ * 知らないシーズン・レギュレーションなら apperror.ErrSeasonNotFound / ErrStandardRegulationNotFound を返す。
+ */
+func (u *Record) resolveRecordListPeriod(
+	ctx context.Context,
+	filter *entity.RecordListFilter,
+) (*entity.RecordListFilter, error) {
+	resolved := *filter
+
+	// from は含む日、toExclusive は含まない日(翌日0時)。From / To はどちらも含む日で持つ
+	narrow := func(from time.Time, toExclusive time.Time) {
+		fromDate := from.Format(time.DateOnly)
+		toDate := toExclusive.AddDate(0, 0, -1).Format(time.DateOnly)
+		// YYYY-MM-DD どうしは文字列の大小が日付の前後と一致する
+		if resolved.From == "" || fromDate > resolved.From {
+			resolved.From = fromDate
+		}
+		if resolved.To == "" || toDate < resolved.To {
+			resolved.To = toDate
+		}
+	}
+
+	if filter.Season != "" {
+		from, to, err := seasonRange(ctx, u.championshipSeriesRepo, filter.Season, timeNow())
+		if err != nil {
+			if errors.Is(err, apperror.ErrRecordNotFound) {
+				return nil, apperror.ErrSeasonNotFound
+			}
+			return nil, err
+		}
+		narrow(from, to)
+	}
+
+	if filter.StandardRegulationId != "" {
+		reg, err := u.standardRegulationRepo.FindById(ctx, filter.StandardRegulationId)
+		if err != nil {
+			if errors.Is(err, apperror.ErrRecordNotFound) {
+				return nil, apperror.ErrStandardRegulationNotFound
+			}
+			logError(ctx, err)
+			return nil, err
+		}
+		// to_date は含む日なので、翌日を含まない上限にする(統計の StatPeriodFor と同じ)
+		from := time.Date(reg.FromDate.Year(), reg.FromDate.Month(), reg.FromDate.Day(), 0, 0, 0, 0, time.Local)
+		to := time.Date(reg.ToDate.Year(), reg.ToDate.Month(), reg.ToDate.Day(), 0, 0, 0, 0, time.Local).AddDate(0, 0, 1)
+		narrow(from, to)
+	}
+
+	return &resolved, nil
 }
 
 /*

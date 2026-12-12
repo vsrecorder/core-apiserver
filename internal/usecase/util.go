@@ -80,9 +80,10 @@ func logError(ctx context.Context, err error) {
 		level = slog.LevelDebug
 	}
 
-	// 成績の期間に、存在しない環境・シーズンの ID を渡された場合(MCP のツール)。
+	// 成績・記録の一覧の期間に、存在しない環境・シーズン・レギュレーションの ID を渡された場合。
 	// AI エージェントが ID を取り違えただけで、ErrRecordNotFound と同じくサーバの異常ではない。
-	if errors.Is(err, apperror.ErrEnvironmentNotFound) || errors.Is(err, apperror.ErrSeasonNotFound) {
+	if errors.Is(err, apperror.ErrEnvironmentNotFound) || errors.Is(err, apperror.ErrSeasonNotFound) ||
+		errors.Is(err, apperror.ErrStandardRegulationNotFound) {
 		level = slog.LevelDebug
 	}
 

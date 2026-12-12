@@ -509,6 +509,8 @@ func main() {
 			infrastructure.NewTransactionManager(db),
 			infrastructure.NewEnvironment(db),
 			infrastructure.NewOfficialEventEnvironment(db),
+			infrastructure.NewChampionshipSeries(db),
+			infrastructure.NewStandardRegulation(db),
 		),
 	).RegisterRoute(relativePath)
 

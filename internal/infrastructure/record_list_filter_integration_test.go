@@ -62,6 +62,10 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 		('rec-f-oth', '2026-11-22 21:00', now(), NULL,  ?, '2026-11-22', 9501, '',         '',      'deck-a')`,
 		uid, uid, uid, uid, uid, uid, other)
 
+	// レギュレーション: rec-f3 はエクストラ、rec-f4 は殿堂、他人の rec-f-oth もエクストラ(ほかはスタンダード)
+	exec(`UPDATE records SET regulation_id = 2 WHERE id IN ('rec-f3', 'rec-f-oth')`)
+	exec(`UPDATE records SET regulation_id = 3 WHERE id = 'rec-f4'`)
+
 	exec(`INSERT INTO record_tags (record_id, tag_id, position) VALUES ('rec-f1', 'tag-f1', 1)`)
 	// rec-f2: 優勝・ボムあり・メガユキメノコ型、rec-f3: 準優勝・ボムあり、rec-f4: メガユキメノコ型だけ。
 	// 他人の記録にも同じタグを付け、混ざらないことを見る
@@ -113,6 +117,15 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 		require.Equal(t, []string{"rec-f1"}, ids(&entity.RecordListFilter{TagIds: []string{"tag-f1"}}))
 		require.Equal(t, []string{"rec-f2"}, ids(&entity.RecordListFilter{OfficialEventTypeId: 1}))
 		require.Equal(t, []string{"rec-f1"}, ids(&entity.RecordListFilter{OfficialEventTypeId: 4}))
+	})
+
+	t.Run("正常系_レギュレーションで絞る", func(t *testing.T) {
+		require.Equal(t, []string{"rec-f2", "rec-f1", "rec-f5"}, ids(&entity.RecordListFilter{RegulationId: entity.RegulationIdStandard}))
+		require.Equal(t, []string{"rec-f3"}, ids(&entity.RecordListFilter{RegulationId: entity.RegulationIdExtra}))
+		require.Equal(t, []string{"rec-f4"}, ids(&entity.RecordListFilter{RegulationId: entity.RegulationIdHallOfFame}))
+		require.Equal(t, []string{}, ids(&entity.RecordListFilter{RegulationId: entity.RegulationIdOther}))
+		// ほかの条件と同時なら両方を満たす記録
+		require.Equal(t, []string{"rec-f2"}, ids(&entity.RecordListFilter{RegulationId: entity.RegulationIdStandard, DeckId: "deck-b"}))
 	})
 
 	t.Run("正常系_複数のタグは順位どうしはいずれか_それ以外はすべてに当たる", func(t *testing.T) {

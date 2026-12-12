@@ -187,6 +187,10 @@ type selectableDeckResult struct {
 // 除く)に残っているデッキ。後者は削除済みのデッキを名前ごと拾うため(記録で使っていない削除済みの
 // デッキは出さない)。利用中かどうか(archived の反対)は、記録の一覧の deck_status(record.go の
 // inUseDeck)と同じ条件で決める。両方に当たるデッキは同じ行になり、UNION で1つにまとまる。
+//
+// 記録に残っているデッキも、本人のデッキに限る。2026-09-17 より前は記録に他人のデッキを付けられた
+// (API を直接呼べば)ため、そうした記録から他人のデッキの名前とスプライトを返さないように。
+// そうした記録(と、デッキの行が無い記録)は候補には出ないが、deck_status=archived には当たる。
 func (i *Deck) FindSelectableByUserId(
 	ctx context.Context,
 	uid string,
@@ -204,16 +208,13 @@ func (i *Deck) FindSelectableByUserId(
 		SELECT
 			used.deck_id AS id,
 			COALESCE(decks.name, '') AS name,
-			NOT (
-				decks.id IS NOT NULL AND decks.user_id = used.user_id
-				AND decks.archived_at IS NULL AND decks.deleted_at IS NULL
-			) AS archived
+			NOT (decks.archived_at IS NULL AND decks.deleted_at IS NULL) AS archived
 		FROM (
 			SELECT DISTINCT deck_id, user_id
 			FROM records
 			WHERE user_id = ? AND deleted_at IS NULL AND COALESCE(deck_id, '') <> ''
 		) AS used
-		LEFT JOIN decks ON decks.id = used.deck_id
+		JOIN decks ON decks.id = used.deck_id AND decks.user_id = used.user_id
 		ORDER BY id DESC
 	`, uid, uid).Scan(&results); tx.Error != nil {
 		logError(ctx, tx.Error)

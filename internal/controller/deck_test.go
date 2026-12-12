@@ -209,7 +209,7 @@ func test_DeckController_GetAll(t *testing.T) {
 }
 
 // test_DeckController_GetSelectable は、記録の一覧の絞り込みで選べるデッキ(GET /decks/selectable)を確かめる。
-// /decks/:id より先に一致し(ID として扱わない)、ログイン必須であること。移行用の /decks/used も同じものを返す。
+// /decks/:id より先に一致し(ID として扱わない)、ログイン必須であること。
 func test_DeckController_GetSelectable(t *testing.T) {
 	r := gin.Default()
 
@@ -240,22 +240,6 @@ func test_DeckController_GetSelectable(t *testing.T) {
 			{"id": "01KDECK0000000000000000002", "name": "サーナイトex", "archived": false, "pokemon_sprites": [{"id": "0282", "position": 1}]},
 			{"id": "01KDECK0000000000000000001", "name": "ドラパルトex", "archived": true, "pokemon_sprites": []}
 		]`, w.Body.String())
-	})
-
-	t.Run("正常系_移行用の古い経路でも同じものを返す", func(t *testing.T) {
-		mockUsecase.EXPECT().FindSelectableByUserId(gomock.Any(), uid).Return([]*entity.SelectableDeck{
-			{Id: "01KDECK0000000000000000001", Name: "ドラパルトex", Archived: true},
-		}, nil)
-
-		w := httptest.NewRecorder()
-		req, err := http.NewRequest("GET", DecksPath+"/used", nil)
-		require.NoError(t, err)
-		setJWTAuthHeader(t, req, uid, secretKey)
-
-		c.router.ServeHTTP(w, req)
-
-		require.Equal(t, http.StatusOK, w.Code)
-		require.JSONEq(t, `[{"id": "01KDECK0000000000000000001", "name": "ドラパルトex", "archived": true, "pokemon_sprites": []}]`, w.Body.String())
 	})
 
 	t.Run("正常系_選べるデッキが無ければ空の配列を返す", func(t *testing.T) {

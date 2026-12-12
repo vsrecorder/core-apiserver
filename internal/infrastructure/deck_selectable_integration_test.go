@@ -45,7 +45,9 @@ func TestIntegrationDeckFindSelectable(t *testing.T) {
 	exec(`INSERT INTO deck_pokemon_sprites (deck_id, position, pokemon_sprite_id) VALUES
 		('du-2', 2, 'ud-it-0025'), ('du-2', 1, 'ud-it-0006'), ('du-3', 1, 'ud-it-0025')`)
 
-	// du-1 は2つの記録で使う(1件にまとまる)。デッキの無い記録(NULL・空)も混ぜる
+	// du-1 は2つの記録で使う(1件にまとまる)。デッキの無い記録(NULL・空)も混ぜる。
+	// ru-leg は本人の記録に他人のデッキ(du-7)が付いたもの(2026-09-17 より前は API を直接呼べば付けられた)、
+	// ru-gone はデッキの行が無いもの。どちらも候補に出さない
 	exec(`INSERT INTO records (id, created_at, updated_at, deleted_at, user_id, official_event_id, tonamel_event_id, unofficial_event_id, deck_id) VALUES
 		('ru-1',   now(), now(), NULL,  ?, 0, '', '', 'du-1'),
 		('ru-1b',  now(), now(), NULL,  ?, 0, '', '', 'du-1'),
@@ -55,8 +57,10 @@ func TestIntegrationDeckFindSelectable(t *testing.T) {
 		('ru-5',   now(), now(), now(), ?, 0, '', '', 'du-5'),
 		('ru-nil', now(), now(), NULL,  ?, 0, '', '', NULL),
 		('ru-emp', now(), now(), NULL,  ?, 0, '', '', ''),
-		('ru-oth', now(), now(), NULL,  ?, 0, '', '', 'du-7')`,
-		uid, uid, uid, uid, uid, uid, uid, uid, other)
+		('ru-oth', now(), now(), NULL,  ?, 0, '', '', 'du-7'),
+		('ru-leg', now(), now(), NULL,  ?, 0, '', '', 'du-7'),
+		('ru-gone', now(), now(), NULL, ?, 0, '', '', 'du-x')`,
+		uid, uid, uid, uid, uid, uid, uid, uid, other, uid, uid)
 	exec(`INSERT INTO matches (id, created_at, updated_at, record_id, user_id, bo3_flg, qualifying_round_flg, final_tournament_flg, victory_flg)
 		VALUES ('mu-1', now(), now(), 'ru-1', ?, false, false, false, true)`, uid)
 
@@ -78,7 +82,8 @@ func TestIntegrationDeckFindSelectable(t *testing.T) {
 	}
 
 	// ID の新しい順。記録の無いデッキ(du-5・du-6・du-8)と対戦の無い記録のデッキ(du-2)も返る。
-	// 削除済みのデッキは記録に残っている du-4 だけで、アーカイブ済みの側。他人の du-7 は出ない
+	// 削除済みのデッキは記録に残っている du-4 だけで、アーカイブ済みの側。他人の du-7 は、本人の記録に
+	// 付いていても出ない。デッキの行が無い du-x も出ない
 	require.Equal(t, []row{
 		{"du-8", "記録の無いアーカイブ済みのデッキ", true, []string{}},
 		{"du-6", "記録の無いデッキ", false, []string{}},

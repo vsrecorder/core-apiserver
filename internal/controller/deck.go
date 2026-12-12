@@ -70,13 +70,6 @@ func (c *Deck) RegisterRoute(relativePath string) {
 		authentication.RequiredAuthenticationMiddleware(),
 		c.GetSelectable,
 	)
-	// 移行用: 2026-12-13 の webapp #142 は /decks/used を呼ぶ。webapp がこの版の次(/decks/selectable を
-	// 呼ぶ版)に入れ替わったら消す。応答の形は同じなので、古い画面には候補が増えるだけ
-	r.GET(
-		"/used",
-		authentication.RequiredAuthenticationMiddleware(),
-		c.GetSelectable,
-	)
 	r.GET(
 		"/:id",
 		authentication.OptionalAuthenticationMiddleware(),

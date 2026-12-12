@@ -110,7 +110,8 @@ authentication → authorization → validation → ハンドラ
   使用デッキの候補は `GET /decks/selectable`（`Deck.FindSelectableByUserId`。本人のデッキすべてと、記録に
   残っている削除済みのデッキ。記録の無いデッキも返る。デッキの使用状況は対戦から数えるので候補には
   使わない）。利用中かどうか（`archived`）は `deck_status` と同じ条件で決めているので、片方を変えるときは
-  もう片方も揃える。`GET /decks/used` は webapp #142 のための移行用の別名で、webapp が入れ替わったら消す。
+  もう片方も揃える。記録に残っているデッキは本人のデッキに限る（以前は記録に他人のデッキを付けられたため、
+  その名前とスプライトを返さない）。
   `environment_id` は日付に置き換えず、usecase が環境別の成績と同じ `buildStatPeriod` で範囲に解決して
   渡す（いまの環境は終了日で区切らない・`official_event_environments` の例外）。呼び出し側で環境を
   暦日に直すと、レポートの数字と一覧の件数が食い違う。

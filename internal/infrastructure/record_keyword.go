@@ -1,6 +1,7 @@
 package infrastructure
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -73,21 +74,104 @@ var recordKeywordHaystackSQL = "translate(concat_ws(chr(10), records.memo," +
 	" FROM matches m WHERE m.record_id = records.id))," +
 	" '" + hiraganaChars + "', '" + katakanaChars + "')"
 
-// recordKeywordCondition は、すべての語を含む記録に当たる条件を返す。? は語の数だけあり、
-// recordKeywordArgs が同じ順に埋める。ESCAPE は付けられない書き方(ILIKE ALL)だが、
-// LIKE の既定のエスケープ文字は \ なので、escapeLikePattern のエスケープはそのまま効く。
-func recordKeywordCondition(keywords []string) string {
-	placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(keywords)), ", ")
-
-	return recordKeywordHaystackSQL + " ILIKE ALL (CAST(ARRAY[" + placeholders + "] AS text[]))"
+/*
+ * recordKeywordAliases は、同じものを指す言い方の組。語が組のどれかと一致すれば(大文字小文字・全角半角・
+ * ひらがなカタカナを区別しない。部分一致ではなく語全体で比べる)、組のどれかを含む記録に当たる。
+ * 「CL」で、名前に略称を含まない公式イベント「チャンピオンズリーグ2027 千葉」の記録を探せるようにする。
+ * 逆向きも効く(「チャンピオンズリーグ」で、メモに「CL」とだけ書いた記録にも当たる)。
+ */
+var recordKeywordAliases = [][]string{
+	{"CL", "チャンピオンズリーグ"},
 }
 
-// recordKeywordArgs は recordKeywordCondition の引数(語ごとの部分一致のパターン)。
-func recordKeywordArgs(keywords []string) []any {
-	args := make([]any, len(keywords))
-	for i, keyword := range keywords {
-		args[i] = "%" + escapeLikePattern(foldKana(keyword)) + "%"
+// normalizeKeywordAliasKey は、言い換えの表と語を比べるための形にする
+// (ひらがなをカタカナ、全角の英数記号を半角に寄せ、小文字にする)。
+func normalizeKeywordAliasKey(s string) string {
+	return strings.ToLower(strings.Map(func(r rune) rune {
+		if r >= '！' && r <= '～' {
+			return r - ('！' - '!')
+		}
+		return r
+	}, foldKana(s)))
+}
+
+// recordKeywordAlternatives は、語と同じものを指す言い方(語そのものを先頭に、重複なし)を返す。
+// 言い換えの表に無い語なら nil。
+func recordKeywordAlternatives(keyword string) []string {
+	key := normalizeKeywordAliasKey(keyword)
+	for _, group := range recordKeywordAliases {
+		for _, alias := range group {
+			if normalizeKeywordAliasKey(alias) != key {
+				continue
+			}
+			alternatives := []string{keyword}
+			for _, other := range group {
+				if !slices.Contains(alternatives, other) {
+					alternatives = append(alternatives, other)
+				}
+			}
+			return alternatives
+		}
 	}
 
-	return args
+	return nil
+}
+
+// escapeKeywordRegexp は、語を正規表現(PostgreSQL の ARE)の中でそのままの文字として扱うよう、
+// ASCII の英数字以外の記号を \ でエスケープする。ASCII 以外の文字(日本語など)はそのまま
+// (ARE では「\ + 英数字」がエスケープ列になり、日本語が英数字と見なされると誤りになるため付けない)。
+func escapeKeywordRegexp(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r < 0x80 && !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+
+	return b.String()
+}
+
+/*
+ * recordKeywordQuery は、すべての語を含む記録に当たる条件と、その引数を返す。
+ *
+ * ふだんは語ごとの部分一致のパターンを ILIKE ALL で照合する。ESCAPE は付けられない書き方(ILIKE ALL)だが、
+ * LIKE の既定のエスケープ文字は \ なので、escapeLikePattern のエスケープはそのまま効く。
+ *
+ * 言い換えの表に当たる語があるときだけ、語ごとの正規表現(言い換えは (?:a|b))を大文字小文字を区別しない
+ * ~* ALL で照合する。LIKE には「どれか」が書けず、語ごとに ILIKE を分けると探す先の式(translate())を
+ * 語の数だけ計算することになるため。どちらも探す先の式は記録1件につき1回だけ計算する。
+ */
+func recordKeywordQuery(keywords []string) (string, []any) {
+	placeholders := strings.TrimSuffix(strings.Repeat("?, ", len(keywords)), ", ")
+	args := make([]any, len(keywords))
+
+	hasAlias := false
+	for _, keyword := range keywords {
+		if recordKeywordAlternatives(keyword) != nil {
+			hasAlias = true
+			break
+		}
+	}
+
+	if !hasAlias {
+		for i, keyword := range keywords {
+			args[i] = "%" + escapeLikePattern(foldKana(keyword)) + "%"
+		}
+		return recordKeywordHaystackSQL + " ILIKE ALL (CAST(ARRAY[" + placeholders + "] AS text[]))", args
+	}
+
+	for i, keyword := range keywords {
+		alternatives := recordKeywordAlternatives(keyword)
+		if alternatives == nil {
+			args[i] = escapeKeywordRegexp(foldKana(keyword))
+			continue
+		}
+		escaped := make([]string, len(alternatives))
+		for j, alternative := range alternatives {
+			escaped[j] = escapeKeywordRegexp(foldKana(alternative))
+		}
+		args[i] = "(?:" + strings.Join(escaped, "|") + ")"
+	}
+	return recordKeywordHaystackSQL + " ~* ALL (CAST(ARRAY[" + placeholders + "] AS text[]))", args
 }

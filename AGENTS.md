@@ -104,6 +104,8 @@ authentication → authorization → validation → ハンドラ
   SQL にする（カーソルの有無・デッキの有無で分かれていた4本を 2026-12-12 に1本へ統合した）。
   条件を足すときもここへ足す。`user_id` の条件はどの絞り込みでも外さない。キーワードの探し先
   （イベント名・会場・対戦とゲームのメモ・相手デッキ）は `infrastructure/record_keyword.go`。
+  「CL」と「チャンピオンズリーグ」のような言い換えは同じファイルの `recordKeywordAliases` に足す
+  （語全体が一致したときだけ言い換え、そのときは ILIKE ではなく語ごとの正規表現で照合する）。
   意味の確認は実DBの `TestIntegrationRecordListFilter` で行う。
   `environment_id` は日付に置き換えず、usecase が環境別の成績と同じ `buildStatPeriod` で範囲に解決して
   渡す（いまの環境は終了日で区切らない・`official_event_environments` の例外）。呼び出し側で環境を

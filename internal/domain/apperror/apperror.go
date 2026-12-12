@@ -94,6 +94,9 @@ var (
 	// 「どの引数が違うか」を AI エージェントへ伝えるため(usecase.Mcp)。
 	ErrEnvironmentNotFound = errors.New("environment not found")
 	ErrSeasonNotFound      = errors.New("season not found")
+	// ErrStandardRegulationNotFound は、記録の一覧の期間に指定されたスタンダードレギュレーションが
+	// 存在しない場合に返す(入力の誤り。HTTP では 400)。
+	ErrStandardRegulationNotFound = errors.New("standard regulation not found")
 
 	// ErrDeckArchived はアーカイブ済みのデッキに対して、公開など
 	// 利用中のデッキにしかできない操作をしようとした場合に返す。HTTP では 409 に対応する。

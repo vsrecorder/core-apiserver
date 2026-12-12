@@ -24,6 +24,12 @@ type RecordListFilter struct {
 	// どちらかを指定すると、対戦した日が未設定の記録は含まれなくなる。
 	From string
 	To   string
+	// Season はシーズン(championship_series.id から "series_" を除いた識別子。例 "2026")。
+	// StandardRegulationId はスタンダードレギュレーション(standard_regulations.id。例 "HIJ")。
+	// どちらも usecase がその期間に解決し、From / To を狭める(ほかの期間と同時に指定すると交差になる)。
+	// リポジトリはこの2つを見ない。
+	Season               string
+	StandardRegulationId string
 	// Keywords はキーワード。すべての語を含む記録に当たる(AND)。
 	// 探す先はイベント名・店舗名・会場・記録のメモ・その記録の対戦のメモ・ゲームのメモ・相手デッキ。
 	// 大文字小文字と、ひらがな・カタカナの違いは区別しない。
@@ -33,6 +39,8 @@ type RecordListFilter struct {
 	// 「すべて」が付いた記録に当たる。順位は1つの記録に1つしか付けないので、「すべて」にすると
 	// 2つ選んだだけで必ず0件になる(「優勝か準優勝」を探せない)ため。
 	TagIds []string
+	// RegulationId は記録のレギュレーション(records.regulation_id。スタンダード・エクストラ・殿堂・その他)。
+	RegulationId uint
 	// OfficialEventTypeId は公式イベントの種別(official_events.type_id)。
 	// 指定すると公式イベントの記録だけになる。
 	OfficialEventTypeId uint

@@ -70,6 +70,10 @@ const recordListTagIdMaxLength = 26
 // recordListEnvironmentIdMaxLength は environment_id の長さの上限(environments.id の列の長さ)。
 const recordListEnvironmentIdMaxLength = 8
 
+// recordListStandardRegulationIdMaxLength は standard_regulation_id の長さの上限
+// (standard_regulations.id の列の長さ)。
+const recordListStandardRegulationIdMaxLength = 9
+
 /*
  * parseRecordListFilter は GET /records の絞り込みのうち、期間・キーワード・タグ・公式イベントの種別を読む
  * (種類と使用デッキは呼び出し側が詰める)。
@@ -78,6 +82,10 @@ const recordListEnvironmentIdMaxLength = 8
  *   - keyword: 空白区切りの語(すべてを含む記録)。長すぎる・語が多すぎるなら 400
  *   - tag_id: 記録に付いているタグ。カンマ区切りで最大 10 個(順位のタグどうしは「いずれか」、ほかは「すべて」)
  *   - official_type_id: 公式イベントの種別(official_events.type_id)。知らない種別なら 400
+ *   - regulation_id: 記録のレギュレーション(スタンダード・エクストラ・殿堂・その他)。知らない値なら 400
+ *     (統計の regulation_id は知らない値を「絞らない」に丸めるが、一覧は種別と同じく 400 にする)
+ *   - season: シーズン(YYYY)。形が違えば 400、知らないシーズンは usecase が 400 にする
+ *   - standard_regulation_id: スタンダードレギュレーション。長すぎる・NUL を含むなら 400
  *
  * 種類(event_type)は知らない値を「絞り込まない」に丸めているが、こちらは 400 にする。
  * 丸めると、利用者は絞り込んだつもりで全件を見ることになり、誤りに気づけないため。
@@ -139,6 +147,27 @@ func parseRecordListFilter(ctx *gin.Context) (*entity.RecordListFilter, error) {
 			return nil, errors.New("invalid environment_id")
 		}
 		filter.EnvironmentId = environmentId
+	}
+
+	if value := helper.GetQueryRegulationId(ctx); value != "" {
+		regulationId, err := strconv.ParseUint(value, 10, 32)
+		if err != nil || !entity.IsValidRegulationId(uint(regulationId)) {
+			return nil, errors.New("invalid regulation_id")
+		}
+		filter.RegulationId = uint(regulationId)
+	}
+
+	season, err := helper.ParseQuerySeason(ctx)
+	if err != nil {
+		return nil, errors.New("invalid season")
+	}
+	filter.Season = season
+
+	if regulationId := helper.GetQueryStandardRegulationId(ctx); regulationId != "" {
+		if len(regulationId) > recordListStandardRegulationIdMaxLength || !entity.IsSafeQueryText(regulationId) {
+			return nil, errors.New("invalid standard_regulation_id")
+		}
+		filter.StandardRegulationId = regulationId
 	}
 
 	if value := helper.GetQueryOfficialTypeId(ctx); value != "" {

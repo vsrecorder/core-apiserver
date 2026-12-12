@@ -254,6 +254,10 @@ func (i *Record) FindByUserIdWithFilter(
 		}
 	}
 
+	if filter.RegulationId != 0 {
+		tx = tx.Where("records.regulation_id = ?", filter.RegulationId)
+	}
+
 	if filter.OfficialEventTypeId != 0 {
 		// official_event_id が 0・NULL の記録は、当たる公式イベントが無いので外れる
 		tx = tx.Where(

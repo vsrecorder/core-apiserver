@@ -364,6 +364,30 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, w.Code)
 	})
 
+	for _, tt := range []struct {
+		name   string
+		query  string
+		filter *entity.RecordListFilter
+		err    error
+	}{
+		{"異常系_知らないシーズンなら400を返す", "season=1999", &entity.RecordListFilter{Season: "1999"}, apperror.ErrSeasonNotFound},
+		{"異常系_知らないレギュレーションなら400を返す", "standard_regulation_id=ZZZ", &entity.RecordListFilter{StandardRegulationId: "ZZZ"}, apperror.ErrStandardRegulationNotFound},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, tt.filter, 10, 0, time.Time{}, time.Time{}).Return(nil, tt.err)
+
+			w := httptest.NewRecorder()
+
+			req, err := http.NewRequest("GET", RecordsPath+"?"+tt.query, nil)
+			require.NoError(t, err)
+			setJWTAuthHeader(t, req, uid, secretKey)
+
+			c.router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusBadRequest, w.Code)
+		})
+	}
+
 	t.Run("異常系_カーソル取得のエラーで500を返す", func(t *testing.T) {
 		cursorEventDate, err := time.Parse(time.RFC3339, time.Now().Local().Format(time.RFC3339))
 		require.NoError(t, err)
@@ -393,9 +417,12 @@ func test_RecordController_GetByUserId(t *testing.T) {
 			// 全角の空白でも区切り、重複は除く
 			Keywords: []string{"サーナイト", "幕張"},
 			// カンマ区切りで複数。空の要素と重複は除く
-			TagIds:              []string{"01JTAG00000000000000000000", "01JTAG00000000000000000001"},
-			OfficialEventTypeId: 1,
-			EnvironmentId:       "m6a",
+			TagIds:               []string{"01JTAG00000000000000000000", "01JTAG00000000000000000001"},
+			OfficialEventTypeId:  1,
+			EnvironmentId:        "m6a",
+			Season:               "2026",
+			StandardRegulationId: "HIJ",
+			RegulationId:         2,
 		}
 
 		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, filter, 10, 0, time.Time{}, time.Time{}).Return([]*entity.Record{}, nil)
@@ -409,6 +436,9 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		query.Set("tag_id", "01JTAG00000000000000000000,,01JTAG00000000000000000001,01JTAG00000000000000000000")
 		query.Set("official_type_id", "1")
 		query.Set("environment_id", "m6a")
+		query.Set("season", "2026")
+		query.Set("standard_regulation_id", "HIJ")
+		query.Set("regulation_id", "2")
 
 		w := httptest.NewRecorder()
 
@@ -443,6 +473,13 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		{"異常系_デッキのIDが不正なUTF-8なら400を返す", url.Values{"deck_id": {"\xff"}}},
 		{"異常系_対戦環境のIDが長すぎれば400を返す", url.Values{"environment_id": {"m6a456789"}}},
 		{"異常系_対戦環境のIDにNULがあれば400を返す", url.Values{"environment_id": {"m6\x00"}}},
+		{"異常系_知らないレギュレーションの区分なら400を返す", url.Values{"regulation_id": {"9"}}},
+		{"異常系_レギュレーションの区分が数でなければ400を返す", url.Values{"regulation_id": {"HIJ"}}},
+		{"異常系_レギュレーションの区分が0なら400を返す", url.Values{"regulation_id": {"0"}}},
+		{"異常系_シーズンが4桁の年でなければ400を返す", url.Values{"season": {"26"}}},
+		{"異常系_シーズンが数でなければ400を返す", url.Values{"season": {"series_2026"}}},
+		{"異常系_レギュレーションのIDが長すぎれば400を返す", url.Values{"standard_regulation_id": {"ABCDEFGHIJ"}}},
+		{"異常系_レギュレーションのIDにNULがあれば400を返す", url.Values{"standard_regulation_id": {"HI\x00"}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			w := httptest.NewRecorder()

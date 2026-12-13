@@ -33,14 +33,14 @@ func setup4DeckUsageStatInfrastructure() (repository.DeckUsageStatInterface, sql
 	return NewDeckUsageStat(db), mock, nil
 }
 
-const deckUsageStatQuery = `SELECT records.deck_id AS deck_id, COALESCE(decks.name, '') AS name, COUNT(DISTINCT matches.id) AS count, COUNT(DISTINCT CASE WHEN matches.victory_flg THEN matches.id END) AS wins, COUNT(DISTINCT CASE WHEN matches.draw_flg THEN matches.id END) AS draws, COUNT(games.id) AS game_count, SUM(CASE WHEN games.go_first THEN 1 ELSE 0 END) AS go_first_count, SUM(CASE WHEN games.go_first AND games.winning_flg THEN 1 ELSE 0 END) AS go_first_wins, SUM(CASE WHEN games.go_first = false AND games.winning_flg THEN 1 ELSE 0 END) AS go_second_wins FROM "matches" JOIN records ON matches.record_id = records.id LEFT JOIN decks ON records.deck_id = decks.id LEFT JOIN games ON games.match_id = matches.id AND games.deleted_at IS NULL WHERE records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND records.deck_id != '' GROUP BY records.deck_id, decks.name ORDER BY count DESC`
+const deckUsageStatQuery = `SELECT records.deck_id AS deck_id, COALESCE(decks.name, '') AS name, COUNT(DISTINCT matches.id) AS count, COUNT(DISTINCT CASE WHEN matches.victory_flg THEN matches.id END) AS wins, COUNT(DISTINCT CASE WHEN matches.draw_flg THEN matches.id END) AS draws, COUNT(games.id) AS game_count, SUM(CASE WHEN games.go_first THEN 1 ELSE 0 END) AS go_first_count, SUM(CASE WHEN games.go_first AND games.winning_flg THEN 1 ELSE 0 END) AS go_first_wins, SUM(CASE WHEN games.go_first = false AND games.winning_flg THEN 1 ELSE 0 END) AS go_second_wins FROM "matches" JOIN records ON matches.record_id = records.id LEFT JOIN decks ON records.deck_id = decks.id LEFT JOIN games ON games.match_id = matches.id AND games.deleted_at IS NULL WHERE records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false AND records.deck_id != '' GROUP BY records.deck_id, decks.name ORDER BY count DESC`
 
 const deckUsageIgnoredQuery = `SELECT records.deck_id AS deck_id, COALESCE(decks.name, '') AS name, COUNT(DISTINCT records.id) AS ignored_count FROM "records" LEFT JOIN decks ON records.deck_id = decks.id WHERE records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = true AND records.deck_id != '' GROUP BY records.deck_id, decks.name ORDER BY ignored_count DESC`
 
 var deckUsageIgnoredColumns = []string{"deck_id", "name", "ignored_count"}
 
 // 除外した不戦勝/不戦敗の件数をデッキごとに数えるクエリ(excludeDefaultMatches のときだけ実行される)
-const deckUsageDefaultMatchQuery = `SELECT records.deck_id AS deck_id, COALESCE(decks.name, '') AS name, COUNT(DISTINCT matches.id) AS default_match_count FROM "matches" JOIN records ON matches.record_id = records.id LEFT JOIN decks ON records.deck_id = decks.id WHERE records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND records.deck_id != '' AND (matches.default_victory_flg = true OR matches.default_defeat_flg = true) GROUP BY records.deck_id, decks.name ORDER BY default_match_count DESC`
+const deckUsageDefaultMatchQuery = `SELECT records.deck_id AS deck_id, COALESCE(decks.name, '') AS name, COUNT(DISTINCT matches.id) AS default_match_count FROM "matches" JOIN records ON matches.record_id = records.id LEFT JOIN decks ON records.deck_id = decks.id WHERE records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false AND records.deck_id != '' AND (matches.default_victory_flg = true OR matches.default_defeat_flg = true) GROUP BY records.deck_id, decks.name ORDER BY default_match_count DESC`
 
 var deckUsageDefaultMatchColumns = []string{"deck_id", "name", "default_match_count"}
 
@@ -558,7 +558,7 @@ func TestDeckUsageStatInfrastructure_SplitBySprites(t *testing.T) {
 	})
 }
 
-const deckCodeUsageStatQuery = `SELECT COALESCE(records.deck_code_id, '') AS deck_code_id, COUNT(matches.id) AS count, SUM(CASE WHEN matches.victory_flg THEN 1 ELSE 0 END) AS wins, SUM(CASE WHEN matches.draw_flg THEN 1 ELSE 0 END) AS draws FROM "matches" JOIN records ON matches.record_id = records.id WHERE records.user_id = $1 AND records.deck_id = $2 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL`
+const deckCodeUsageStatQuery = `SELECT COALESCE(records.deck_code_id, '') AS deck_code_id, COUNT(matches.id) AS count, SUM(CASE WHEN matches.victory_flg THEN 1 ELSE 0 END) AS wins, SUM(CASE WHEN matches.draw_flg THEN 1 ELSE 0 END) AS draws FROM "matches" JOIN records ON matches.record_id = records.id WHERE records.user_id = $1 AND records.deck_id = $2 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false`
 
 var deckCodeUsageColumns = []string{"deck_code_id", "count", "wins", "draws"}
 
@@ -599,7 +599,7 @@ func TestDeckUsageStatInfrastructure_FindDeckCodeUsageStat(t *testing.T) {
 		require.NoError(t, err)
 
 		// Where を重ねると GORM が各条件を括弧で包む
-		mock.ExpectQuery(regexp.QuoteMeta(`SELECT COALESCE(records.deck_code_id, '') AS deck_code_id, COUNT(matches.id) AS count, SUM(CASE WHEN matches.victory_flg THEN 1 ELSE 0 END) AS wins, SUM(CASE WHEN matches.draw_flg THEN 1 ELSE 0 END) AS draws FROM "matches" JOIN records ON matches.record_id = records.id WHERE (records.user_id = $1 AND records.deck_id = $2 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL) AND (matches.default_victory_flg = false AND matches.default_defeat_flg = false) GROUP BY COALESCE(records.deck_code_id, '')`)).
+		mock.ExpectQuery(regexp.QuoteMeta(`SELECT COALESCE(records.deck_code_id, '') AS deck_code_id, COUNT(matches.id) AS count, SUM(CASE WHEN matches.victory_flg THEN 1 ELSE 0 END) AS wins, SUM(CASE WHEN matches.draw_flg THEN 1 ELSE 0 END) AS draws FROM "matches" JOIN records ON matches.record_id = records.id WHERE (records.user_id = $1 AND records.deck_id = $2 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false) AND (matches.default_victory_flg = false AND matches.default_defeat_flg = false) GROUP BY COALESCE(records.deck_code_id, '')`)).
 			WithArgs(userId, deckId).
 			WillReturnRows(sqlmock.NewRows(deckCodeUsageColumns))
 

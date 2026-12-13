@@ -39,6 +39,7 @@ type mcpMatchRow struct {
 	OpponentsDeckInfo    string    `gorm:"column:opponents_deck_info"`
 	Memo                 string    `gorm:"column:memo"`
 	Position             int       `gorm:"column:position"`
+	IgnoreStatsFlg       bool      `gorm:"column:ignore_stats_flg"`
 	MatchOrder           int       `gorm:"column:match_order"`
 	// EventDate は属する記録の対戦した日(YYYY-MM-DD。未設定なら空文字)。続きの位置を作るのに使う。
 	EventDate string `gorm:"column:event_date"`
@@ -66,6 +67,7 @@ var mcpMatchSelect = fmt.Sprintf(`
 	COALESCE(m.opponents_deck_info, '')  AS opponents_deck_info,
 	LEFT(COALESCE(m.memo, ''), %d)       AS memo,
 	m.position                           AS position,
+	m.ignore_stats_flg                   AS ignore_stats_flg,
 	m.match_order                        AS match_order,
 	COALESCE(to_char(r.event_date, 'YYYY-MM-DD'), '') AS event_date`,
 	mcpMemoReadLength(entity.McpMatchMemoMaxLength))
@@ -329,6 +331,7 @@ func (i *McpMatch) FindByUserId(
 			spritesByMatchId[row.ID],
 		)
 		match.Position = row.Position
+		match.IgnoreStatsFlg = row.IgnoreStatsFlg
 
 		// タグは userId のものとプリセットだけ(McpRecord.newMcpRecords と同じ理由)。
 		match.Tags = []*entity.Tag{}

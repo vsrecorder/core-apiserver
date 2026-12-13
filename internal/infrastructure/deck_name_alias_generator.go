@@ -483,7 +483,7 @@ func aggregateDeckNameSupply(
 		).
 		Joins("JOIN records ON matches.record_id = records.id").
 		Joins("JOIN match_pokemon_sprites ON match_pokemon_sprites.match_id = matches.id").
-		Where("records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info <> ''").
+		Where("records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false AND matches.opponents_deck_info <> ''").
 		Group("matches.id, matches.opponents_deck_info, records.user_id")
 
 	ownQuery := db.WithContext(ctx).Table("matches").
@@ -495,7 +495,7 @@ func aggregateDeckNameSupply(
 		Joins("JOIN records ON matches.record_id = records.id").
 		Joins("JOIN decks ON decks.id = records.deck_id").
 		Joins(ownDeckSpritesJoin).
-		Where("records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND decks.name <> ''").
+		Where("records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false AND decks.name <> ''").
 		Group("matches.id, decks.name, records.user_id")
 
 	for _, query := range []*gorm.DB{opponentQuery, ownQuery} {
@@ -565,7 +565,7 @@ func aggregateDeckNameDemand(
 		Select("matches.opponents_deck_info AS name, COUNT(*) AS count").
 		Joins("JOIN records ON matches.record_id = records.id").
 		Joins("LEFT JOIN match_pokemon_sprites ON match_pokemon_sprites.match_id = matches.id").
-		Where("records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info <> '' AND match_pokemon_sprites.match_id IS NULL").
+		Where("records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false AND matches.opponents_deck_info <> '' AND match_pokemon_sprites.match_id IS NULL").
 		Group("matches.opponents_deck_info")
 
 	ownQuery := db.WithContext(ctx).Table("matches").
@@ -573,7 +573,7 @@ func aggregateDeckNameDemand(
 		Joins("JOIN records ON matches.record_id = records.id").
 		Joins("JOIN decks ON decks.id = records.deck_id").
 		// バージョンにもデッキにもスプライトが無い票だけが、集計から除外されている(需要)。
-		Where("records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND decks.name <> ''" +
+		Where("records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false AND decks.name <> ''" +
 			" AND NOT EXISTS (SELECT 1 FROM deck_code_pokemon_sprites WHERE deck_code_pokemon_sprites.deck_code_id = records.deck_code_id)" +
 			" AND NOT EXISTS (SELECT 1 FROM deck_pokemon_sprites WHERE deck_pokemon_sprites.deck_id = decks.id)").
 		Group("decks.name")

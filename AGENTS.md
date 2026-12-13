@@ -208,6 +208,16 @@ Deck・User の各usecaseへ注入され、書き込み処理の中でバッジ�
   週内の任意日 `YYYY-MM-DD`（`weekRange` が月曜へ正規化する）。期間指定の優先順は
   **week > year_month > season**。environment / standard_regulation との交差は他と同じ。
 
+### 集計から外す2つのフラグ
+
+戦績の集計(勝率・デッキ使用率・相手デッキ分布・週次のデッキ使用率・相手デッキの候補・MCP の成績)から
+外す指定は、記録単位の `records.ignore_stats_flg` と対戦単位の `matches.ignore_stats_flg` の2つがある。
+対戦単位はレギュレーション外のカードを使われた1戦などのためのもの(2026-12-13 追加)。
+**対戦を数える集計を足すときは両方を条件に入れる**(既存の集計は `matches.deleted_at IS NULL` の隣に
+`matches.ignore_stats_flg = false` を書いている)。記録数・イベント数のような記録の数え上げ、記録カードの
+勝敗(`FindSummariesByRecordIds`)、称号・バッジ・きずな・カレンダーは対戦単位のフラグを見ない。
+対戦の更新(`PUT /matches/:id`)で `ignore_stats_flg` を省くと今の値を残す(古い画面からの更新で外れないように)。
+
 ### 書き込みの整合性
 
 1つの操作で複数テーブルに書くときは、**`repository.TransactionManager` で囲む**。囲まないと

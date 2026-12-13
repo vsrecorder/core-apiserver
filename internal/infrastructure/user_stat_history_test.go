@@ -107,7 +107,7 @@ func TestUserStatHistoryInfrastructure_FindUserStatTrend(t *testing.T) {
 	// 本人の対戦・削除済みを除く・集計から外した記録を除く・対戦した日の無い記録を除く、はどの呼び出しでも
 	// 変わらない(対戦した日が無いと区切りが NULL になり、区切りの初日を読むところで失敗する)。
 	const ownerPattern = `JOIN records ON records\.id = matches\.record_id AND records\.deleted_at IS NULL AND records\.ignore_stats_flg = false ` +
-		`WHERE \(matches\.user_id = \$1 AND matches\.deleted_at IS NULL AND records\.event_date IS NOT NULL\)`
+		`WHERE \(matches\.user_id = \$1 AND matches\.deleted_at IS NULL AND matches\.ignore_stats_flg = false AND records\.event_date IS NOT NULL\)`
 
 	t.Run("正常系_月ごとに数え区切りの初日を日本時間の0時で返す", func(t *testing.T) {
 		db, mock := setupSqlmockDB(t)

@@ -391,6 +391,11 @@ func test_MatchInfrastructure_FindByUserId(t *testing.T) {
 // model.Match のフィールド順(=GORMがSET句を組み立てる順)で返す。
 // 末尾のpositionとidが、採番結果の検証対象になる。
 func matchUpdateArgs(datetime time.Time, position int) []driver.Value {
+	return matchUpdateArgsWithIgnoreStats(datetime, position, false)
+}
+
+// matchUpdateArgsWithIgnoreStats は matchUpdateArgs の ignore_stats_flg を指定できる版。
+func matchUpdateArgsWithIgnoreStats(datetime time.Time, position int, ignoreStatsFlg bool) []driver.Value {
 	return []driver.Value{
 		datetime,
 		AnyTime{},
@@ -412,6 +417,7 @@ func matchUpdateArgs(datetime time.Time, position int) []driver.Value {
 		"対戦相手のデッキ情報",
 		"メモ",
 		position,
+		ignoreStatsFlg,
 		"01HD7Y3K8D6FDHMHTZ2GT41TN1",
 	}
 }
@@ -567,6 +573,35 @@ func test_MatchInfrastructure_Update(t *testing.T) {
 
 		game := entity.NewGame("01HD7Y3K8D6FDHMHTZ2GT41TGX", datetime, matchId, uid, false, false, 3, 6, "更新後のメモ")
 		match := newTestMatch(matchId, datetime, []*entity.Game{game}, []*entity.PokemonSprite{entity.NewPokemonSprite("pikachu")})
+
+		require.NoError(t, r.Update(context.Background(), match))
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	// 対戦単位の集計対象外(ignore_stats_flg)が matches の行へそのまま書き込まれる
+	t.Run("正常系_集計対象外のフラグを保存する", func(t *testing.T) {
+		r, mock, err := setup4MatchInfrastructure()
+		require.NoError(t, err)
+
+		datetime := time.Now().Local()
+
+		mock.ExpectQuery(regexp.QuoteMeta(
+			`SELECT * FROM "games" WHERE match_id = $1 AND "games"."deleted_at" IS NULL ORDER BY created_at ASC`,
+		)).WithArgs(matchId).WillReturnRows(
+			sqlmock.NewRows([]string{"id", "created_at", "match_id", "user_id"}),
+		)
+
+		mock.ExpectBegin()
+		mock.ExpectExec(regexp.QuoteMeta(`UPDATE "matches" SET`)).
+			WithArgs(matchUpdateArgsWithIgnoreStats(datetime, 0, true)...).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectExec(regexp.QuoteMeta(
+			`DELETE FROM "match_pokemon_sprites" WHERE match_id = $1`,
+		)).WithArgs(matchId).WillReturnResult(sqlmock.NewResult(0, 1))
+		mock.ExpectCommit()
+
+		match := newTestMatch(matchId, datetime, nil, nil)
+		match.IgnoreStatsFlg = true
 
 		require.NoError(t, r.Update(context.Background(), match))
 		require.NoError(t, mock.ExpectationsWereMet())

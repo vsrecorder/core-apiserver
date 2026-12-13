@@ -116,7 +116,7 @@ type McpInterface interface {
 	) (*entity.McpDeckCards, error)
 
 	// 以下の成績は、画面と同じ数え方(既存の集計のリポジトリ)で集計する。
-	// 本人が成績の集計から外した記録は含まない。filter の期間がすべて空なら全期間。
+	// 本人が成績の集計から外した記録・対戦は含まない。filter の期間がすべて空なら全期間。
 	// 指定された環境・シーズンが無ければ apperror.ErrEnvironmentNotFound / ErrSeasonNotFound を返す。
 
 	// GetOverallStats は userId の全体の成績(記録数・イベント数・対戦の勝敗)を返す。
@@ -146,7 +146,7 @@ type McpInterface interface {
 
 	// GetStatsTrend は userId の対戦の成績を、filter.Unit(月または週)ごとに分けて古い順に返す。
 	// filter.From から filter.To の手前までの区切りを、対戦が無い区切りも含めてすべて返す。
-	// 数え方はほかの成績と同じ(本人が成績の集計から外した記録は含まない)。
+	// 数え方はほかの成績と同じ(本人が成績の集計から外した記録・対戦は含まない)。
 	GetStatsTrend(
 		ctx context.Context,
 		userId string,

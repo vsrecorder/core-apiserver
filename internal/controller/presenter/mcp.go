@@ -146,6 +146,8 @@ func newMcpMatch(match *entity.Match, order int, pokemonSpriteNames map[string]s
 		Tags:            []string{},
 		Memo:            match.Memo,
 		Games:           []*dto.McpGame{},
+		// 記録ごとの除外は呼び出し側で重ねる(この関数は記録を受け取らない)
+		ExcludedFromStats: match.IgnoreStatsFlg,
 	}
 
 	// マスタに名前の無いスプライトは出さない(ID だけ渡しても AI には意味が伝わらない)。
@@ -205,6 +207,7 @@ func NewMcpGetRecordOutput(
 	// 対戦が上限(entity.McpRecordMatchesMaxCount)を超える記録では、1戦目から上限までが入っている。
 	for i, match := range detail.Matches {
 		res := newMcpMatch(match, i+1, detail.PokemonSpriteNames)
+		res.ExcludedFromStats = res.ExcludedFromStats || record.ExcludedFromStats
 		limitMcpMatchMemos(res, budget)
 		matches = append(matches, res)
 	}
@@ -229,13 +232,13 @@ func NewMcpListMatchesOutput(
 		record := newMcpRecord(hit.Record)
 
 		item := &dto.McpMatchItem{
-			RecordId:          record.ID,
-			EventDate:         record.EventDate,
-			Event:             record.Event,
-			Deck:              record.Deck,
-			ExcludedFromStats: record.ExcludedFromStats,
-			McpMatch:          *newMcpMatch(hit.Match, hit.Order, list.PokemonSpriteNames),
+			RecordId:  record.ID,
+			EventDate: record.EventDate,
+			Event:     record.Event,
+			Deck:      record.Deck,
+			McpMatch:  *newMcpMatch(hit.Match, hit.Order, list.PokemonSpriteNames),
 		}
+		item.ExcludedFromStats = item.ExcludedFromStats || record.ExcludedFromStats
 
 		// 対戦の検索はメモを読むためのものなので、ふつうの長さのメモは切らない
 		// (本番の 2026-12-11 時点で、対戦のメモはいちばん長いもので 1,312 文字)。

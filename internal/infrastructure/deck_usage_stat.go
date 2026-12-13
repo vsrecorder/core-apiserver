@@ -106,7 +106,7 @@ func (i *DeckUsageStat) findDeckUsageStat(
 		Joins("JOIN records ON matches.record_id = records.id").
 		Joins("LEFT JOIN decks ON records.deck_id = decks.id").
 		Joins("LEFT JOIN games ON games.match_id = matches.id AND games.deleted_at IS NULL").
-		Where("records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND records.deck_id != ''", userId)
+		Where("records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false AND records.deck_id != ''", userId)
 
 	// レギュレーション(スタンダード/エクストラ/殿堂)での絞り込み。0 は絞り込みなし。
 	if regulationId != 0 {
@@ -170,7 +170,7 @@ func (i *DeckUsageStat) findDeckUsageStat(
 			Joins("JOIN records ON matches.record_id = records.id").
 			Joins("LEFT JOIN decks ON records.deck_id = decks.id").
 			Where(
-				"records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND records.deck_id != ''"+
+				"records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false AND records.deck_id != ''"+
 					" AND (matches.default_victory_flg = true OR matches.default_defeat_flg = true)",
 				userId,
 			)
@@ -476,7 +476,7 @@ func (i *DeckUsageStat) findRepresentativeSprites(
 	query := dbWithDeadline(ctx, i.db).Table("matches").
 		Select("records.deck_id AS deck_id, records.deck_code_id AS deck_code_id, COUNT(DISTINCT matches.id) AS count").
 		Joins("JOIN records ON matches.record_id = records.id").
-		Where("records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND records.deck_id != '' AND records.deck_code_id <> ''", userId)
+		Where("records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false AND records.deck_id != '' AND records.deck_code_id <> ''", userId)
 
 	if regulationId != 0 {
 		query = query.Where("records.regulation_id = ?", regulationId)
@@ -590,7 +590,7 @@ func (i *DeckUsageStat) FindDeckCodeUsageStat(
 	query := dbWithDeadline(ctx, i.db).Table("matches").
 		Select("COALESCE(records.deck_code_id, '') AS deck_code_id, COUNT(matches.id) AS count, SUM(CASE WHEN matches.victory_flg THEN 1 ELSE 0 END) AS wins, SUM(CASE WHEN matches.draw_flg THEN 1 ELSE 0 END) AS draws").
 		Joins("JOIN records ON matches.record_id = records.id").
-		Where("records.user_id = ? AND records.deck_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL", userId, deckId)
+		Where("records.user_id = ? AND records.deck_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false", userId, deckId)
 
 	query = applyExcludeDefaultMatches(query, excludeDefaultMatches)
 

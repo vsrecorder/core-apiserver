@@ -13,6 +13,9 @@ import "gorm.io/gorm"
 // 不戦勝/不戦敗は対戦自体が存在しないため、1戦として数える根拠がないからである。
 // みんなのデッキ環境(weekly_deck_usage_stat)が常時この条件で外しているのと同じ考え方。
 //
+// 対戦単位の集計対象外(matches.ignore_stats_flg)はこれとは別物で、利用者の切り替えに関係なく
+// 常に外す。各集計の WHERE に matches.deleted_at IS NULL と並べて直接書いてある。
+//
 // matches を主テーブル、または matches という別名で結合しているクエリで使うこと。
 func applyExcludeDefaultMatches(query *gorm.DB, excludeDefaultMatches bool) *gorm.DB {
 	if !excludeDefaultMatches {

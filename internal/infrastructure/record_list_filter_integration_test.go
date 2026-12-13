@@ -71,6 +71,10 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 	exec(`UPDATE records SET regulation_id = 2 WHERE id IN ('rec-f3', 'rec-f-oth')`)
 	exec(`UPDATE records SET regulation_id = 3 WHERE id = 'rec-f4'`)
 
+	// 集計対象外: rec-f3 は記録ごと外す。他人の rec-f-oth も外す(混ざらないことを見る)。
+	// rec-f1 は対戦だけ外す(記録としては集計に入る)
+	exec(`UPDATE records SET ignore_stats_flg = true WHERE id IN ('rec-f3', 'rec-f-oth')`)
+
 	exec(`INSERT INTO record_tags (record_id, tag_id, position) VALUES ('rec-f1', 'tag-f1', 1)`)
 	// rec-f2: 優勝・ボムあり・メガユキメノコ型、rec-f3: 準優勝・ボムあり、rec-f4: メガユキメノコ型だけ。
 	// 他人の記録にも同じタグを付け、混ざらないことを見る
@@ -87,6 +91,7 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 		('mat-f4del', now(), now(), now(), 'rec-f4',    ?, false, false, false, true,  'ピカチュウex', ''),
 		('mat-f-oth', now(), now(), NULL,  'rec-f-oth', ?, false, false, false, true,  'サーナイトex', 'ワンキル')`,
 		uid, uid, uid, other)
+	exec(`UPDATE matches SET ignore_stats_flg = true WHERE id = 'mat-f1'`)
 	exec(`INSERT INTO games (id, created_at, updated_at, match_id, user_id, memo) VALUES
 		('gm-f3', now(), now(), 'mat-f3', ?, 'リザードン対策を入れる')`, uid)
 
@@ -129,6 +134,13 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 		// デッキを使っていない rec-f4 はどちらにも当たらない
 		require.Equal(t, []string{"rec-f3", "rec-f2"}, ids(&entity.RecordListFilter{DeckStatus: entity.RecordListDeckStatusArchived}))
 		require.Equal(t, []string{"rec-f3"}, ids(&entity.RecordListFilter{DeckStatus: entity.RecordListDeckStatusArchived, Keywords: []string{"ワンキル"}}))
+	})
+
+	t.Run("正常系_戦績の集計に含めるかどうかで絞る", func(t *testing.T) {
+		require.Equal(t, []string{"rec-f3"}, ids(&entity.RecordListFilter{StatsStatus: entity.RecordListStatsStatusExcluded}))
+		// 対戦だけ外した rec-f1 は、記録としては集計に入る側
+		require.Equal(t, []string{"rec-f4", "rec-f2", "rec-f1", "rec-f5"}, ids(&entity.RecordListFilter{StatsStatus: entity.RecordListStatsStatusIncluded}))
+		require.Equal(t, []string{}, ids(&entity.RecordListFilter{StatsStatus: entity.RecordListStatsStatusExcluded, EventType: "official"}))
 	})
 
 	t.Run("正常系_削除済みのデッキはアーカイブ済みの側に入る", func(t *testing.T) {

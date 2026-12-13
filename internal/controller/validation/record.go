@@ -158,6 +158,14 @@ func parseRecordListFilter(ctx *gin.Context) (*entity.RecordListFilter, error) {
 		return nil, errors.New("invalid deck_status")
 	}
 
+	switch value := helper.GetQueryStatsStatus(ctx); value {
+	case "":
+	case entity.RecordListStatsStatusIncluded, entity.RecordListStatsStatusExcluded:
+		filter.StatsStatus = value
+	default:
+		return nil, errors.New("invalid stats_status")
+	}
+
 	if value := helper.GetQueryRegulationId(ctx); value != "" {
 		regulationId, err := strconv.ParseUint(value, 10, 32)
 		if err != nil || !entity.IsValidRegulationId(uint(regulationId)) {

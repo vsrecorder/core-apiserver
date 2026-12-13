@@ -18,6 +18,12 @@ const (
 	RecordListDeckStatusArchived = "archived"
 )
 
+// 戦績の集計に含めるかどうか(RecordListFilter.StatsStatus)
+const (
+	RecordListStatsStatusIncluded = "included"
+	RecordListStatsStatusExcluded = "excluded"
+)
+
 // RecordListTagMaxCount は一覧の絞り込みで指定できるタグの数の上限。
 const RecordListTagMaxCount = 10
 
@@ -31,6 +37,11 @@ type RecordListFilter struct {
 	// archived はデッキを使った記録のうち、そのデッキが利用中でないもの(アーカイブ済み・削除済み)。
 	// デッキを使っていない記録はどちらにも当たらない。
 	DeckStatus string
+	// StatsStatus は戦績の集計に含めるかどうか("included" / "excluded")。
+	// excluded は記録ごと集計から外した記録(records.ignore_stats_flg。記録カードの「集計対象外」と同じ)、
+	// included はそれ以外の記録。対戦単位で外した対戦(matches.ignore_stats_flg)は見ない
+	// (一部の対戦だけ外した記録は、記録としては集計に入るので included 側に入る)。
+	StatsStatus string
 	// From / To は対戦した日の範囲(YYYY-MM-DD、両端を含む)。
 	// どちらかを指定すると、対戦した日が未設定の記録は含まれなくなる。
 	From string

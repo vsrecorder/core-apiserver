@@ -1463,10 +1463,11 @@ func TestMcpController(t *testing.T) {
 		t.Run("異常系_知らない引数や型の違う引数はデータを引かずに断る", func(t *testing.T) {
 			tests := map[string]map[string]any{
 				// 他人を指定しようとする引数。受け取って無視するのではなく、断る
-				"user_id":   {"user_id": testMcpOtherUID},
-				"uid":       {"uid": testMcpOtherUID},
-				"limitが文字列": {"limit": "5"},
-				"fromが数値":   {"from": 20261101},
+				"user_id": {"user_id": testMcpOtherUID},
+				"uid":     {"uid": testMcpOtherUID},
+				// 数字だけの文字列("5")は数に直して受ける(coerceMcpArgumentTypes)。数として読めない文字列は断る
+				"limitが数でない文字列": {"limit": "5件"},
+				"fromが数値":       {"from": 20261101},
 			}
 
 			for name, arguments := range tests {
@@ -2757,8 +2758,9 @@ func TestMcpControllerMatches(t *testing.T) {
 				"user_id":           {"user_id": testMcpOtherUID},
 				"opponents_user_id": {"opponents_user_id": testMcpOtherUID},
 				"record_id":         {"record_id": "rec-1"},
-				"has_memoが文字列":      {"has_memo": "true"},
-				"limitが文字列":         {"limit": "5"},
+				// "true"・"5" のような文字列は型を直して受ける(coerceMcpArgumentTypes)。読み替えられない文字列は断る
+				"has_memoが真偽でない文字列": {"has_memo": "yes"},
+				"limitが数でない文字列":     {"limit": "abc"},
 				"opponent_deckが数値":  {"opponent_deck": 887},
 				"opponent_deckが配列":  {"opponent_deck": []string{"ドラパルト"}},
 			}

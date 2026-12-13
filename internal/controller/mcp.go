@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"regexp"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -40,7 +41,7 @@ const (
 
 	mcpServerName = "vsrecorder"
 	// mcpServerVersion は MCP のサーバとしての版。ツールの入出力を変えたら上げる。
-	mcpServerVersion = "0.10.0"
+	mcpServerVersion = "0.11.0"
 
 	mcpToolListRecords          = "list_records"
 	mcpToolGetRecord            = "get_record"
@@ -65,6 +66,20 @@ const (
 
 	// mcpLogNameMaxLength は、ログに残すツール名の長さの上限。
 	mcpLogNameMaxLength = 64
+
+	// mcpLogUserAgentMaxLength は、ログに残す User-Agent の長さ(バイト)の上限。
+	mcpLogUserAgentMaxLength = 80
+
+	// mcpLogReasonMaxLength は、ログに残す失敗の理由の長さ(文字)の上限。
+	mcpLogReasonMaxLength = 160
+
+	// mcpSiteURL はバトレコの画面の URL。サーバの情報(websiteUrl・icons)に使う。
+	mcpSiteURL = "https://vsrecorder.mobi"
+
+	// mcpBrowserRedirectPath は、接続先の URL をブラウザで開いた人を送る先(トレーナー情報のページ)。
+	// 「AI エージェント連携」の欄(アクセスキーの発行とつなぎ方)がここにある。
+	// ホスト名を付けないのは、本番と手元(local.vsrecorder.mobi)のどちらでも同じホストへ送るため。
+	mcpBrowserRedirectPath = "/users"
 
 	// mcpRequestTimeout は、MCP の要求1本の処理にかけてよい時間の上限。
 	//
@@ -377,12 +392,43 @@ func (c *Mcp) allowedUserMiddleware() gin.HandlerFunc {
 	}
 }
 
+/*
+ * browserRedirectMiddleware は、接続先の URL をブラウザで開いた人を、画面(トレーナー情報のページ)へ送る。
+ *
+ * この URL は AI エージェントの設定に貼るものだが、X などに書くと自動でリンクになる。押した人には、
+ * 何もしないと認証の失敗の JSON({"message":"unauthorized"})だけが出る(バトラボの /mcp で同じことが
+ * 起きて、人向けのページへ送るようにした)。
+ *
+ * 送るのは「GET で、Authorization が無く、Accept に text/event-stream を含まない」要求だけ。
+ * MCP のクライアントの GET(通知の待ち受け)は、仕様で Accept に text/event-stream を含め、アクセスキーも付ける。
+ * ブラウザの画面の移動や、リンクのカードを作るための取得は、どちらも付けない。
+ * キーを付けた要求は、Accept が何であってもクライアントのものとして、これまでどおり先へ通す。
+ *
+ * 302 にするのは、同じ URL がヘッダしだいで別のものを返すため(301 だとブラウザが覚える)。
+ * 機能を止めている間も送る(送り先のページは、止めている間は欄を出さないだけで、開ける)。
+ */
+func browserRedirectMiddleware() gin.HandlerFunc {
+	return func(ctx *gin.Context) {
+		if ctx.Request.Method != http.MethodGet ||
+			ctx.GetHeader("Authorization") != "" ||
+			strings.Contains(ctx.GetHeader("Accept"), "text/event-stream") {
+			return
+		}
+
+		ctx.Header("Vary", "Accept, Authorization")
+		ctx.Header("Cache-Control", "no-store")
+		ctx.Redirect(http.StatusFound, mcpBrowserRedirectPath)
+		ctx.Abort()
+	}
+}
+
 // RegisterRoute は MCP のエンドポイントを登録する。
 //
 // MCP のやり取りは POST だけだが、すべての HTTP メソッドを同じ経路で受ける。クライアントは
 // 通知用のストリームを開こうとして GET を、終了時に DELETE を送ることがあり、疎通の確認に HEAD を
 // 送るものもある。登録していないメソッドには gin が 404 を返す(fail2ban の対象)。
-// 受けたうえで、認証のあと SDK に 405 で断らせる。
+// 受けたうえで、認証のあと SDK に 405 で断らせる。ブラウザで開かれた GET だけは、認証の前に
+// 画面へ送る(browserRedirectMiddleware)。
 //
 // 末尾に「/」を付けた URL(McpPaths)も同じ処理で受ける。登録していないと gin が 307 で
 // 「/」なしの URL へ送り返すが、AI エージェントが自分で書いたクライアント(Python の urllib など)は
@@ -391,6 +437,7 @@ func (c *Mcp) RegisterRoute(relativePath string) {
 	for _, path := range McpPaths(relativePath) {
 		c.router.Any(
 			path,
+			browserRedirectMiddleware(),
 			c.enabledMiddleware(),
 			authentication.RequiredApiTokenMiddleware(),
 			c.allowedUserMiddleware(),
@@ -484,9 +531,19 @@ func isJSONRPCBatch(body []byte) bool {
 func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 	server := mcp.NewServer(
 		&mcp.Implementation{
-			Name:    mcpServerName,
-			Title:   "バトレコ",
-			Version: mcpServerVersion,
+			Name:        mcpServerName,
+			Title:       "バトレコ",
+			Description: "ポケモンカードの対戦記録サービス「バトレコ」の、利用者本人の対戦記録・デッキ・成績(読み取り専用)",
+			Version:     mcpServerVersion,
+			WebsiteURL:  mcpSiteURL,
+			// サーバのアイコン(MCP 2025-11-25 の serverInfo.icons)。対応したクライアントは一覧や許可の画面に出す。
+			// claude.ai のカスタムコネクタは 2026-12 時点でこれを読まず、接続先のホスト名(vsrecorder.mobi)の
+			// ファビコンを出す(バトラボの MCP で確認)。読むクライアントのために、仕様どおり渡しておく。
+			// 画像は webapp の public にあるもの(画面のマニフェストと同じ)。
+			Icons: []mcp.Icon{
+				{Source: mcpSiteURL + "/splash_icon-192x192.png", MIMEType: "image/png", Sizes: []string{"192x192"}},
+				{Source: mcpSiteURL + "/splash_icon-512x512.png", MIMEType: "image/png", Sizes: []string{"512x512"}},
+			},
 		},
 		&mcp.ServerOptions{
 			Instructions: mcpInstructions,
@@ -521,6 +578,20 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 					name = name[:mcpLogNameMaxLength]
 				}
 				attrs = append(attrs, slog.String("tool", name))
+			}
+
+			// ツールの呼び出しは、終わったときにも1行残す(logMcpToolCallFinished を参照)。
+			// パニックを受け止める defer より先に登録するので、受け止めたあとの結果を残せる。
+			if method == mcpMethodToolsCall {
+				startedAt := time.Now()
+				userAgent := ""
+				if extra := req.GetExtra(); extra != nil {
+					userAgent = extra.Header.Get("User-Agent")
+				}
+
+				defer func() {
+					logMcpToolCallFinished(ctx, attrs, startedAt, userAgent, result, err)
+				}()
 			}
 
 			defer func() {
@@ -579,9 +650,10 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 				defer release()
 			}
 
-			// 値が null の引数は「指定なし」として扱う(dropNullMcpArguments を参照)。
+			// 値が null の引数は「指定なし」として扱い(dropNullMcpArguments を参照)、数値・真偽値を
+			// 文字列で送ってきた引数は型を直す(coerceMcpArgumentTypes を参照)。
 			if params, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && params != nil {
-				params.Arguments = dropNullMcpArguments(params.Arguments)
+				params.Arguments = coerceMcpArgumentTypes(dropNullMcpArguments(params.Arguments))
 			}
 
 			return next(ctx, method, req)
@@ -1502,6 +1574,213 @@ func dropNullMcpArguments(arguments json.RawMessage) json.RawMessage {
 	}
 
 	return rewritten
+}
+
+// 数値・真偽値の引数の名前。coerceMcpArgumentTypes が、文字列で送られてきた値の型を直す対象。
+// 引数を足したらここにも足す(ツールの定義と食い違うと TestMcpCoercedArgumentNames が落ちる)。
+var (
+	mcpIntegerArgumentNames = map[string]struct{}{
+		"limit": {},
+	}
+	mcpBooleanArgumentNames = map[string]struct{}{
+		"has_memo":                {},
+		"include_archived":        {},
+		"exclude_default_results": {},
+	}
+)
+
+/*
+ * coerceMcpArgumentTypes は、数値・真偽値の引数が文字列で送られてきたとき("5"・"true")に、型を直す。
+ *
+ * AI エージェントが自分で書いたクライアントには、引数をすべて文字列で送るものがある(バトラボの MCP で、
+ * 大会の ID を数字の文字列で渡してくるクライアントがあった)。SDK の検査は
+ * 「type: 5 has type "string", want "integer"」と断るので、AI は読んで送り直せるが、1往復むだになる。
+ * 意味の取り違えようが無い形(数字だけ・true/false だけ)に限って直し、それ以外("abc"・"5件" など)は
+ * そのまま SDK の検査に断らせる。
+ *
+ * ツールの定義(型)は変えない。型を2つ並べた定義(anyOf)は、受け付けないクライアントがある。
+ * 対象は名前で決める(mcpIntegerArgumentNames・mcpBooleanArgumentNames)。同じ名前の引数は、
+ * どのツールでも同じ型にしてある。
+ */
+func coerceMcpArgumentTypes(arguments json.RawMessage) json.RawMessage {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(arguments, &fields); err != nil || fields == nil {
+		return arguments
+	}
+
+	coerced := false
+	for name, value := range fields {
+		var text string
+		if json.Unmarshal(value, &text) != nil {
+			// 文字列でない値(正しい型で送られてきたものを含む)は触らない。
+			continue
+		}
+		text = strings.TrimSpace(text)
+
+		if _, ok := mcpIntegerArgumentNames[name]; ok && isMcpIntegerText(text) {
+			fields[name] = json.RawMessage(text)
+			coerced = true
+		}
+
+		if _, ok := mcpBooleanArgumentNames[name]; ok {
+			switch strings.ToLower(text) {
+			case "true":
+				fields[name] = json.RawMessage("true")
+				coerced = true
+			case "false":
+				fields[name] = json.RawMessage("false")
+				coerced = true
+			}
+		}
+	}
+
+	if !coerced {
+		return arguments
+	}
+
+	rewritten, err := json.Marshal(fields)
+	if err != nil {
+		return arguments
+	}
+
+	return rewritten
+}
+
+// isMcpIntegerText は text が整数として読める数字の並び(符号つき、9 桁まで)かを返す。
+// 9 桁までにするのは、int32 に必ず収まる範囲だけを直すため(それより大きい数は SDK の検査に任せる)。
+// 先頭の 0("007")は JSON の数として書けないので直さない。
+func isMcpIntegerText(text string) bool {
+	digits := strings.TrimPrefix(text, "-")
+	if digits == "" || len(digits) > 9 {
+		return false
+	}
+	if len(digits) > 1 && digits[0] == '0' {
+		return false
+	}
+	for i := 0; i < len(digits); i++ {
+		if digits[i] < '0' || digits[i] > '9' {
+			return false
+		}
+	}
+
+	return true
+}
+
+/*
+ * logMcpToolCallFinished は、ツールの呼び出し1回の結果を1行残す。
+ *
+ * 受け付けたときの行(mcp request received)だけでは、成功したのか・どれだけかかったのか・なぜ断ったのかが
+ * 分からない。バトラボの MCP では、失敗の理由がログに無く、応答の大きさから原因を推し量ることになった
+ * (あとから理由を足した)。同じことにならないよう、最初から残す。
+ *
+ *   outcome       ok か error(ツールのエラーとして返したもの・プロトコルのエラー・パニック)
+ *   duration_ms   受け付けてから返すまで(実行の順番を待った時間を含む)
+ *   result_bytes  成功したときに返した JSON の大きさ。0 件の応答は小さいので、「探したが当たらなかった」
+ *                 呼び出しを数えるのに使える
+ *   reason        失敗したときに AI エージェントへ返した文言(mcpLogReason を通したもの)
+ *   user_agent    クライアントの User-Agent(どの AI から使われているかを見る)
+ *
+ * 引数と結果の中身は残さない(検索に使った語やメモを、ログに出さない)。
+ */
+func logMcpToolCallFinished(ctx context.Context, attrs []any, startedAt time.Time, userAgent string, result mcp.Result, err error) {
+	attrs = append(attrs[:len(attrs):len(attrs)],
+		slog.Int64("duration_ms", time.Since(startedAt).Milliseconds()),
+		slog.String("user_agent", mcpLogUserAgent(userAgent)),
+	)
+
+	outcome, reason, resultBytes := "ok", "", 0
+	switch callResult, _ := result.(*mcp.CallToolResult); {
+	case err != nil:
+		outcome = "error"
+		// プロトコルのエラー(知らないツールなど)の文言には、送られてきた値がそのまま入る。番号だけを残す
+		// (ツール名は tool に、長さを切って残してある)。
+		var rpcErr *jsonrpc.Error
+		if errors.As(err, &rpcErr) {
+			reason = fmt.Sprintf("jsonrpc error %d", rpcErr.Code)
+		} else {
+			reason = "internal error"
+		}
+	case callResult == nil:
+		// tools/call の結果が別の型で返ることは無いはずだが、落とさずに ok として残す。
+	case callResult.IsError:
+		outcome = "error"
+		reason = mcpLogReason(mcpResultText(callResult))
+	default:
+		resultBytes = len(mcpResultText(callResult))
+	}
+
+	attrs = append(attrs, slog.String("outcome", outcome))
+	if outcome == "ok" {
+		attrs = append(attrs, slog.Int("result_bytes", resultBytes))
+	} else {
+		attrs = append(attrs, slog.String("reason", reason))
+	}
+
+	slog.InfoContext(ctx, "mcp tool call finished", attrs...)
+}
+
+// mcpResultText は、ツールの結果のテキスト(addMcpTool が入れた JSON か、エラーの文言)をつないで返す。
+func mcpResultText(result *mcp.CallToolResult) string {
+	var b strings.Builder
+	for _, content := range result.Content {
+		if text, ok := content.(*mcp.TextContent); ok {
+			b.WriteString(text.Text)
+		}
+	}
+
+	return b.String()
+}
+
+// mcpArgumentTypeErrorValue は、SDK の引数の検査の文言のうち、送られてきた値が入る部分
+// (「type: <値> has type "string", want "integer"」の <値>)。
+var mcpArgumentTypeErrorValue = regexp.MustCompile(`type: .* has type `)
+
+/*
+ * mcpLogReason は、AI エージェントへ返したエラーの文言を、ログに残す形にする。
+ *
+ * このコントローラが自分で返す文言は、引数の値を含まない決まった文なので、そのまま残す
+ * (get_deck_cards の「読み取れませんでした」だけは、利用者が登録したデッキコードを含む公式サイトの URL が入る)。
+ * SDK の引数の検査の文言(validating "arguments": …)は、型が違うときに送られてきた値をそのまま含むので、
+ * 値のところを伏せる。引数の名前(知らない引数・足りない引数・型の違う引数)は残す。直すべき引数が分かる。
+ *
+ * 制御文字は空白に置き換え、長さを切る(1行を際限なく長くされないように)。
+ */
+func mcpLogReason(text string) string {
+	if strings.HasPrefix(text, `validating "arguments"`) {
+		text = mcpArgumentTypeErrorValue.ReplaceAllString(text, "type: (値は残さない) has type ")
+	}
+
+	text = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, text)
+
+	if runes := []rune(text); len(runes) > mcpLogReasonMaxLength {
+		text = string(runes[:mcpLogReasonMaxLength]) + "…"
+	}
+
+	return text
+}
+
+// mcpLogUserAgent は、User-Agent をログに残す形にする(呼び出し元が決める値なので、印字できる
+// ASCII 以外を ? にして長さを切る)。無ければ "-"。
+func mcpLogUserAgent(userAgent string) string {
+	if userAgent == "" {
+		return "-"
+	}
+
+	if len(userAgent) > mcpLogUserAgentMaxLength {
+		userAgent = userAgent[:mcpLogUserAgentMaxLength]
+	}
+
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r > 0x7e {
+			return '?'
+		}
+		return r
+	}, userAgent)
 }
 
 // newMcpMatchFilter は list_matches の引数を確かめて、絞り込みの条件に直す。

@@ -55,19 +55,23 @@ services:
       retries: 3
       start_period: 30s
     #
-    # コンテナのログ(docker logs で見えるもの)の上限。
+    # コンテナのログは journald へ出す(読み方は README の「ログ」)。
     #
-    # 既定の json-file には上限が無く、コンテナを作り直すまで増え続ける。アクセスログを
-    # 1リクエスト1行で出しているため、デプロイの間隔が空くとそのぶんディスクを使う。
-    # 10MiB × 3世代(約 30MiB)で切り替え、古いものから消す。調べたい期間がこれより長い
-    # ときは、消える前に docker logs で書き出しておくこと。
+    # 既定の json-file のログは、コンテナと一緒に消える。make deploy はコンテナを作り直すので、
+    # デプロイのたびにそれまでのログが無くなっていた(MCP のツールの呼び出しの行は、使われ方を
+    # あとから数えるためのもので、デプロイをまたいで残っていないと役に立たない。バトラボで
+    # 同じことが起きて journald にした)。journald ならホストに残り、古いものから journald が
+    # 上限(/etc/systemd/journald.conf の SystemMaxUse。既定はディスクの 10%、最大 4GiB)で消す。
+    #
+    # docker logs(make log)はこれまでどおり使える(journald から読む)。
+    # journald は 1 つのサービス(docker)から 30 秒に 10,000 行を超えると超えた分を捨てる
+    # (RateLimitBurst の既定)。アクセスログは 1 リクエスト 2 行なので、ふだんは届かない。
     # 変えた設定は、次にコンテナを作り直したとき(make deploy)から効く。
     #
     logging:
-      driver: json-file
+      driver: journald
       options:
-        max-size: "10m"
-        max-file: "3"
+        tag: core-apiserver
     #
     # ポートはループバック(127.0.0.1)にだけ開く。
     #

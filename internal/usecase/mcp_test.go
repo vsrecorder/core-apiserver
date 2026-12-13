@@ -39,6 +39,7 @@ type mcpUsecaseMocks struct {
 	designation              *mcpFakeDesignation
 	user                     *mock_repository.MockUserInterface
 	userPlayer               *mock_repository.MockUserPlayerInterface
+	deckCard                 *mock_repository.MockDeckCardInterface
 }
 
 // mcpFakeDesignation は称号の usecase の代わり。mock_usecase はこのパッケージを import するので
@@ -103,6 +104,7 @@ func newMcpUsecase(t *testing.T) (McpInterface, *mcpUsecaseMocks) {
 		designation:              &mcpFakeDesignation{t: t},
 		user:                     mock_repository.NewMockUserInterface(mockCtrl),
 		userPlayer:               mock_repository.NewMockUserPlayerInterface(mockCtrl),
+		deckCard:                 mock_repository.NewMockDeckCardInterface(mockCtrl),
 	}
 
 	return NewMcp(
@@ -110,7 +112,7 @@ func newMcpUsecase(t *testing.T) (McpInterface, *mcpUsecaseMocks) {
 		m.userStat, m.deckUsageStat, m.opponentDeckUsageStat, m.userStatHistory,
 		m.environment, m.officialEventEnvironment, m.championshipSeries,
 		m.userGym, m.officialEvent,
-		m.designation, m.user, m.userPlayer,
+		m.designation, m.user, m.userPlayer, m.deckCard,
 	), m
 }
 

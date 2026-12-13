@@ -40,13 +40,14 @@ const (
 
 	mcpServerName = "vsrecorder"
 	// mcpServerVersion は MCP のサーバとしての版。ツールの入出力を変えたら上げる。
-	mcpServerVersion = "0.9.0"
+	mcpServerVersion = "0.10.0"
 
 	mcpToolListRecords          = "list_records"
 	mcpToolGetRecord            = "get_record"
 	mcpToolListMatches          = "list_matches"
 	mcpToolListDecks            = "list_decks"
 	mcpToolGetDeck              = "get_deck"
+	mcpToolGetDeckCards         = "get_deck_cards"
 	mcpToolGetOverallStats      = "get_overall_stats"
 	mcpToolGetDeckStats         = "get_deck_stats"
 	mcpToolGetOpponentDeckStats = "get_opponent_deck_stats"
@@ -97,6 +98,16 @@ const (
 	// 上限を超えた分は順番を待つだけで、エラーにはならない(待つ上限は mcpToolSlotWait)。
 	mcpToolConcurrencyPerUser = 2
 
+	// mcpDeckCardsConcurrency は、get_deck_cards を同時に実行する数の上限(全利用者の合計)。
+	//
+	// ほかのツールは DB を読むだけで数十 ms で終わるが、get_deck_cards だけは外(deckcard-api、初めての
+	// コードはその先の公式サイト)を待つ。ふだんは 0.1 秒ほどでも、上流が詰まると1本が最大 10 秒
+	// (infrastructure の deckCardAPITimeout)枠を持ち続ける。全体の枠(mcpToolConcurrency)をこのツールで
+	// 埋めると、成績や記録のツールまで「混み合っています」になるので、このツールが使える枠を
+	// 全体の半分より少なくして、残りを DB だけのツールに空けておく。超えた分は待たせずに断る
+	// (上流が詰まっているときに待たせても、待った先でまた詰まるだけ)。
+	mcpDeckCardsConcurrency = 3
+
 	// mcpMaxRequestBodyBytes は要求の本文の上限。ツールの引数は長くても数百バイトなので、
 	// SDK の既定(4MiB)よりずっと小さくする。
 	mcpMaxRequestBodyBytes = 64 << 10
@@ -123,7 +134,7 @@ const mcpInstructions = `バトレコ(https://vsrecorder.mobi)は、ポケモン
 - 「シティリーグだけ」「ジムバトルなど店舗のイベントだけ」のようにイベントで分けるときは、event_type・event_category で絞ります(成績のツール・list_records・list_matches に共通)。
 - 個々の対戦の内容(相手・勝敗・メモ)は、list_matches で記録をまたいで探します。相手のデッキ・勝敗・使用デッキ・期間・メモに含まれる語などで絞れるので、「ある相手に負けた対戦のメモを読む」ときは記録を1件ずつ開かずにこれを使います。利用者の振り返りは、主に対戦のメモに書かれています。
 - 記録(イベントへの参加1回)の単位で見るときは、list_records で一覧を取り、get_record で1件の詳細(その記録のすべての対戦)を取ります。
-- デッキは list_decks で一覧を、get_deck でバージョンごとの履歴と成績を取ります。
+- デッキは list_decks で一覧を、get_deck でバージョンごとの履歴と成績を、get_deck_cards でデッキコードのカードの内訳を取ります。
 - Myジムで開かれる公式イベント(ジムバトル・シティリーグなど)の予定は、list_my_gym_events で取ります。
 - 称号とランク、次の称号までの進み具合は get_designation で、利用者の名前・ユーザID・プレイヤーズクラブと連携しているかは get_profile で取ります。
 - 利用者の称号が全体のどのあたりか(上位何 % か)は、get_designation_distribution の称号ごとの人数と、get_designation の今の称号を合わせて出します。
@@ -161,6 +172,9 @@ const mcpMethodToolsCall = "tools/call"
 // mcpTooManyToolCallsMessage は、ツールの呼び出しが上限を超えたときに AI エージェントへ返す文言。
 // mcpToolSlots は、実行中のツールの数(mcpToolConcurrency を参照)。
 var mcpToolSlots = make(chan struct{}, mcpToolConcurrency)
+
+// mcpDeckCardsSlots は、実行中の get_deck_cards の数(mcpDeckCardsConcurrency を参照)。
+var mcpDeckCardsSlots = make(chan struct{}, mcpDeckCardsConcurrency)
 
 // mcpUserToolSlot は、1人の利用者が実行中のツールの数(mcpToolConcurrencyPerUser を参照)。
 type mcpUserToolSlot struct {
@@ -632,13 +646,24 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 		Title: "デッキの詳細",
 		Description: "利用者本人のデッキ1件と、そのすべてのバージョン(デッキコードの履歴)を返します。バージョンごとにデッキコード・メモ・タグと、" +
 			"そのバージョンで戦った対戦の成績(全期間。利用者が成績の集計から外した記録は含みません)が入ります。どのバージョンがいちばん勝てているかを見るときに使ってください。" +
-			"カードの内訳は返しません(デッキコードから公式サイトで確認できます)。" +
+			"カードの内訳は get_deck_cards にデッキコードを渡して取ってください。" +
 			"versions は新しい順で先頭が最新です(100 を超えるときは新しい 100 件)。" + mcpWinRateDescription +
 			"unassigned_matches は、このデッキで戦った対戦のうち、どのバージョンの成績にも入っていない数です(バージョンを指定せずに記録した対戦や、ここに出ていないバージョンで記録した対戦)。" +
 			"バージョンの memo は構築の意図や変更点の覚え書きで、長いと先頭だけになり memo_truncated が true になります。",
 		Annotations: readOnly,
 	}, func(ctx context.Context, input dto.McpGetDeckInput) (*dto.McpGetDeckOutput, error) {
 		return c.getDeck(ctx, uid, input)
+	})
+
+	addMcpTool(server, &mcp.Tool{
+		Name:  mcpToolGetDeckCards,
+		Title: "デッキのカードリスト",
+		Description: "利用者本人のデッキに登録したデッキコードの、カードの内訳を返します。カテゴリ(ポケモン・グッズ・サポートなど)ごとのカード名と枚数、ACE SPEC、" +
+			"ポケモンの特性とワザの名前が入ります。公式サイトのデッキページから読むので、初めてのコードは数秒かかることがあります。" +
+			"利用者のデッキに登録していないデッキコードは受け付けません。",
+		Annotations: readOnly,
+	}, func(ctx context.Context, input dto.McpGetDeckCardsInput) (*dto.McpGetDeckCardsOutput, error) {
+		return c.getDeckCards(ctx, uid, input)
 	})
 
 	addMcpTool(server, &mcp.Tool{
@@ -972,6 +997,47 @@ func (c *Mcp) getDeck(
 	}
 
 	return presenter.NewMcpGetDeckOutput(detail), nil
+}
+
+func (c *Mcp) getDeckCards(
+	ctx context.Context,
+	uid string,
+	input dto.McpGetDeckCardsInput,
+) (*dto.McpGetDeckCardsOutput, error) {
+	deckCode := strings.TrimSpace(input.DeckCode)
+	if deckCode == "" || utf8.RuneCountInString(deckCode) > validation.MaxDeckCodeLength || !entity.IsValidDeckCodeFormat(deckCode) {
+		return nil, errors.New("deck_code が正しくありません。list_decks の deck_code か、get_deck の versions の deck_code を渡してください。")
+	}
+
+	// 外(deckcard-api)を待つツールなので、同時に走らせる数を別に抑える(mcpDeckCardsConcurrency を参照)。
+	select {
+	case mcpDeckCardsSlots <- struct{}{}:
+		defer func() { <-mcpDeckCardsSlots }()
+	default:
+		return nil, errors.New(mcpBusyMessage)
+	}
+
+	cards, err := c.usecase.GetDeckCards(ctx, uid, deckCode)
+	if err != nil {
+		switch {
+		// 他人だけが登録したコードかどうかも教えない(本人のデッキに無い、とだけ返す)。
+		case errors.Is(err, apperror.ErrRecordNotFound):
+			return nil, errors.New("このデッキコードは、利用者のデッキに登録されていません。list_decks の deck_code か、get_deck の versions の deck_code を渡してください。")
+		case errors.Is(err, apperror.ErrDeckCodeInvalid):
+			return nil, errors.New("公式サイトに、このデッキコードのデッキが見つかりませんでした(公式サイトで削除された可能性があります)。")
+		case errors.Is(err, apperror.ErrDeckUnreadable):
+			// deckcard-api の 500 は、60 枚でないデッキのほか、カード情報の取り込みが済んでいない発売直後の
+			// カードを含むデッキや、一時的な障害でも出る。原因を1つに言い切らない。
+			return nil, errors.New("このデッキのカードを読み取れませんでした。60 枚になっていないデッキや、発売直後のカードを含むデッキは読み取れないことがあります。" +
+				"カードの内訳は、公式サイトのデッキページ(" + presenter.McpOfficialDeckUrl(deckCode) + ")で確認できます。")
+		case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
+			return nil, errors.New("公式サイトのデッキを取得できませんでした。少し時間をおいて、もう一度試してください。")
+		}
+
+		return nil, errors.New(mcpInternalErrorMessage)
+	}
+
+	return presenter.NewMcpGetDeckCardsOutput(cards), nil
 }
 
 func (c *Mcp) getOverallStats(

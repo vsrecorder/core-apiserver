@@ -292,3 +292,51 @@ func mcpSpriteIds(sprites []*entity.PokemonSprite) []string {
 
 	return ids
 }
+
+type mcpDeckCodeVersionRow struct {
+	DeckId    string
+	DeckName  string
+	CreatedOn string
+	Latest    bool
+}
+
+func (i *McpDeck) FindVersionByDeckCodeAndUserId(
+	ctx context.Context,
+	deckCode string,
+	userId string,
+) (*entity.McpDeckCodeVersion, error) {
+	// バージョンとデッキの両方で user_id を条件にする(理由は newMcpDecks のコメントを参照)。
+	// 「最新のバージョンか」は、FindVersionsByDeckIdAndUserId と同じ並び(作成日時・更新日時・ID)で
+	// それより新しい本人のバージョンが無いかで決める。
+	var rows []*mcpDeckCodeVersionRow
+	err := i.db.WithContext(ctx).
+		Table("deck_codes AS dc").
+		Joins("JOIN decks AS d ON d.id = dc.deck_id").
+		Select(`d.id AS deck_id, d.name AS deck_name, to_char(dc.created_at, 'YYYY-MM-DD') AS created_on,
+			NOT EXISTS (
+				SELECT 1 FROM deck_codes AS newer
+				WHERE newer.deck_id = dc.deck_id AND newer.user_id = dc.user_id AND newer.deleted_at IS NULL
+					AND (newer.created_at, newer.updated_at, newer.id) > (dc.created_at, dc.updated_at, dc.id)
+			) AS latest`).
+		Where("dc.code = ? AND dc.user_id = ? AND dc.deleted_at IS NULL", deckCode, userId).
+		Where("d.user_id = ? AND d.deleted_at IS NULL", userId).
+		Order("dc.created_at DESC, dc.updated_at DESC, dc.id DESC").
+		Limit(1).
+		Scan(&rows).Error
+	if err != nil {
+		logError(ctx, err)
+		return nil, wrapError(err)
+	}
+
+	if len(rows) == 0 {
+		return nil, apperror.ErrRecordNotFound
+	}
+
+	row := rows[0]
+	return &entity.McpDeckCodeVersion{
+		DeckId:    row.DeckId,
+		DeckName:  row.DeckName,
+		CreatedOn: row.CreatedOn,
+		Latest:    row.Latest,
+	}, nil
+}

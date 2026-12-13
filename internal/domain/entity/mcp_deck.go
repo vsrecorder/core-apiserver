@@ -200,3 +200,20 @@ type McpPeriods struct {
 	Environments []*McpPeriodOption
 	Seasons      []*McpPeriodOption
 }
+
+// McpDeckCodeVersion は、利用者のデッキに登録されたデッキコード1つと、それを持つデッキ。
+type McpDeckCodeVersion struct {
+	DeckId   string
+	DeckName string
+	// CreatedOn はそのバージョンを作った日(YYYY-MM-DD、日本時間)。
+	CreatedOn string
+	// Latest が true なら、そのデッキの最新のバージョン。
+	Latest bool
+}
+
+// McpDeckCards はデッキコード1つのカードリストと、そのコードを登録したデッキ。
+type McpDeckCards struct {
+	DeckCode string
+	Version  *McpDeckCodeVersion
+	List     *DeckCardList
+}

@@ -58,6 +58,21 @@ func (mr *MockMcpInterfaceMockRecorder) GetDeck(ctx, userId, deckId any) *gomock
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDeck", reflect.TypeOf((*MockMcpInterface)(nil).GetDeck), ctx, userId, deckId)
 }
 
+// GetDeckCards mocks base method.
+func (m *MockMcpInterface) GetDeckCards(ctx context.Context, userId, deckCode string) (*entity.McpDeckCards, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetDeckCards", ctx, userId, deckCode)
+	ret0, _ := ret[0].(*entity.McpDeckCards)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetDeckCards indicates an expected call of GetDeckCards.
+func (mr *MockMcpInterfaceMockRecorder) GetDeckCards(ctx, userId, deckCode any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDeckCards", reflect.TypeOf((*MockMcpInterface)(nil).GetDeckCards), ctx, userId, deckCode)
+}
+
 // GetDeckStats mocks base method.
 func (m *MockMcpInterface) GetDeckStats(ctx context.Context, userId string, filter *entity.McpStatFilter) (*entity.McpDeckStats, error) {
 	m.ctrl.T.Helper()

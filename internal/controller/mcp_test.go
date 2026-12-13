@@ -1118,7 +1118,7 @@ func TestMcpController(t *testing.T) {
 	})
 
 	t.Run("tools/list", func(t *testing.T) {
-		t.Run("正常系_読み取りのツール14本だけを返し引数に利用者を指す項目が無い", func(t *testing.T) {
+		t.Run("正常系_読み取りのツール15本だけを返し引数に利用者を指す項目が無い", func(t *testing.T) {
 			r, _ := setup4TestMcpController(t, true)
 
 			res := decodeMcpResponse(t, doMcp(t, r, "POST", mcpRequestBody(t, "tools/list", nil), testMcpToken))
@@ -1162,6 +1162,8 @@ func TestMcpController(t *testing.T) {
 					require.Equal(t, []string{"record_id"}, tool.InputSchema.Required)
 				case mcpToolGetDeck:
 					require.Equal(t, []string{"deck_id"}, tool.InputSchema.Required)
+				case mcpToolGetDeckCards:
+					require.Equal(t, []string{"deck_code"}, tool.InputSchema.Required)
 				default:
 					require.Empty(t, tool.InputSchema.Required, tool.Name)
 				}
@@ -1169,7 +1171,7 @@ func TestMcpController(t *testing.T) {
 
 			// ツールを足したら、ここと ADR の D4 を揃えること。
 			// 誰のデータを読むかはアクセスキーだけで決まり、引数では指定できない。
-			require.Len(t, result.Tools, 14)
+			require.Len(t, result.Tools, 15)
 			require.ElementsMatch(t, []string{"from", "to", "deck_id", "event_type", "event_category", "limit", "cursor"}, properties[mcpToolListRecords])
 			require.ElementsMatch(t, []string{"record_id"}, properties[mcpToolGetRecord])
 			require.ElementsMatch(t, []string{
@@ -1177,6 +1179,7 @@ func TestMcpController(t *testing.T) {
 			}, properties[mcpToolListMatches])
 			require.ElementsMatch(t, []string{"include_archived", "limit", "cursor"}, properties[mcpToolListDecks])
 			require.ElementsMatch(t, []string{"deck_id"}, properties[mcpToolGetDeck])
+			require.ElementsMatch(t, []string{"deck_code"}, properties[mcpToolGetDeckCards])
 			// 成績の3本は、期間とイベントの引数が同じ名前・同じ意味で揃っている
 			period := []string{"year_month", "week", "season", "environment_id", "exclude_default_results", "event_type", "event_category"}
 			require.ElementsMatch(t, period, properties[mcpToolGetOverallStats])
@@ -1193,7 +1196,7 @@ func TestMcpController(t *testing.T) {
 			require.ElementsMatch(t, []string{"season"}, properties[mcpToolGetDesignationDistribution])
 
 			// 定義の大きさ。AI エージェントは会話のたびに(Muse はコネクタを作るときに)これを読む。
-			// 出力のスキーマを載せていた頃は 38KB あった(ツール 9 本)。ツール 13 本のときは 23KB 台、14 本で 29.9KB。
+			// 出力のスキーマを載せていた頃は 38KB あった(ツール 9 本)。ツール 13 本のときは 23KB 台、14 本で 29.9KB、15 本(get_deck_cards)で 30.9KB。
 			// 目安は 2026-12-12 に運営者の判断で 24KB から 32KB に上げた(推移のツールと、イベント・メモの
 			// 語での絞り込みを足すため)。説明を足すときは、ここが落ちない範囲で。
 			require.Less(t, len(res.Result), 32*1024, "tools/list の応答が大きすぎる")

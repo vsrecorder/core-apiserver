@@ -3,6 +3,7 @@ package presenter
 import (
 	"fmt"
 	"math"
+	"net/url"
 	"time"
 	"unicode/utf8"
 
@@ -323,6 +324,51 @@ func NewMcpListDecksOutput(
 	return &dto.McpListDecksOutput{
 		Decks:      ret,
 		NextCursor: nextCursor,
+	}
+}
+
+// mcpOfficialDeckUrlFormat は公式サイトのデッキページ(デッキコードの確認のページ)。
+const mcpOfficialDeckUrlFormat = "https://www.pokemon-card.com/deck/confirm.html/deckID/%s/"
+
+// McpOfficialDeckUrl は、デッキコードの公式サイトのデッキページの URL。
+func McpOfficialDeckUrl(deckCode string) string {
+	return fmt.Sprintf(mcpOfficialDeckUrlFormat, url.PathEscape(deckCode))
+}
+
+// NewMcpGetDeckCardsOutput は get_deck_cards の結果を作る。
+func NewMcpGetDeckCardsOutput(
+	cards *entity.McpDeckCards,
+) *dto.McpGetDeckCardsOutput {
+	sections := make([]*dto.McpDeckCardSection, 0, len(cards.List.Sections))
+	for _, section := range cards.List.Sections {
+		entries := make([]*dto.McpDeckCard, 0, len(section.Cards))
+		for _, card := range section.Cards {
+			entries = append(entries, &dto.McpDeckCard{
+				Name:    card.Name,
+				Count:   card.Count,
+				Ability: card.Ability,
+				Attacks: card.Attacks,
+			})
+		}
+		sections = append(sections, &dto.McpDeckCardSection{
+			Category: section.Category,
+			Count:    section.Count,
+			Cards:    entries,
+		})
+	}
+
+	return &dto.McpGetDeckCardsOutput{
+		DeckCode:        cards.DeckCode,
+		OfficialDeckUrl: McpOfficialDeckUrl(cards.DeckCode),
+		Version: &dto.McpDeckCardsVersion{
+			DeckId:    cards.Version.DeckId,
+			DeckName:  cards.Version.DeckName,
+			CreatedOn: cards.Version.CreatedOn,
+			Latest:    cards.Version.Latest,
+		},
+		TotalCards: cards.List.TotalCards,
+		AceSpec:    cards.List.AceSpec,
+		Sections:   sections,
 	}
 }
 

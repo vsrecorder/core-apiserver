@@ -86,6 +86,21 @@ func (mr *MockMcpDeckInterfaceMockRecorder) FindNamesByIdsAndUserId(ctx, deckIds
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindNamesByIdsAndUserId", reflect.TypeOf((*MockMcpDeckInterface)(nil).FindNamesByIdsAndUserId), ctx, deckIds, userId)
 }
 
+// FindVersionByDeckCodeAndUserId mocks base method.
+func (m *MockMcpDeckInterface) FindVersionByDeckCodeAndUserId(ctx context.Context, deckCode, userId string) (*entity.McpDeckCodeVersion, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindVersionByDeckCodeAndUserId", ctx, deckCode, userId)
+	ret0, _ := ret[0].(*entity.McpDeckCodeVersion)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindVersionByDeckCodeAndUserId indicates an expected call of FindVersionByDeckCodeAndUserId.
+func (mr *MockMcpDeckInterfaceMockRecorder) FindVersionByDeckCodeAndUserId(ctx, deckCode, userId any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindVersionByDeckCodeAndUserId", reflect.TypeOf((*MockMcpDeckInterface)(nil).FindVersionByDeckCodeAndUserId), ctx, deckCode, userId)
+}
+
 // FindVersionsByDeckIdAndUserId mocks base method.
 func (m *MockMcpDeckInterface) FindVersionsByDeckIdAndUserId(ctx context.Context, deckId, userId string) ([]*entity.McpDeckVersion, error) {
 	m.ctrl.T.Helper()

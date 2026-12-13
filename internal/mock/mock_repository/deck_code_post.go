@@ -373,3 +373,18 @@ func (mr *MockDeckCardInterfaceMockRecorder) FindAceSpec(ctx, deckCode any) *gom
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindAceSpec", reflect.TypeOf((*MockDeckCardInterface)(nil).FindAceSpec), ctx, deckCode)
 }
+
+// FindDeckCardList mocks base method.
+func (m *MockDeckCardInterface) FindDeckCardList(ctx context.Context, deckCode string) (*entity.DeckCardList, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindDeckCardList", ctx, deckCode)
+	ret0, _ := ret[0].(*entity.DeckCardList)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindDeckCardList indicates an expected call of FindDeckCardList.
+func (mr *MockDeckCardInterfaceMockRecorder) FindDeckCardList(ctx, deckCode any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindDeckCardList", reflect.TypeOf((*MockDeckCardInterface)(nil).FindDeckCardList), ctx, deckCode)
+}

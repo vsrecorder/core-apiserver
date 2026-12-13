@@ -43,4 +43,14 @@ type McpDeckInterface interface {
 		deckIds []string,
 		userId string,
 	) (map[string]string, error)
+
+	// FindVersionByDeckCodeAndUserId は、userId が自分のデッキ(削除済みを除く)に登録したバージョンの
+	// うち、デッキコードが deckCode のものを返す。同じコードを複数のバージョン・デッキに登録していれば、
+	// いちばん新しく登録したもの。登録していない(他人だけが登録したコードを含む)なら
+	// apperror.ErrRecordNotFound を返す。
+	FindVersionByDeckCodeAndUserId(
+		ctx context.Context,
+		deckCode string,
+		userId string,
+	) (*entity.McpDeckCodeVersion, error)
 }

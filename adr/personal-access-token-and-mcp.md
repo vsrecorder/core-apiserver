@@ -121,7 +121,7 @@ CREATE INDEX idx_api_tokens_user_id ON api_tokens (user_id) WHERE revoked_at IS 
 
 **却下案: OAuth 2.1(MCP の標準の認可)。** Muse が API キー前提と報じられており合わない。認可サーバ・クライアントの動的登録・PKCE と作る量も多い。claude.ai や ChatGPT のコネクタは OAuth が前提なので、そちらに対応したくなったら同じエンドポイントに足す(「今後」を参照)。
 
-### D4. ツールは読み取り 14 本
+### D4. ツールは読み取り 15 本
 
 すべて `readOnlyHint: true` を付ける。応答は**ID ではなく名前に直して**返す(イベント名・デッキ名・レギュレーション名・相手デッキのポケモン名)。一覧は N+1 にならないようまとめて引く。
 
@@ -132,6 +132,7 @@ CREATE INDEX idx_api_tokens_user_id ON api_tokens (user_id) WHERE revoked_at IS 
 | `list_matches` | 相手デッキの表記の一部(`opponent_deck`)、結果(`result`)、`deck_id`、期間(`from`・`to`)、イベントの種類(`event_type`)と公式イベントの種別(`event_category`)、段階(`stage`)、メモの有無(`has_memo`)、メモに含まれる語(`memo_query`)、`limit`(既定 30・最大 100)、`cursor` | 記録をまたいだ対戦の検索。対戦ごとに、属する記録の ID・日付・イベント・使用デッキと、`get_record` の対戦と同じ項目(メモは先頭 2,000 文字) | `Mcp.ListMatches`(専用の読み取り `McpMatch.FindByUserId`) |
 | `list_decks` | `include_archived`、`limit`(既定 50・最大 100)、`cursor` | デッキの一覧(作った日の新しい順)。名前・作成日・アーカイブ済みか・最新のデッキコード・タグ・ポケモン名 | `Mcp.ListDecks`(専用の読み取り `McpDeck.FindByUserId`) |
 | `get_deck` | `deck_id` | デッキ 1 件と全バージョン(作成日・デッキコード・メモ・タグ・ポケモン名)、バージョンごとの成績、どのバージョンにも当てはまらない対戦の数(`unassigned_matches`) | `Mcp.GetDeck`(`McpDeck.FindByIdAndUserId`・`FindVersionsByDeckIdAndUserId`、`DeckUsageStat.FindDeckCodeUsageStat`) |
+| `get_deck_cards` | `deck_code`(本人のデッキに登録したデッキコード) | そのデッキコードのカードリスト。カテゴリ(ポケモン・グッズ・ポケモンのどうぐ・テクニカルマシン・サポート・スタジアム・エネルギー)ごとのカード名と枚数、ACE SPEC、ポケモンの特性とワザの名前、公式サイトのデッキページ、そのコードを登録したデッキとバージョン(作成日・最新か) | `Mcp.GetDeckCards`(`McpDeck.FindVersionByDeckCodeAndUserId`、`DeckCard.FindDeckCardList` で deckcard-api の detail) |
 | `get_overall_stats` | 期間、イベント(`event_type`・`event_category`)、`exclude_default_results` | 記録の数、参加したイベントの数(公式・Tonamel・自由形式)、対戦の数・勝敗・勝率 | `Mcp.GetOverallStats`(`UserStat.FindUserStat`) |
 | `get_deck_stats` | 期間、イベント(`event_type`・`event_category`)、`exclude_default_results` | 使用デッキ別の対戦の数・勝敗・勝率・使用率、先攻/後攻別のゲームの勝率 | `Mcp.GetDeckStats`(`DeckUsageStat.FindDeckUsageStat`、`McpDeck.FindNamesByIdsAndUserId`) |
 | `get_opponent_deck_stats` | 期間、イベント(`event_type`・`event_category`)、`deck_id`、`exclude_default_results`、`limit`(既定 30・最大 100) | 相手デッキ別の対戦の数・勝敗・勝率・当たった割合(対戦の多い順)、先攻/後攻別のゲームの勝率。相手デッキの種類の総数(`total_opponent_decks`) | `Mcp.GetOpponentDeckStats`(`OpponentDeckUsageStat.FindOpponentDeckUsageStatWithTurns`) |
@@ -177,6 +178,12 @@ CREATE INDEX idx_api_tokens_user_id ON api_tokens (user_id) WHERE revoked_at IS 
   - 作成日は SQL で `YYYY-MM-DD` の文字列にして返す(`created_at` はタイムゾーンなしの日本時間で、`time.Time` を経ると暦日がずれ得る)。
   - タグは記録と同じく、本人が作ったものとプリセットだけ。
 - **`get_deck` のバージョンごとの成績は、全期間・不戦勝敗込み。** ポケモンを設定していないバージョンは、デッキのポケモンで表す。返すバージョンのどれにも当てはまらない成績(削除したバージョンで戦った対戦など)は `unassigned_matches` に数だけ出す。黙って落とすと、バージョンの合計がデッキ別の成績と合わない理由が AI に分からない。
+- **`get_deck_cards` は、本人が自分のデッキに登録したデッキコードだけを受け付ける(2026-12-13、運営者の依頼で追加)。** カードリストは deckcard-api(公式サイトのデッキページを読む別のサービス)から取る。deckcard-api は初めて見るコードを公式サイトまで取りに行くので、任意のコードを受けると、公式サイトへの問い合わせの中継に使える。先に `deck_codes`(本人が作った・削除していないバージョン)と `decks`(本人の・削除していないデッキ)で確かめ、無ければ公式サイトへ問い合わせずに「登録されていない」と返す(他人だけが登録したコードかどうかも区別しない)。任意のデッキコードのカードリストは、バトラボの MCP(`get_deck_by_code`)が返す。
+  - 読まれる情報の範囲は変えていない。カードリストは利用者のデッキの中身で、デッキコードは `list_decks`・`get_deck` で元から返している(コードがあれば公式サイトでだれでも見られる)。発行のモーダルの「対戦記録・デッキ・メモ・成績」と、規約の文案の「デッキ」に含まれると判断し、どちらも書き換えていない。
+  - 同じコードを複数のバージョン・デッキに登録していれば、いちばん新しく登録したものを `version` に入れる。「最新のバージョンか」(`latest`)は、`get_deck` のバージョンの並び(作成日時・更新日時・ID)で、それより新しい本人のバージョンが無いかで決める。
+  - deckcard-api の状態コードは、404・400 を「公式サイトに無い」(`apperror.ErrDeckCodeInvalid`)、500 を「デッキとして読めない」(新しい `apperror.ErrDeckUnreadable`)、それ以外と時間切れを「取得できなかった」に分けて、直し方の分かる文言で返す。deckcard-api の 500 は、60 枚でないデッキのほか、カード情報の取り込みが済んでいない発売直後のポケモンを含むデッキや、deckcard-api の一時的な障害(DB の再起動・公式サイトへの接続の失敗)でも出るので、文言では原因を1つに言い切らず、公式サイトのデッキページの URL を添える(同日の精査で、「60 枚になっていないデッキは扱えません」と言い切っていたのを直した)。上流の状態コードは外へ出さない。待つ上限は、要求の期限(15 秒)と deckcard-api の HTTP の上限(10 秒)の短いほう。応答は 256KB を超えたら壊れたものとして扱う(60 枚で 7KB ほど)。
+  - **MCP のツールで外を待つのはこれだけなので、同時に走らせる数を全体の枠(8 本)とは別に 3 本に抑える(`mcpDeckCardsConcurrency`)。** ほかのツールは DB を読むだけで数十 ms で終わる前提で枠を決めてある。このツールはふだん 0.1 秒ほど(登録済みのコードのページは保存済みのものを読む)だが、上流が詰まると1本が最大 10 秒、枠を持ち続ける。全体の枠をこのツールで埋めると、成績や記録のツールまで「混み合っています」になるので、3 本を超えた分は待たせずに断り、残りの 5 本を DB だけのツールに空けておく。core から deckcard-api へは公開ドメイン経由で引くが、送信元がコンテナのアドレスになるので、proxy の流量制限と fail2ban(404 を数える)のどちらにも数えられない(proxy の nginx.conf・jail.d/nginx-http.local で確かめた)。
+  - 返す大きさは 60 枚のデッキで 2KB ほど(2026-12-13 に本番の deckcard-api の実際の応答で確かめた)。`tools/list` は 15 本で 30,870 バイト(目安は 32KB)。
 - **`get_deck_stats` のデッキ名は、集計の結果とは別に、本人の未削除のデッキから引き直す。** 集計のクエリが返す名前は持ち主を確かめていない。削除したデッキや、本人のものでないデッキ(D4 の記録と同じく、古いデータへの備え)は、成績の行は残して名前とポケモンを空にする(デッキを消しても、ポケモンの行は DB に残っている)。全期間のときだけ集計に混ざる「対戦が 0 件のデッキ」の行は落とす(期間を絞ったときと形を揃える)。
 - **`get_opponent_deck_stats` は対戦の多い順に `limit` 件までを返し、切る前の種類の数を `total_opponent_decks` に入れる。** 相手デッキは「表記とポケモンの組み合わせ」ごとに行が分かれるので、長く使っている利用者ほど行が増える。同じ表記が複数の行に分かれ得ることは、ツールの説明にも書いてある(画面と同じ分け方のままにし、足し合わせは AI に任せる)。条件に合う対戦が 10,000 を超えるときは、新しいほうから 10,000 対戦だけで集計して `matches_truncated` を立てる(「7 回目の精査のあとの対応」)。
 - **`list_my_gym_events` は、Myジムの店舗で開かれる公式イベントを返す(2026-12-11、運営者の依頼で追加)。** 読み取りは画面のMyジムのパネル(`UserGym.FindOfficialEvents`)と同じリポジトリを使い、店舗は `user_id` で絞り、イベントは本人のMyジムの店舗の ID だけで引く。期間の既定(今日から 14 日間)はパネルと、上限(62 日)は画面の API(`validation.userGymEventsRangeMaxDays`)と揃えた。イベントは開催日の早い順に 200 件まで(`entity.McpMyGymEventsMaxCount`)で、超えたら `events_truncated` を立てる(イベントの多い店舗を 5 つ選ぶと、62 日で 500 件を超える)。店舗の電話番号・営業時間・サイトは返さない(予定を探すのに要らない)。イベント名は公式サイトの表記のまま(「【26/12】ポケモンカードジム　ジムバトル」など。画面は接頭辞を取り除いて見せている)。開始・終了時刻が 00:00 のものは、公式サイトに時刻が無いものとして省く(画面と同じ扱い)。開催日(DATE)は UTC の 0 時で届くので、タイムゾーンを変えずに日付の部分を使う。空き状況・申し込みの締め切りは DB に無いので返せず、公式サイト(プレイヤーズクラブ)で確かめるよう説明に書いた。当初は `url`(`/event/detail/{id}`)も返していたが、その形では公式サイトのページが開けない(運営者が確認)ので、6 回目の精査で外した。Myジムは本人が登録した情報で、店舗とイベントは公式サイトの公開情報なので、規約の文案(「対戦記録、デッキ、メモ等」)の範囲と見ている。

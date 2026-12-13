@@ -424,6 +424,13 @@ CREATE TABLE matches (
     opponents_deck_info       VARCHAR(63) DEFAULT NULL,
     memo                      TEXT,
     position                  INTEGER NOT NULL DEFAULT 0,
+    -- この対戦だけを戦績集計(勝率・デッキ使用率・相手デッキ別の成績・週次レポートなど)から外すか。
+    -- 記録単位の records.ignore_stats_flg と同じく、記録には残したまま数字にだけ入れない。
+    -- レギュレーション外のカードを使われた・イカサマをされたといった、成績として数えたくない
+    -- 1戦のためのもの。不戦勝/不戦敗の除外(利用者が画面ごとに切り替える)とは別に、常に効く。
+    -- 列の位置は本番の ALTER TABLE ... ADD COLUMN で付く位置(末尾)に合わせてある。
+    -- 既存の環境へは ALTER TABLE matches ADD COLUMN ignore_stats_flg BOOLEAN NOT NULL DEFAULT false;
+    ignore_stats_flg          BOOLEAN NOT NULL DEFAULT false,
     FOREIGN KEY (record_id)   REFERENCES records (id),
     -- 「勝ち かつ 引き分け」という矛盾した状態を禁止する
     CONSTRAINT matches_result_chk CHECK (NOT (victory_flg AND draw_flg)),

@@ -46,7 +46,7 @@ func (i *UserStat) FindUserStat(
 	matchQuery := dbWithDeadline(ctx, i.db).Table("matches").
 		Select("COUNT(*) AS total_matches, SUM(CASE WHEN matches.victory_flg = true THEN 1 ELSE 0 END) AS wins, SUM(CASE WHEN matches.draw_flg = true THEN 1 ELSE 0 END) AS draws").
 		Joins("JOIN records ON records.id = matches.record_id AND records.deleted_at IS NULL AND records.ignore_stats_flg = false").
-		Where("matches.user_id = ? AND matches.deleted_at IS NULL", userId)
+		Where("matches.user_id = ? AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false", userId)
 
 	// レギュレーション(スタンダード/エクストラ/殿堂)での絞り込み。0 は絞り込みなし。
 	if regulationId != 0 {

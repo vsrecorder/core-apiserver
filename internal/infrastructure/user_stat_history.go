@@ -44,7 +44,7 @@ func (i *UserStatHistory) FindUserStatHistory(
 				"SUM(CASE WHEN matches.draw_flg = true THEN 1 ELSE 0 END) AS draws",
 		).
 		Joins("JOIN records ON records.id = matches.record_id AND records.deleted_at IS NULL AND records.ignore_stats_flg = false").
-		Where("matches.user_id = ? AND matches.deleted_at IS NULL", userId).
+		Where("matches.user_id = ? AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false", userId).
 		Where("records.event_date >= ? AND records.event_date < ?", fromDate, toDate)
 
 	if deckId != "" {
@@ -125,7 +125,7 @@ func (i *UserStatHistory) FindUserStatTrend(
 		Joins("JOIN records ON records.id = matches.record_id AND records.deleted_at IS NULL AND records.ignore_stats_flg = false").
 		// 対戦した日の無い記録は区切りを決められない(区切りが NULL の行になり、下の日付の読み取りで
 		// 失敗する)。期間を付けて呼ぶぶんには元から当たらないが、期間なしで呼ばれても壊れないようにする。
-		Where("matches.user_id = ? AND matches.deleted_at IS NULL AND records.event_date IS NOT NULL", userId)
+		Where("matches.user_id = ? AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false AND records.event_date IS NOT NULL", userId)
 
 	query = applyStatPeriod(query, period)
 

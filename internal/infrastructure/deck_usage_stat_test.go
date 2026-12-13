@@ -33,14 +33,23 @@ func setup4DeckUsageStatInfrastructure() (repository.DeckUsageStatInterface, sql
 	return NewDeckUsageStat(db), mock, nil
 }
 
-const deckUsageStatQuery = `SELECT records.deck_id AS deck_id, COALESCE(decks.name, '') AS name, COUNT(DISTINCT matches.id) AS count, COUNT(DISTINCT CASE WHEN matches.victory_flg THEN matches.id END) AS wins, COUNT(DISTINCT CASE WHEN matches.draw_flg THEN matches.id END) AS draws, COUNT(games.id) AS game_count, SUM(CASE WHEN games.go_first THEN 1 ELSE 0 END) AS go_first_count, SUM(CASE WHEN games.go_first AND games.winning_flg THEN 1 ELSE 0 END) AS go_first_wins, SUM(CASE WHEN games.go_first = false AND games.winning_flg THEN 1 ELSE 0 END) AS go_second_wins FROM "matches" JOIN records ON matches.record_id = records.id LEFT JOIN decks ON records.deck_id = decks.id LEFT JOIN games ON games.match_id = matches.id AND games.deleted_at IS NULL WHERE records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND records.deck_id != '' GROUP BY records.deck_id, decks.name ORDER BY count DESC`
+const deckUsageStatQuery = `SELECT records.deck_id AS deck_id, COALESCE(decks.name, '') AS name, COUNT(DISTINCT matches.id) AS count, COUNT(DISTINCT CASE WHEN matches.victory_flg THEN matches.id END) AS wins, COUNT(DISTINCT CASE WHEN matches.draw_flg THEN matches.id END) AS draws, COUNT(games.id) AS game_count, SUM(CASE WHEN games.go_first THEN 1 ELSE 0 END) AS go_first_count, SUM(CASE WHEN games.go_first AND games.winning_flg THEN 1 ELSE 0 END) AS go_first_wins, SUM(CASE WHEN games.go_first = false AND games.winning_flg THEN 1 ELSE 0 END) AS go_second_wins FROM "matches" JOIN records ON matches.record_id = records.id LEFT JOIN decks ON records.deck_id = decks.id LEFT JOIN games ON games.match_id = matches.id AND games.deleted_at IS NULL WHERE records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false AND records.deck_id != '' GROUP BY records.deck_id, decks.name ORDER BY count DESC`
+
+// 対戦単位で集計から外した対戦数の問い合わせ(期間・レギュレーションの条件が後ろに続くので前方一致で照合する)。
+// 多くのテストは外した対戦が無い前提なので、expectNoIgnoredMatches で空の結果を返す。
+const deckUsageIgnoredMatchQueryPrefix = `SELECT records.deck_id AS deck_id, COALESCE(decks.name, '') AS name, COUNT(DISTINCT matches.id) AS ignored_match_count FROM "matches" JOIN records ON matches.record_id = records.id LEFT JOIN decks ON records.deck_id = decks.id WHERE `
+
+func expectNoIgnoredMatches(mock sqlmock.Sqlmock) {
+	mock.ExpectQuery(regexp.QuoteMeta(deckUsageIgnoredMatchQueryPrefix)).
+		WillReturnRows(sqlmock.NewRows([]string{"deck_id", "name", "ignored_match_count"}))
+}
 
 const deckUsageIgnoredQuery = `SELECT records.deck_id AS deck_id, COALESCE(decks.name, '') AS name, COUNT(DISTINCT records.id) AS ignored_count FROM "records" LEFT JOIN decks ON records.deck_id = decks.id WHERE records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = true AND records.deck_id != '' GROUP BY records.deck_id, decks.name ORDER BY ignored_count DESC`
 
 var deckUsageIgnoredColumns = []string{"deck_id", "name", "ignored_count"}
 
 // 除外した不戦勝/不戦敗の件数をデッキごとに数えるクエリ(excludeDefaultMatches のときだけ実行される)
-const deckUsageDefaultMatchQuery = `SELECT records.deck_id AS deck_id, COALESCE(decks.name, '') AS name, COUNT(DISTINCT matches.id) AS default_match_count FROM "matches" JOIN records ON matches.record_id = records.id LEFT JOIN decks ON records.deck_id = decks.id WHERE records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND records.deck_id != '' AND (matches.default_victory_flg = true OR matches.default_defeat_flg = true) GROUP BY records.deck_id, decks.name ORDER BY default_match_count DESC`
+const deckUsageDefaultMatchQuery = `SELECT records.deck_id AS deck_id, COALESCE(decks.name, '') AS name, COUNT(DISTINCT matches.id) AS default_match_count FROM "matches" JOIN records ON matches.record_id = records.id LEFT JOIN decks ON records.deck_id = decks.id WHERE records.user_id = $1 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false AND records.deck_id != '' AND (matches.default_victory_flg = true OR matches.default_defeat_flg = true) GROUP BY records.deck_id, decks.name ORDER BY default_match_count DESC`
 
 var deckUsageDefaultMatchColumns = []string{"deck_id", "name", "default_match_count"}
 
@@ -85,6 +94,7 @@ func test_DeckUsageStatInfrastructure_AggregatesWinsAndGoFirstCountsPerDeck(t *t
 		WillReturnRows(deckRows)
 
 	// 集計対象外の記録は無い想定（空を返す）
+	expectNoIgnoredMatches(mock)
 	mock.ExpectQuery(regexp.QuoteMeta(deckUsageIgnoredQuery)).
 		WithArgs(userId).
 		WillReturnRows(sqlmock.NewRows(deckUsageIgnoredColumns))
@@ -133,6 +143,7 @@ func test_DeckUsageStatInfrastructure_DrawsAreNotCountedAsLosses(t *testing.T) {
 		WithArgs(userId).
 		WillReturnRows(deckRows)
 
+	expectNoIgnoredMatches(mock)
 	mock.ExpectQuery(regexp.QuoteMeta(deckUsageIgnoredQuery)).
 		WithArgs(userId).
 		WillReturnRows(sqlmock.NewRows(deckUsageIgnoredColumns))
@@ -166,6 +177,7 @@ func test_DeckUsageStatInfrastructure_NoMatches(t *testing.T) {
 			[]string{"deck_id", "name", "count", "wins", "game_count", "go_first_count", "go_first_wins", "go_second_wins"},
 		))
 
+	expectNoIgnoredMatches(mock)
 	mock.ExpectQuery(regexp.QuoteMeta(deckUsageIgnoredQuery)).
 		WithArgs(userId).
 		WillReturnRows(sqlmock.NewRows(deckUsageIgnoredColumns))
@@ -199,6 +211,7 @@ func test_DeckUsageStatInfrastructure_IncludesIgnoredCounts(t *testing.T) {
 		AddRow("deck-01", "リザードンex", 2).
 		AddRow("deck-02", "サーナイトex", 1)
 
+	expectNoIgnoredMatches(mock)
 	mock.ExpectQuery(regexp.QuoteMeta(deckUsageIgnoredQuery)).
 		WithArgs(userId).
 		WillReturnRows(ignoredRows)
@@ -245,6 +258,7 @@ func test_DeckUsageStatInfrastructure_ExcludesDefaultMatches(t *testing.T) {
 		WillReturnRows(deckRows)
 
 	// 集計対象外の件数を数えるクエリには除外条件が付かない(付いていれば末尾の $ に一致せず失敗する)
+	expectNoIgnoredMatches(mock)
 	mock.ExpectQuery(regexp.QuoteMeta(deckUsageIgnoredQuery) + `$`).
 		WithArgs(userId).
 		WillReturnRows(sqlmock.NewRows(deckUsageIgnoredColumns))
@@ -290,6 +304,7 @@ func test_DeckUsageStatInfrastructure_DefaultOnlyDeckRemains(t *testing.T) {
 		WithArgs(userId).
 		WillReturnRows(sqlmock.NewRows([]string{"deck_id", "name", "count", "wins", "draws"}))
 
+	expectNoIgnoredMatches(mock)
 	mock.ExpectQuery(regexp.QuoteMeta(deckUsageIgnoredQuery) + `$`).
 		WithArgs(userId).
 		WillReturnRows(sqlmock.NewRows(deckUsageIgnoredColumns))
@@ -348,6 +363,7 @@ func TestDeckUsageStatInfrastructure_RepresentativeSprites(t *testing.T) {
 			WillReturnRows(sqlmock.NewRows(
 				[]string{"deck_id", "name", "count", "wins", "draws"},
 			).AddRow(deckId, "ドラパルト", total, 0, 0))
+		expectNoIgnoredMatches(mock)
 		mock.ExpectQuery(regexp.QuoteMeta(deckUsageIgnoredQuery)).
 			WithArgs(userId).
 			WillReturnRows(sqlmock.NewRows(deckUsageIgnoredColumns))
@@ -487,6 +503,12 @@ func TestDeckUsageStatInfrastructure_SplitBySprites(t *testing.T) {
 				// 別のデッキ: スプライト未設定のバージョン → デッキのスプライト
 				AddRow("deck-02", "v-x", "サーナイト", 2, 0, 0, 0, 0, 0, 0),
 		)
+		// 対戦単位で外した対戦が、ドラパルトに1件、ほかに対戦の無いデッキ(deck-03)に2件
+		mock.ExpectQuery(regexp.QuoteMeta(deckUsageIgnoredMatchQueryPrefix)).WithArgs(userId).WillReturnRows(
+			sqlmock.NewRows([]string{"deck_id", "name", "ignored_match_count"}).
+				AddRow("deck-03", "外した対戦だけ", 2).
+				AddRow("deck-01", "ドラパルト", 1),
+		)
 		// 集計対象外の記録がドラパルトに2件(デッキ単位の数)
 		mock.ExpectQuery(regexp.QuoteMeta(deckUsageIgnoredQuery)).WithArgs(userId).WillReturnRows(
 			sqlmock.NewRows(deckUsageIgnoredColumns).AddRow("deck-01", "ドラパルト", 2),
@@ -508,7 +530,12 @@ func TestDeckUsageStatInfrastructure_SplitBySprites(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, mock.ExpectationsWereMet())
 		require.Equal(t, 12, stat.TotalRecords)
-		require.Len(t, stat.Decks, 3)
+		// 全期間の集計なので、外した対戦しか無いデッキも末尾に入る(対戦数は0)
+		require.Len(t, stat.Decks, 4)
+		ignoredOnly := stat.Decks[3]
+		require.Equal(t, "deck-03", ignoredOnly.DeckId)
+		require.Equal(t, 0, ignoredOnly.Count)
+		require.Equal(t, 2, ignoredOnly.IgnoredMatchCount)
 
 		// 対戦数の多い順: リザードン(3+2+1=6) → ヨノワール(4) → サーナイト(2)
 		charizard, dusknoir, gardevoir := stat.Decks[0], stat.Decks[1], stat.Decks[2]
@@ -535,6 +562,8 @@ func TestDeckUsageStatInfrastructure_SplitBySprites(t *testing.T) {
 		// デッキ単位の件数は先頭の行にだけ付ける(両方に付けると合計が4件に見える)
 		require.Equal(t, 2, charizard.IgnoredCount)
 		require.Equal(t, 0, dusknoir.IgnoredCount)
+		require.Equal(t, 1, charizard.IgnoredMatchCount)
+		require.Equal(t, 0, dusknoir.IgnoredMatchCount)
 	})
 
 	t.Run("正常系_分けない集計は従来どおりバージョンを取得しないクエリで1デッキ1行", func(t *testing.T) {
@@ -544,6 +573,7 @@ func TestDeckUsageStatInfrastructure_SplitBySprites(t *testing.T) {
 		mock.ExpectQuery(regexp.QuoteMeta(deckUsageStatQuery)).WithArgs(userId).WillReturnRows(
 			sqlmock.NewRows([]string{"deck_id", "name", "count", "wins", "draws"}).AddRow("deck-01", "ドラパルト", 3, 1, 0),
 		)
+		expectNoIgnoredMatches(mock)
 		mock.ExpectQuery(regexp.QuoteMeta(deckUsageIgnoredQuery)).WithArgs(userId).
 			WillReturnRows(sqlmock.NewRows(deckUsageIgnoredColumns))
 		mock.ExpectQuery(`SELECT \* FROM "deck_pokemon_sprites" WHERE deck_id IN`).
@@ -558,7 +588,7 @@ func TestDeckUsageStatInfrastructure_SplitBySprites(t *testing.T) {
 	})
 }
 
-const deckCodeUsageStatQuery = `SELECT COALESCE(records.deck_code_id, '') AS deck_code_id, COUNT(matches.id) AS count, SUM(CASE WHEN matches.victory_flg THEN 1 ELSE 0 END) AS wins, SUM(CASE WHEN matches.draw_flg THEN 1 ELSE 0 END) AS draws FROM "matches" JOIN records ON matches.record_id = records.id WHERE records.user_id = $1 AND records.deck_id = $2 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL`
+const deckCodeUsageStatQuery = `SELECT COALESCE(records.deck_code_id, '') AS deck_code_id, COUNT(matches.id) AS count, SUM(CASE WHEN matches.victory_flg THEN 1 ELSE 0 END) AS wins, SUM(CASE WHEN matches.draw_flg THEN 1 ELSE 0 END) AS draws FROM "matches" JOIN records ON matches.record_id = records.id WHERE records.user_id = $1 AND records.deck_id = $2 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false`
 
 var deckCodeUsageColumns = []string{"deck_code_id", "count", "wins", "draws"}
 
@@ -599,7 +629,7 @@ func TestDeckUsageStatInfrastructure_FindDeckCodeUsageStat(t *testing.T) {
 		require.NoError(t, err)
 
 		// Where を重ねると GORM が各条件を括弧で包む
-		mock.ExpectQuery(regexp.QuoteMeta(`SELECT COALESCE(records.deck_code_id, '') AS deck_code_id, COUNT(matches.id) AS count, SUM(CASE WHEN matches.victory_flg THEN 1 ELSE 0 END) AS wins, SUM(CASE WHEN matches.draw_flg THEN 1 ELSE 0 END) AS draws FROM "matches" JOIN records ON matches.record_id = records.id WHERE (records.user_id = $1 AND records.deck_id = $2 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL) AND (matches.default_victory_flg = false AND matches.default_defeat_flg = false) GROUP BY COALESCE(records.deck_code_id, '')`)).
+		mock.ExpectQuery(regexp.QuoteMeta(`SELECT COALESCE(records.deck_code_id, '') AS deck_code_id, COUNT(matches.id) AS count, SUM(CASE WHEN matches.victory_flg THEN 1 ELSE 0 END) AS wins, SUM(CASE WHEN matches.draw_flg THEN 1 ELSE 0 END) AS draws FROM "matches" JOIN records ON matches.record_id = records.id WHERE (records.user_id = $1 AND records.deck_id = $2 AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false) AND (matches.default_victory_flg = false AND matches.default_defeat_flg = false) GROUP BY COALESCE(records.deck_code_id, '')`)).
 			WithArgs(userId, deckId).
 			WillReturnRows(sqlmock.NewRows(deckCodeUsageColumns))
 

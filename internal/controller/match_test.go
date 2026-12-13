@@ -598,6 +598,49 @@ func test_MatchController_Update(t *testing.T) {
 		require.Equal(t, uid, res.UserId)
 	})
 
+	t.Run("正常系_集計対象外の指定をユースケースへ渡し応答に返す", func(t *testing.T) {
+		r := gin.Default()
+
+		uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+		secretKey, err := testutil.GenerateJWTSecret()
+		require.NoError(t, err)
+		t.Setenv("VSRECORDER_JWT_SECRET", secretKey)
+
+		c, mockMatchRepository, _, mockUsecase := setup4TestMatchController(t, r)
+
+		id, err := generateId()
+		require.NoError(t, err)
+		recordId, _ := generateId()
+
+		mockMatchRepository.EXPECT().FindById(gomock.Any(), id).Return(&entity.Match{ID: id, UserId: uid}, nil)
+
+		param := usecase.NewMatchParam(
+			recordId, "", "", uid, "",
+			false, false, false, false, false, false, false, false, false, "", "",
+			[]*usecase.GameParam{usecase.NewGameParam(false, false, 0, 0, "")},
+			nil,
+		)
+		ignore := true
+		param.IgnoreStatsFlg = &ignore
+
+		match := &entity.Match{ID: id, RecordId: recordId, UserId: uid, IgnoreStatsFlg: true}
+		mockUsecase.EXPECT().Update(gomock.Any(), id, param).Return(match, nil)
+
+		body := `{"record_id":"` + recordId + `","games":[{"go_first":false,"winning_flg":false}],"ignore_stats_flg":true}`
+
+		w := httptest.NewRecorder()
+		req, err := http.NewRequest("PUT", "/matches/"+id, strings.NewReader(body))
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusCreated, w.Code)
+		var res map[string]any
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+		require.Equal(t, true, res["ignore_stats_flg"])
+	})
+
 	t.Run("異常系_ユースケースのエラーで500を返す", func(t *testing.T) {
 		r := gin.Default()
 

@@ -99,7 +99,7 @@ func (i *OpponentDeckUsageStat) findOpponentDeckUsageStat(
 			"records.event_date AS event_date, records.created_at AS record_created_at, matches.position AS position, matches.created_at AS match_created_at").
 		Joins("JOIN records ON matches.record_id = records.id").
 		Where(
-			"records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.opponents_deck_info != ''",
+			"records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false AND matches.opponents_deck_info != ''",
 			userId,
 		)
 

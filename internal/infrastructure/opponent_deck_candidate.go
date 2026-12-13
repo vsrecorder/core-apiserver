@@ -40,6 +40,7 @@ type opponentDeckCandidateRow struct {
  *   - 論理削除された記録・対戦結果
  *   - 集計対象外(ignore_stats_flg)の記録の対戦結果。「この記録で集計を歪めたくない」という
  *     利用者の意思表示なので、戦績・デッキ使用率と同じく除く
+ *   - 集計対象外(matches.ignore_stats_flg)の対戦結果。記録単位と同じ理由で除く
  *
  * 記録の private_flg は見ない(集計値だけを返し、誰の対戦かは返さないため)。
  * 同数のときは最近使われたものを先にし、それも同じなら表記順で安定させる。
@@ -59,7 +60,7 @@ func (i *OpponentDeckCandidate) FindOpponentDeckCandidates(
 		Joins("JOIN records ON records.id = matches.record_id AND records.deleted_at IS NULL AND records.ignore_stats_flg = false").
 		Joins("LEFT JOIN match_pokemon_sprites s1 ON s1.match_id = matches.id AND s1.position = 1").
 		Joins("LEFT JOIN match_pokemon_sprites s2 ON s2.match_id = matches.id AND s2.position = 2").
-		Where("matches.deleted_at IS NULL AND matches.default_victory_flg = false AND matches.default_defeat_flg = false AND matches.opponents_deck_info <> ''").
+		Where("matches.deleted_at IS NULL AND matches.ignore_stats_flg = false AND matches.default_victory_flg = false AND matches.default_defeat_flg = false AND matches.opponents_deck_info <> ''").
 		Where("matches.created_at >= ?", filter.Since)
 
 	// 自身の履歴からの候補。matches.user_id は記録の所有者と同じ値が入る

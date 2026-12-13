@@ -23,6 +23,9 @@ type MatchRequest struct {
 	Games                []*GameRequest          `json:"games"`
 	PokemonSprites       []*PokemonSpriteRequest `json:"pokemon_sprites"`
 	TagIds               []string                `json:"tag_ids"`
+	// IgnoreStatsFlg はこの対戦を戦績集計から外すかどうか。省略(null)は「指定なし」で、
+	// 作成では含める、更新では今の値のまま(usecase.MatchParam.IgnoreStatsFlg を参照)。
+	IgnoreStatsFlg *bool `json:"ignore_stats_flg"`
 }
 
 type MatchCreateRequest struct {
@@ -55,6 +58,7 @@ type MatchResponse struct {
 	Games                []*GameResponse          `json:"games"`
 	PokemonSprites       []*PokemonSpriteResponse `json:"pokemon_sprites"`
 	Tags                 []*TagResponse           `json:"tags"`
+	IgnoreStatsFlg       bool                     `json:"ignore_stats_flg"`
 }
 
 type MatchGetByIdResponse struct {

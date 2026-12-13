@@ -1543,6 +1543,8 @@ func TestMcpController(t *testing.T) {
 				"mat-3", createdAt, "rec-1", "deck-1", "dc-1", testMcpUID, "", false, true, false, false, false, false, false, false, true,
 				"サーナイトex", "", []*entity.Game{{ID: "gam-4", GoFirst: false, WinningFlg: false, YourPrizeCards: 1, OpponentsPrizeCards: 6}}, nil,
 			)
+			// この対戦だけを成績の集計から外している(記録は集計に入っている)
+			third.IgnoreStatsFlg = true
 
 			// 4戦目: BO3 の引き分け。チーム戦でもあるが、チームの勝敗を記録できるのは BO1 だけなので
 			// team_result は出さない(出すと、記録の無い勝敗が「負け」に見える)
@@ -1584,7 +1586,7 @@ func TestMcpController(t *testing.T) {
 				"matches": [
 					{
 						"order": 1, "result": "win", "opponent_deck": "ドラパルトex", "opponent_pokemon": ["ドラパルト"],
-						"stage": "qualifying", "best_of_three": true, "team_match": false,
+						"stage": "qualifying", "best_of_three": true, "team_match": false, "excluded_from_stats": false,
 						"tags": ["事故"], "memo": "サイド落ちが厳しかった",
 						"games": [
 							{"order": 1, "went_first": true, "won": true, "prize_cards_taken": 6, "opponent_prize_cards_taken": 2, "memo": "先攻2ターン目に進化"},
@@ -1594,23 +1596,23 @@ func TestMcpController(t *testing.T) {
 					},
 					{
 						"order": 2, "result": "win", "opponent_deck": "", "opponent_pokemon": [],
-						"stage": "final", "best_of_three": false, "default_result": "win", "team_match": false,
+						"stage": "final", "best_of_three": false, "default_result": "win", "team_match": false, "excluded_from_stats": false,
 						"tags": [], "memo": "", "games": []
 					},
 					{
 						"order": 3, "result": "lose", "opponent_deck": "サーナイトex", "opponent_pokemon": [],
-						"best_of_three": false, "team_match": true, "team_result": "win",
+						"best_of_three": false, "team_match": true, "team_result": "win", "excluded_from_stats": true,
 						"tags": [], "memo": "",
 						"games": [{"order": 1, "went_first": false, "won": false, "prize_cards_taken": 1, "opponent_prize_cards_taken": 6, "memo": ""}]
 					},
 					{
 						"order": 4, "result": "draw", "opponent_deck": "タケルライコex", "opponent_pokemon": [],
-						"best_of_three": true, "team_match": true,
+						"best_of_three": true, "team_match": true, "excluded_from_stats": false,
 						"tags": [], "memo": "", "games": []
 					},
 					{
 						"order": 5, "result": "lose", "opponent_deck": "", "opponent_pokemon": [],
-						"best_of_three": false, "default_result": "lose", "team_match": true, "team_result": "lose",
+						"best_of_three": false, "default_result": "lose", "team_match": true, "team_result": "lose", "excluded_from_stats": false,
 						"tags": [], "memo": "", "games": []
 					}
 				]
@@ -2396,6 +2398,8 @@ func TestMcpControllerMatches(t *testing.T) {
 				"mat-2", createdAt, "rec-1", "", "", testMcpUID, "", false, false, false, true, false, false, true, false, false,
 				"ドラパルトex/ヨノワール", "", nil, nil,
 			)
+			// 記録は集計に入っているが、この対戦だけを外している
+			won.IgnoreStatsFlg = true
 
 			filter := captureListMatches(mockUsecase, testMcpUID, &entity.McpMatchList{
 				Hits: []*entity.McpMatchHit{
@@ -2443,7 +2447,7 @@ func TestMcpControllerMatches(t *testing.T) {
 						"event_date": "",
 						"event": null,
 						"deck": null,
-						"excluded_from_stats": false,
+						"excluded_from_stats": true,
 						"order": 1, "result": "win", "opponent_deck": "ドラパルトex/ヨノワール", "opponent_pokemon": [],
 						"stage": "final", "best_of_three": false, "team_match": false,
 						"tags": [], "memo": "", "games": []

@@ -53,6 +53,7 @@ func (i *Match) FindById(
 		matches.opponents_deck_info AS match_opponents_deck_info,
 		matches.memo AS match_memo,
 		matches.position AS match_position,
+		matches.ignore_stats_flg AS match_ignore_stats_flg,
 		games.id AS game_id,
 		games.created_at AS game_created_at,
 		games.updated_at AS game_updated_at,
@@ -146,6 +147,7 @@ func (i *Match) FindById(
 		pokemonSprites,
 	)
 	match.Position = results[0].MatchPosition
+	match.IgnoreStatsFlg = results[0].MatchIgnoreStatsFlg
 	match.Tags = tagsByMatchId[id]
 
 	return match, nil
@@ -181,6 +183,7 @@ func (i *Match) FindByRecordId(
 		matches.opponents_deck_info AS match_opponents_deck_info,
 		matches.memo AS match_memo,
 		matches.position AS match_position,
+		matches.ignore_stats_flg AS match_ignore_stats_flg,
 		games.id AS game_id,
 		games.created_at AS game_created_at,
 		games.updated_at AS game_updated_at,
@@ -274,6 +277,7 @@ func (i *Match) FindByRecordId(
 				spritesByMatchId[result.MatchID],
 			)
 			match.Position = result.MatchPosition
+			match.IgnoreStatsFlg = result.MatchIgnoreStatsFlg
 			match.Tags = tagsByMatchId[result.MatchID]
 
 			v[result.MatchID] = match
@@ -344,6 +348,7 @@ func (i *Match) FindByUserId(
 		matches.opponents_deck_info AS match_opponents_deck_info,
 		matches.memo AS match_memo,
 		matches.position AS match_position,
+		matches.ignore_stats_flg AS match_ignore_stats_flg,
 		games.id AS game_id,
 		games.created_at AS game_created_at,
 		games.updated_at AS game_updated_at,
@@ -435,6 +440,7 @@ func (i *Match) FindByUserId(
 				pokemonSprites,
 			)
 			match.Position = result.MatchPosition
+			match.IgnoreStatsFlg = result.MatchIgnoreStatsFlg
 			match.Tags = tagsByMatchId[result.MatchID]
 
 			v[result.MatchID] = match
@@ -625,6 +631,7 @@ func (i *Match) Create(
 		return tx.Error
 	}
 	matchModel.Position = int(maxPosition.Int64) + 1
+	matchModel.IgnoreStatsFlg = entity.IgnoreStatsFlg
 
 	var gameModels []*model.Game
 	for _, game := range entity.Games {
@@ -715,6 +722,7 @@ func (i *Match) Update(
 	)
 	// position は通常の更新では変更せず、Reorder でのみ変更する
 	matchModel.Position = entity.Position
+	matchModel.IgnoreStatsFlg = entity.IgnoreStatsFlg
 
 	var matchPokemonSpriteModals []*model.MatchPokemonSprite
 	for i, pokemonSprite := range entity.PokemonSprites {

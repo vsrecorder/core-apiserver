@@ -39,6 +39,11 @@ type MatchParam struct {
 	// TagIds は付与するタグID。NewMatchParam の引数には含めず、controller が
 	// param.TagIds に直接設定する(既存の NewMatchParam 呼び出しを壊さないため)。
 	TagIds []string
+	// IgnoreStatsFlg はこの対戦を戦績集計から外すかどうか。TagIds と同じく controller が直接設定する。
+	// nil は「指定なし」で、作成では false(集計に含める)、更新では今の値を引き継ぐ。
+	// 更新で false に倒すと、このフラグを知らない呼び出し(開きっぱなしの古い画面など)が
+	// 対戦を編集しただけで除外が外れてしまうため、指定があったときだけ書き換える。
+	IgnoreStatsFlg *bool
 }
 
 func NewGameParam(
@@ -400,6 +405,7 @@ func (u *Match) Create(
 		games,
 		pokemonSprites,
 	)
+	match.IgnoreStatsFlg = param.IgnoreStatsFlg != nil && *param.IgnoreStatsFlg
 
 	// 対戦結果本体とタグの付与は別テーブルだが、片方だけ成功して食い違わないよう
 	// 1つのトランザクションにまとめる。ここが失敗したときだけ matches に行が残らず、
@@ -598,6 +604,11 @@ func (u *Match) Update(
 	)
 	// position は通常の更新では変更しないため、既存値を引き継ぐ
 	match.Position = ret.Position
+	// 集計からの除外は、指定があったときだけ書き換える(MatchParam.IgnoreStatsFlg を参照)
+	match.IgnoreStatsFlg = ret.IgnoreStatsFlg
+	if param.IgnoreStatsFlg != nil {
+		match.IgnoreStatsFlg = *param.IgnoreStatsFlg
+	}
 
 	// 本体とタグの付与は別テーブルだが、片方だけ成功して食い違わないよう
 	// 1つのトランザクションにまとめる(作成時と同じ方針)。

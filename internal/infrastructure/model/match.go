@@ -28,6 +28,9 @@ type Match struct {
 	OpponentsDeckInfo    string
 	Memo                 string
 	Position             int
+	// IgnoreStatsFlg は model.NewMatch の引数に含めず、詰め替える側で個別に設定する
+	// (entity.Match.IgnoreStatsFlg と同じ扱い)。
+	IgnoreStatsFlg bool
 }
 
 type MatchJoinGame struct {
@@ -52,6 +55,7 @@ type MatchJoinGame struct {
 	MatchOpponentsDeckInfo    string
 	MatchMemo                 string
 	MatchPosition             int
+	MatchIgnoreStatsFlg       bool
 	GameID                    string
 	GameCreatedAt             time.Time
 	GameUpdatedAt             time.Time

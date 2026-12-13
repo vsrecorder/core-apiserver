@@ -249,6 +249,7 @@ func (c *Match) Create(ctx *gin.Context) {
 	)
 	// TagIds は NewMatchParam の引数に含めていないため、ここで直接設定する。
 	param.TagIds = req.TagIds
+	param.IgnoreStatsFlg = req.IgnoreStatsFlg
 
 	match, err := c.usecase.Create(ctx.Request.Context(), param)
 	if err != nil {
@@ -331,6 +332,7 @@ func (c *Match) Update(ctx *gin.Context) {
 	)
 	// TagIds は NewMatchParam の引数に含めていないため、ここで直接設定する。
 	param.TagIds = req.TagIds
+	param.IgnoreStatsFlg = req.IgnoreStatsFlg
 
 	match, err := c.usecase.Update(ctx.Request.Context(), id, param)
 	if err != nil {

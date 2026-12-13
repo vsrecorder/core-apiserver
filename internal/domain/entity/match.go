@@ -34,6 +34,10 @@ type Match struct {
 	// Position は record 内での表示順序。Reorder によってのみ更新されるため、
 	// NewMatch のコンストラクタ引数には含めず、必要な箇所で個別に設定する。
 	Position int
+	// IgnoreStatsFlg はこの対戦だけを戦績集計から外すかどうか(記録単位の
+	// Record.IgnoreStatsFlg の対戦版)。記録の対戦一覧・記録カードの勝敗には残す。
+	// 既存の NewMatch 呼び出しを壊さないよう、コンストラクタ引数には含めず個別に設定する。
+	IgnoreStatsFlg bool
 }
 
 // MatchResult は対戦全体の結果(勝ち/負け/引き分け)を表す3値。

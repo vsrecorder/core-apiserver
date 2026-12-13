@@ -58,6 +58,7 @@ func NewMatchGetByIdResponse(
 			Games:                gamesResponse,
 			PokemonSprites:       pokemonSpritesResponse,
 			Tags:                 newTagResponses(match.Tags),
+			IgnoreStatsFlg:       match.IgnoreStatsFlg,
 		},
 	}
 }
@@ -118,6 +119,7 @@ func NewMatchGetByRecordIdResponse(
 				Games:                gamesResponse,
 				PokemonSprites:       pokemonSpritesResponse,
 				Tags:                 newTagResponses(match.Tags),
+				IgnoreStatsFlg:       match.IgnoreStatsFlg,
 			},
 		)
 	}
@@ -178,6 +180,7 @@ func NewMatchCreateResponse(
 			Games:                gamesResponse,
 			PokemonSprites:       pokemonSpritesResponse,
 			Tags:                 newTagResponses(match.Tags),
+			IgnoreStatsFlg:       match.IgnoreStatsFlg,
 		},
 	}
 }
@@ -235,6 +238,7 @@ func NewMatchUpdateResponse(
 			Games:                gamesResponse,
 			PokemonSprites:       pokemonSpritesResponse,
 			Tags:                 newTagResponses(match.Tags),
+			IgnoreStatsFlg:       match.IgnoreStatsFlg,
 		},
 	}
 }

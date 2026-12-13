@@ -104,6 +104,10 @@ type McpMatch struct {
 	Memo            string     `json:"memo" jsonschema:"利用者が書いたメモ"`
 	MemoTruncated   bool       `json:"memo_truncated,omitempty" jsonschema:"true なら、memo かゲームの memo が長くて先頭だけになっている"`
 	Games           []*McpGame `json:"games" jsonschema:"この対戦のゲーム。BO3 でなければ1件。不戦勝・不戦敗の対戦は0件"`
+	// ExcludedFromStats は記録の除外(Record.IgnoreStatsFlg)と対戦の除外(Match.IgnoreStatsFlg)の
+	// どちらかが立っていれば true。list_matches では McpMatchItem にそのまま出る(以前は記録の除外だけを
+	// McpMatchItem に持っていた。キーは同じ)。
+	ExcludedFromStats bool `json:"excluded_from_stats" jsonschema:"true なら、この対戦は成績の集計に入っていない(成績のツールの数字には入らない)。利用者が、この対戦だけ(レギュレーション外のカードを使われた試合など)か、この対戦の記録ごと外している"`
 }
 
 // McpGetRecordOutput は get_record の結果。
@@ -130,11 +134,10 @@ type McpListMatchesInput struct {
 
 // McpMatchItem は検索に当たった対戦1件。属する記録の情報と、対戦の中身(McpMatch)を持つ。
 type McpMatchItem struct {
-	RecordId          string    `json:"record_id" jsonschema:"この対戦が属する記録の ID。get_record に渡すと、同じ記録のほかの対戦も見られる"`
-	EventDate         string    `json:"event_date" jsonschema:"対戦した日(YYYY-MM-DD、日本時間)。未設定なら空文字"`
-	Event             *McpEvent `json:"event" jsonschema:"記録が紐づくイベント。どのイベントにも紐づかない記録では null"`
-	Deck              *McpDeck  `json:"deck" jsonschema:"このとき使ったデッキ。未設定または削除済みなら null"`
-	ExcludedFromStats bool      `json:"excluded_from_stats" jsonschema:"true なら、利用者がこの対戦の記録を成績の集計から外している(成績のツールの数字には入らない)"`
+	RecordId  string    `json:"record_id" jsonschema:"この対戦が属する記録の ID。get_record に渡すと、同じ記録のほかの対戦も見られる"`
+	EventDate string    `json:"event_date" jsonschema:"対戦した日(YYYY-MM-DD、日本時間)。未設定なら空文字"`
+	Event     *McpEvent `json:"event" jsonschema:"記録が紐づくイベント。どのイベントにも紐づかない記録では null"`
+	Deck      *McpDeck  `json:"deck" jsonschema:"このとき使ったデッキ。未設定または削除済みなら null"`
 	McpMatch
 }
 
@@ -190,14 +193,14 @@ type McpDeckVersion struct {
 	Tags          []string `json:"tags" jsonschema:"利用者が付けたタグの名前"`
 	Memo          string   `json:"memo" jsonschema:"利用者が書いたメモ(構築の意図や変更点など)"`
 	MemoTruncated bool     `json:"memo_truncated,omitempty" jsonschema:"true なら memo は先頭だけで、続きがある"`
-	Result        McpStats `json:"result" jsonschema:"このバージョンで戦った対戦の成績(全期間。不戦勝・不戦敗を含む。利用者が成績の集計から外した記録は含まない)"`
+	Result        McpStats `json:"result" jsonschema:"このバージョンで戦った対戦の成績(全期間。不戦勝・不戦敗を含む。利用者が成績の集計から外した記録・対戦は含まない)"`
 }
 
 // McpGetDeckOutput は get_deck の結果。
 type McpGetDeckOutput struct {
 	McpDeckItem
 	Versions          []*McpDeckVersion `json:"versions" jsonschema:"このデッキのバージョン(デッキコードの履歴)。新しい順で、先頭が最新"`
-	UnassignedMatches int               `json:"unassigned_matches" jsonschema:"このデッキで戦った対戦のうち、どのバージョンの成績にも入っていない数(バージョンを指定せずに記録した対戦や、削除したバージョンで記録した対戦)。利用者が成績の集計から外した記録の対戦は、ここにも入らない"`
+	UnassignedMatches int               `json:"unassigned_matches" jsonschema:"このデッキで戦った対戦のうち、どのバージョンの成績にも入っていない数(バージョンを指定せずに記録した対戦や、削除したバージョンで記録した対戦)。利用者が成績の集計から外した記録・対戦は、ここにも入らない"`
 }
 
 // McpGetDeckCardsInput は get_deck_cards の引数。

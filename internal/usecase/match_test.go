@@ -502,6 +502,38 @@ func test_MatchUsecase_Create(t *testing.T, mockRepository *mock_repository.Mock
 		require.Equal(t, gameParams[0].Memo, ret.Games[0].Memo)
 	})
 
+	t.Run("正常系_集計対象外の指定があれば保存し_指定なしは集計に含める", func(t *testing.T) {
+		recordId := "01JMPK4VF04QX714CG4PHYJ88K"
+		deckId := "01JMKRNBW5TVN902YAE8GYZ367"
+		userId := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+
+		cases := []struct {
+			name string
+			flg  *bool
+			want bool
+		}{
+			{"指定なし", nil, false},
+			{"含める", boolPtr(false), false},
+			{"除外", boolPtr(true), true},
+		}
+		for _, c := range cases {
+			mockRepository.EXPECT().LockAndCountByRecordId(context.Background(), gomock.Any()).Return(0, nil)
+			mockRepository.EXPECT().Create(context.Background(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, m *entity.Match) error {
+					// 保存されるエンティティにもフラグが載っている
+					require.Equal(t, c.want, m.IgnoreStatsFlg, c.name)
+					return nil
+				},
+			)
+			mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(&entity.Record{ID: recordId, UserId: userId}, nil)
+
+			ret, err := usecase.Create(context.Background(), newIgnoreStatsTestMatchParam(recordId, deckId, userId, c.flg))
+
+			require.NoError(t, err, c.name)
+			require.Equal(t, c.want, ret.IgnoreStatsFlg, c.name)
+		}
+	})
+
 	t.Run("正常系_BO3のマッチを複数ゲーム込みで作成する", func(t *testing.T) {
 		recordId := "01JMPK4VF04QX714CG4PHYJ88K"
 		deckId := "01JMKRNBW5TVN902YAE8GYZ367"
@@ -1034,6 +1066,52 @@ func test_MatchUsecase_Update(t *testing.T, mockRepository *mock_repository.Mock
 		require.Equal(t, true, ret.Games[2].WinningFlg)
 	})
 
+	t.Run("正常系_集計対象外は指定があれば書き換え_指定なしは今の値を引き継ぐ", func(t *testing.T) {
+		recordId := "01JMPK4VF04QX714CG4PHYJ88K"
+		deckId := "01JMKRNBW5TVN902YAE8GYZ367"
+		userId := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+
+		cases := []struct {
+			name    string
+			current bool
+			flg     *bool
+			want    bool
+		}{
+			// フラグを知らない古い画面からの更新で、除外が外れないこと
+			{"除外中に指定なし", true, nil, true},
+			{"含める中に指定なし", false, nil, false},
+			{"除外中に含める", true, boolPtr(false), false},
+			{"含める中に除外", false, boolPtr(true), true},
+		}
+		for _, c := range cases {
+			matchId, _ := generateId()
+			datetime := time.Now().Local()
+			gameId, _ := generateId()
+
+			current := entity.NewMatch(
+				matchId, datetime, recordId, deckId, "", userId, "",
+				false, false, false, false, false, false, true, false, false, "", "",
+				[]*entity.Game{entity.NewGame(gameId, datetime, matchId, userId, true, true, 0, 0, "")},
+				nil,
+			)
+			current.IgnoreStatsFlg = c.current
+
+			mockRepository.EXPECT().FindById(context.Background(), matchId).Return(current, nil)
+			mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(&entity.Record{ID: recordId, UserId: userId}, nil)
+			mockRepository.EXPECT().Update(context.Background(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, m *entity.Match) error {
+					require.Equal(t, c.want, m.IgnoreStatsFlg, c.name)
+					return nil
+				},
+			)
+
+			ret, err := usecase.Update(context.Background(), matchId, newIgnoreStatsTestMatchParam(recordId, deckId, userId, c.flg))
+
+			require.NoError(t, err, c.name)
+			require.Equal(t, c.want, ret.IgnoreStatsFlg, c.name)
+		}
+	})
+
 	t.Run("正常系_BO1化でゲームが減る場合は先頭ゲームのみ残す", func(t *testing.T) {
 		matchId, _ := generateId()
 		datetime := time.Now().Local()
@@ -1364,3 +1442,31 @@ func test_MatchUsecase_Reorder(t *testing.T, mockRepository *mock_repository.Moc
 		require.Error(t, err)
 	})
 }
+
+// newIgnoreStatsTestMatchParam は集計対象外の検証に使う、BO1・1ゲームの最小の MatchParam を作る。
+func newIgnoreStatsTestMatchParam(recordId, deckId, userId string, ignoreStatsFlg *bool) *MatchParam {
+	param := NewMatchParam(
+		recordId,
+		deckId,
+		"",
+		userId,
+		"",
+		false,
+		false,
+		false,
+		false,
+		false,
+		false,
+		true,
+		false,
+		false, // drawFlg
+		"",
+		"",
+		[]*GameParam{NewGameParam(true, true, 0, 0, "")},
+		nil,
+	)
+	param.IgnoreStatsFlg = ignoreStatsFlg
+	return param
+}
+
+func boolPtr(v bool) *bool { return &v }

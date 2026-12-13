@@ -98,6 +98,16 @@ const (
 	// 上限を超えた分は順番を待つだけで、エラーにはならない(待つ上限は mcpToolSlotWait)。
 	mcpToolConcurrencyPerUser = 2
 
+	// mcpDeckCardsConcurrency は、get_deck_cards を同時に実行する数の上限(全利用者の合計)。
+	//
+	// ほかのツールは DB を読むだけで数十 ms で終わるが、get_deck_cards だけは外(deckcard-api、初めての
+	// コードはその先の公式サイト)を待つ。ふだんは 0.1 秒ほどでも、上流が詰まると1本が最大 10 秒
+	// (infrastructure の deckCardAPITimeout)枠を持ち続ける。全体の枠(mcpToolConcurrency)をこのツールで
+	// 埋めると、成績や記録のツールまで「混み合っています」になるので、このツールが使える枠を
+	// 全体の半分より少なくして、残りを DB だけのツールに空けておく。超えた分は待たせずに断る
+	// (上流が詰まっているときに待たせても、待った先でまた詰まるだけ)。
+	mcpDeckCardsConcurrency = 3
+
 	// mcpMaxRequestBodyBytes は要求の本文の上限。ツールの引数は長くても数百バイトなので、
 	// SDK の既定(4MiB)よりずっと小さくする。
 	mcpMaxRequestBodyBytes = 64 << 10
@@ -162,6 +172,9 @@ const mcpMethodToolsCall = "tools/call"
 // mcpTooManyToolCallsMessage は、ツールの呼び出しが上限を超えたときに AI エージェントへ返す文言。
 // mcpToolSlots は、実行中のツールの数(mcpToolConcurrency を参照)。
 var mcpToolSlots = make(chan struct{}, mcpToolConcurrency)
+
+// mcpDeckCardsSlots は、実行中の get_deck_cards の数(mcpDeckCardsConcurrency を参照)。
+var mcpDeckCardsSlots = make(chan struct{}, mcpDeckCardsConcurrency)
 
 // mcpUserToolSlot は、1人の利用者が実行中のツールの数(mcpToolConcurrencyPerUser を参照)。
 type mcpUserToolSlot struct {
@@ -996,6 +1009,14 @@ func (c *Mcp) getDeckCards(
 		return nil, errors.New("deck_code が正しくありません。list_decks の deck_code か、get_deck の versions の deck_code を渡してください。")
 	}
 
+	// 外(deckcard-api)を待つツールなので、同時に走らせる数を別に抑える(mcpDeckCardsConcurrency を参照)。
+	select {
+	case mcpDeckCardsSlots <- struct{}{}:
+		defer func() { <-mcpDeckCardsSlots }()
+	default:
+		return nil, errors.New(mcpBusyMessage)
+	}
+
 	cards, err := c.usecase.GetDeckCards(ctx, uid, deckCode)
 	if err != nil {
 		switch {
@@ -1005,7 +1026,10 @@ func (c *Mcp) getDeckCards(
 		case errors.Is(err, apperror.ErrDeckCodeInvalid):
 			return nil, errors.New("公式サイトに、このデッキコードのデッキが見つかりませんでした(公式サイトで削除された可能性があります)。")
 		case errors.Is(err, apperror.ErrDeckUnreadable):
-			return nil, errors.New("公式サイトのデッキを読み取れませんでした(60 枚になっていないデッキは扱えません)。")
+			// deckcard-api の 500 は、60 枚でないデッキのほか、カード情報の取り込みが済んでいない発売直後の
+			// カードを含むデッキや、一時的な障害でも出る。原因を1つに言い切らない。
+			return nil, errors.New("このデッキのカードを読み取れませんでした。60 枚になっていないデッキや、発売直後のカードを含むデッキは読み取れないことがあります。" +
+				"カードの内訳は、公式サイトのデッキページ(" + presenter.McpOfficialDeckUrl(deckCode) + ")で確認できます。")
 		case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
 			return nil, errors.New("公式サイトのデッキを取得できませんでした。少し時間をおいて、もう一度試してください。")
 		}

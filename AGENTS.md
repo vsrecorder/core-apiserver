@@ -451,7 +451,7 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   `DATE_TRUNC` の単位は SQL に文字列で入るので、引数の値をそのまま入れない
   （`infrastructure/user_stat_history.go` の `FindUserStatTrend`）。
 - **MCP のツールの定義（`tools/list` の応答）は 32KB を目安にする**（`TestMcpController` の
-  「tools/list」が検査する。2026-12-12 にツール 14 本で約 29.9KB）。AI エージェントは会話のたびに
+  「tools/list」が検査する。2026-12-12 にツール 14 本で約 29.9KB、12-13 に 15 本で約 30.9KB）。AI エージェントは会話のたびに
   これを読む。引数やツールを足すときは、繰り返し載る引数の説明（`dto.McpStatPeriodInput`・
   `dto.McpEventFilterInput`）を短く保つ。
 - **MCP のレート制限は、ツールの呼び出し(1分60回、`controller.McpToolCallsPerMinute`)と HTTP の要求
@@ -484,10 +484,15 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   MCP から呼ぶときは、`i.db` の代わりに `dbWithDeadline(ctx, i.db)` を使う**（`infrastructure/query_deadline.go`。
   期限の付いた ctx のときだけクエリに渡すので、期限の無い画面の API の挙動は変わらない）。足したら
   `TestMcpSharedQueriesStopAtDeadline` にも足す。ツールや、ツールの中の分岐を足したときは、
-  `TestIntegrationMcpQueriesCarryDeadline`（実 DB で 14 本を流し、流れたクエリが全部期限を持つかを見る）に、
+  `TestIntegrationMcpQueriesCarryDeadline`（実 DB で 15 本を流し、流れたクエリが全部期限を持つかを見る）に、
   その経路を通る呼び出しとデータを足す。付け忘れると、DB が詰まったときにそのツールが期限を
   超えて枠と DB の接続を持ち続ける。称号の分布の集計だけは、集計役の要求の期限ではなく専用の期限
   （`McpDesignationDistributionAggregateTimeout`）で止める。
+- **MCP のツールで外(DB 以外)を待つのは `get_deck_cards` だけで、同時に走らせる数を別の枠で抑えている**
+  （`controller/mcp.go` の `mcpDeckCardsConcurrency`。deckcard-api を最大 10 秒待つ）。全体の枠
+  （`mcpToolConcurrency`）は「ツールは数十 ms で終わる」前提で決めてあるので、外を待つツールを足すときは
+  同じように別の枠を付ける。付けないと、上流が詰まったときに全体の枠が埋まり、DB だけのツールまで
+  「混み合っています」になる。
 - **MCP のツールの引数は、値が `null` の項目を SDK の検査の前に取り除いている**（`controller/mcp.go` の
   `dropNullMcpArguments`。受信ミドルウェアの中）。AI エージェントは指定しない引数を `null` で送ることがあり、
   SDK は `null` を型の誤りとして断る。引数に入れ子の値（オブジェクト・配列）を足すときは、内側の `null` を

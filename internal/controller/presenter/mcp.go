@@ -327,10 +327,15 @@ func NewMcpListDecksOutput(
 	}
 }
 
-// NewMcpGetDeckOutput は get_deck の結果を作る。
 // mcpOfficialDeckUrlFormat は公式サイトのデッキページ(デッキコードの確認のページ)。
 const mcpOfficialDeckUrlFormat = "https://www.pokemon-card.com/deck/confirm.html/deckID/%s/"
 
+// McpOfficialDeckUrl は、デッキコードの公式サイトのデッキページの URL。
+func McpOfficialDeckUrl(deckCode string) string {
+	return fmt.Sprintf(mcpOfficialDeckUrlFormat, url.PathEscape(deckCode))
+}
+
+// NewMcpGetDeckCardsOutput は get_deck_cards の結果を作る。
 func NewMcpGetDeckCardsOutput(
 	cards *entity.McpDeckCards,
 ) *dto.McpGetDeckCardsOutput {
@@ -354,7 +359,7 @@ func NewMcpGetDeckCardsOutput(
 
 	return &dto.McpGetDeckCardsOutput{
 		DeckCode:        cards.DeckCode,
-		OfficialDeckUrl: fmt.Sprintf(mcpOfficialDeckUrlFormat, url.PathEscape(cards.DeckCode)),
+		OfficialDeckUrl: McpOfficialDeckUrl(cards.DeckCode),
 		Version: &dto.McpDeckCardsVersion{
 			DeckId:    cards.Version.DeckId,
 			DeckName:  cards.Version.DeckName,
@@ -367,6 +372,7 @@ func NewMcpGetDeckCardsOutput(
 	}
 }
 
+// NewMcpGetDeckOutput は get_deck の結果を作る。
 func NewMcpGetDeckOutput(
 	detail *entity.McpDeckDetail,
 ) *dto.McpGetDeckOutput {

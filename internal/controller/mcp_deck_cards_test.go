@@ -128,7 +128,8 @@ func TestMcpControllerDeckCards(t *testing.T) {
 		}{
 			{"本人のデッキに無い", apperror.ErrRecordNotFound, "利用者のデッキに登録されていません"},
 			{"公式サイトに無い", apperror.ErrDeckCodeInvalid, "公式サイトに、このデッキコードのデッキが見つかりませんでした"},
-			{"デッキとして読めない", apperror.ErrDeckUnreadable, "60 枚になっていないデッキは扱えません"},
+			// 原因を1つに言い切らず(上流の 500 は一時的な障害でも出る)、公式サイトのページを案内する
+			{"デッキとして読めない", apperror.ErrDeckUnreadable, "読み取れないことがあります。カードの内訳は、公式サイトのデッキページ(https://www.pokemon-card.com/deck/confirm.html/deckID/R3yXyy-zFOP23-MpRypy/)で確認できます"},
 			{"時間切れ", &url.Error{Op: "Get", URL: "https://example.com", Err: context.DeadlineExceeded}, "少し時間をおいて"},
 			{"そのほかの失敗", errors.New("deckcard-api responded with 503"), mcpInternalErrorMessage},
 		}
@@ -148,6 +149,50 @@ func TestMcpControllerDeckCards(t *testing.T) {
 				require.NotContains(t, text, "example.com")
 			})
 		}
+	})
+
+	t.Run("異常系_同時に走らせる数を超えたら、usecaseを呼ばずに混み合っている旨を返し、枠が空けば通る", func(t *testing.T) {
+		deckCode := "R3yXyy-zFOP23-MpRypy"
+		r, mockUsecase := setup4TestMcpController(t, true)
+		var calls atomic.Int32
+		mockUsecase.EXPECT().GetDeckCards(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
+			func(context.Context, string, string) (*entity.McpDeckCards, error) {
+				calls.Add(1)
+				return testMcpDeckCards(deckCode), nil
+			},
+		).AnyTimes()
+
+		// 上流を待っている呼び出しで枠が埋まっている状態を作る
+		for i := 0; i < mcpDeckCardsConcurrency; i++ {
+			mcpDeckCardsSlots <- struct{}{}
+		}
+		released := false
+		release := func() {
+			if !released {
+				released = true
+				for i := 0; i < mcpDeckCardsConcurrency; i++ {
+					<-mcpDeckCardsSlots
+				}
+			}
+		}
+		t.Cleanup(release)
+
+		isError, text, _ := callMcpTool(t, r, testMcpToken, "get_deck_cards", map[string]any{"deck_code": deckCode})
+		require.True(t, isError)
+		require.Contains(t, text, mcpBusyMessage)
+		require.Zero(t, calls.Load(), "枠が埋まっているのに usecase を呼んだ")
+
+		// ほかのツールは、この枠に関係なく通る
+		mockUsecase.EXPECT().ListPeriods(gomock.Any()).Return(&entity.McpPeriods{}, nil)
+		isError, _, _ = callMcpTool(t, r, testMcpToken, "list_environments", map[string]any{})
+		require.False(t, isError)
+
+		release()
+		isError, _, _ = callMcpTool(t, r, testMcpToken, "get_deck_cards", map[string]any{"deck_code": deckCode})
+		require.False(t, isError)
+		require.EqualValues(t, 1, calls.Load())
+		// 使い終わった枠は返っている
+		require.Empty(t, mcpDeckCardsSlots)
 	})
 
 	t.Run("異常系_知らない引数は受け付けない", func(t *testing.T) {

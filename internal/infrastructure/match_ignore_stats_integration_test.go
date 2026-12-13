@@ -51,6 +51,20 @@ func TestIntegrationMatchIgnoreStats(t *testing.T) {
 	createMatch("mat-2", false, "リザードンex", false)
 	createMatch("mat-ignored", true, "イカサマデッキ", true)
 
+	// 外した対戦しか無いデッキ。集計の期間(7月)には入らない8月の記録にして、上の期待値を動かさない
+	const ignoredOnlyDeckId = "deck-only-ignored"
+	require.NoError(t, db.Create(&model.Deck{
+		ID: ignoredOnlyDeckId, CreatedAt: now, UpdatedAt: now, UserId: uid, Name: "外した対戦だけ",
+	}).Error)
+	require.NoError(t, db.Create(&model.Record{
+		ID: "rec-only-ignored", CreatedAt: now, UpdatedAt: now, UserId: uid, DeckId: ignoredOnlyDeckId,
+		EventDate: time.Date(2026, 8, 15, 0, 0, 0, 0, time.Local), RegulationId: entity.RegulationIdStandard,
+	}).Error)
+	require.NoError(t, db.Create(&model.Match{
+		ID: "mat-only-ignored", CreatedAt: now, UpdatedAt: now, RecordId: "rec-only-ignored", UserId: uid,
+		DeckId: ignoredOnlyDeckId, VictoryFlg: false, OpponentsDeckInfo: "イカサマデッキ", IgnoreStatsFlg: true,
+	}).Error)
+
 	ctx := context.Background()
 	standard := entity.RegulationIdStandard
 
@@ -112,6 +126,29 @@ func TestIntegrationMatchIgnoreStats(t *testing.T) {
 			total += v.Count
 		}
 		require.Equal(t, 2, total)
+	})
+
+	t.Run("正常系_外した対戦の数をデッキごとに返し_外した対戦しか無いデッキも全期間の一覧に残す", func(t *testing.T) {
+		// 期間を指定した集計: 対戦のあるデッキに、外した件数が付く。外した対戦しか無いデッキは並ばない
+		stat, err := NewDeckUsageStat(db).FindDeckUsageStat(ctx, uid, period, standard, false)
+		require.NoError(t, err)
+		require.Len(t, stat.Decks, 1)
+		require.Equal(t, 1, stat.Decks[0].IgnoredMatchCount)
+
+		// 全期間の集計: 外した対戦しか無いデッキも入る(画面が「まだ対戦記録がありません」と出さないように)
+		allTime, err := NewDeckUsageStat(db).FindDeckUsageStat(ctx, uid, repository.StatPeriod{}, standard, false)
+		require.NoError(t, err)
+		byDeck := map[string]*entity.DeckUsage{}
+		for _, d := range allTime.Decks {
+			byDeck[d.DeckId] = d
+		}
+		require.Len(t, byDeck, 2)
+		require.Equal(t, 2, byDeck[deckId].Count)
+		require.Equal(t, 1, byDeck[deckId].IgnoredMatchCount)
+		require.Equal(t, 0, byDeck[ignoredOnlyDeckId].Count)
+		require.Equal(t, 1, byDeck[ignoredOnlyDeckId].IgnoredMatchCount)
+		// 使用率の分母(全体の対戦数)にも入らない
+		require.Equal(t, 2, allTime.TotalRecords)
 	})
 
 	t.Run("正常系_相手デッキ分布は外した対戦の相手を数えない", func(t *testing.T) {

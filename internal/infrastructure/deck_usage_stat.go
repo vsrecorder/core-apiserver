@@ -44,6 +44,13 @@ type deckIgnoredResult struct {
 	IgnoredCount int
 }
 
+// deckIgnoredMatchResult は対戦単位で集計対象外(matches.ignore_stats_flg=true)にした対戦数をデッキごとに表す。
+type deckIgnoredMatchResult struct {
+	DeckId            string
+	Name              string
+	IgnoredMatchCount int
+}
+
 // deckDefaultMatchResult は不戦勝/不戦敗として集計から外した対戦数をデッキごとに表す。
 type deckDefaultMatchResult struct {
 	DeckId            string
@@ -133,6 +140,36 @@ func (i *DeckUsageStat) findDeckUsageStat(
 		totalMatches += r.Count
 	}
 
+	// 対戦単位で集計対象外(matches.ignore_stats_flg=true)にした対戦数をデッキごとに数える。
+	// 上の集計と同じ条件(集計対象の記録・期間・レギュレーション)で、外した対戦だけを数え直す。
+	// これが無いと、外した対戦しか無いデッキが「対戦記録が無いデッキ」として一覧から消え、
+	// 画面に「まだ対戦記録がありません」と出てしまう(不戦しか無いデッキと同じ問題)。
+	// 記録ごと外したぶんは下の ignoredQuery が記録の件数で数えるので、ここには入れない。
+	ignoredMatchQuery := dbWithDeadline(ctx, i.db).Table("matches").
+		Select("records.deck_id AS deck_id, COALESCE(decks.name, '') AS name, COUNT(DISTINCT matches.id) AS ignored_match_count").
+		Joins("JOIN records ON matches.record_id = records.id").
+		Joins("LEFT JOIN decks ON records.deck_id = decks.id").
+		Where("records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = true AND records.deck_id != ''", userId)
+
+	if regulationId != 0 {
+		ignoredMatchQuery = ignoredMatchQuery.Where("records.regulation_id = ?", regulationId)
+	}
+
+	ignoredMatchQuery = applyStatPeriod(ignoredMatchQuery, period)
+
+	ignoredMatchQuery = ignoredMatchQuery.Group("records.deck_id, decks.name").Order("ignored_match_count DESC")
+
+	var ignoredMatchResults []deckIgnoredMatchResult
+	if tx := ignoredMatchQuery.Scan(&ignoredMatchResults); tx.Error != nil {
+		logError(ctx, tx.Error)
+		return nil, tx.Error
+	}
+
+	ignoredMatchMap := make(map[string]int, len(ignoredMatchResults))
+	for _, r := range ignoredMatchResults {
+		ignoredMatchMap[r.DeckId] = r.IgnoredMatchCount
+	}
+
 	// 集計対象外(ignore_stats_flg=true)の記録件数をデッキごとに集計する。
 	// 上の集計と同じ期間条件・ユーザー条件で、除外された記録の件数のみを数える。
 	ignoredQuery := dbWithDeadline(ctx, i.db).Table("records").
@@ -206,8 +243,8 @@ func (i *DeckUsageStat) findDeckUsageStat(
 	// 後段のループで使う分をここで1クエリにまとめて取得しておく。
 	// 集計対象外のみ・不戦のみのデッキは全期間集計のときだけ一覧に加わるので、その場合だけ含める。
 	// 同じデッキが複数の結果に現れるため、IDは重複を除いて渡す。
-	spriteDeckIds := make([]string, 0, len(results)+len(ignoredResults)+len(defaultResults))
-	spriteDeckIdSeen := make(map[string]struct{}, len(results)+len(ignoredResults)+len(defaultResults))
+	spriteDeckIds := make([]string, 0, len(results)+len(ignoredResults)+len(defaultResults)+len(ignoredMatchResults))
+	spriteDeckIdSeen := make(map[string]struct{}, len(results)+len(ignoredResults)+len(defaultResults)+len(ignoredMatchResults))
 
 	appendSpriteDeckId := func(deckId string) {
 		if _, ok := spriteDeckIdSeen[deckId]; ok {
@@ -225,6 +262,9 @@ func (i *DeckUsageStat) findDeckUsageStat(
 			appendSpriteDeckId(r.DeckId)
 		}
 		for _, r := range defaultResults {
+			appendSpriteDeckId(r.DeckId)
+		}
+		for _, r := range ignoredMatchResults {
 			appendSpriteDeckId(r.DeckId)
 		}
 	}
@@ -317,13 +357,14 @@ func (i *DeckUsageStat) findDeckUsageStat(
 		if firstRowOfDeck {
 			deckUsage.IgnoredCount = ignoredMap[r.DeckId]
 			deckUsage.DefaultMatchCount = defaultMap[r.DeckId]
+			deckUsage.IgnoredMatchCount = ignoredMatchMap[r.DeckId]
 		}
 		decks = append(decks, deckUsage)
 	}
 
 	// 全期間集計(all_time)の場合のみ、集計対象の対戦を持たないデッキ
-	// (集計対象外の記録しか無い・不戦しか無い)も一覧に含める。デッキ一覧カードで
-	// 「集計対象外の記録がN件ある」「不戦勝・不戦敗がN件ある」と示すためで、
+	// (集計対象外の記録しか無い・不戦しか無い・外した対戦しか無い)も一覧に含める。デッキ一覧カードで
+	// 「集計対象外の記録がN件ある」「不戦勝・不戦敗がN件ある」「集計対象外の対戦がN件ある」と示すためで、
 	// count=0 のため使用率ランキング等では他の画面（期間指定）には現れない。
 	if isAllTime {
 		for _, r := range ignoredResults {
@@ -338,6 +379,7 @@ func (i *DeckUsageStat) findDeckUsageStat(
 			deckUsage.DeckPokemonSprites = spritesByDeckId[r.DeckId]
 			deckUsage.IgnoredCount = r.IgnoredCount
 			deckUsage.DefaultMatchCount = defaultMap[r.DeckId]
+			deckUsage.IgnoredMatchCount = ignoredMatchMap[r.DeckId]
 			decks = append(decks, deckUsage)
 		}
 
@@ -353,6 +395,22 @@ func (i *DeckUsageStat) findDeckUsageStat(
 			deckUsage.DeckPokemonSprites = spritesByDeckId[r.DeckId]
 			deckUsage.IgnoredCount = ignoredMap[r.DeckId]
 			deckUsage.DefaultMatchCount = r.DefaultMatchCount
+			deckUsage.IgnoredMatchCount = ignoredMatchMap[r.DeckId]
+			decks = append(decks, deckUsage)
+		}
+
+		// 対戦単位で外した対戦しか無いデッキ(記録ごとの除外も不戦も無い)
+		for _, r := range ignoredMatchResults {
+			if seen[r.DeckId] {
+				continue
+			}
+			seen[r.DeckId] = true
+
+			deckUsage := entity.NewDeckUsage(
+				r.DeckId, r.Name, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, spritesByDeckId[r.DeckId],
+			)
+			deckUsage.DeckPokemonSprites = spritesByDeckId[r.DeckId]
+			deckUsage.IgnoredMatchCount = r.IgnoredMatchCount
 			decks = append(decks, deckUsage)
 		}
 	}

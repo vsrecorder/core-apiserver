@@ -50,6 +50,7 @@ func NewDeckUsageStatResponse(
 			GoSecondWinRate:    deck.GoSecondWinRate,
 			IgnoredCount:       deck.IgnoredCount,
 			DefaultMatchCount:  deck.DefaultMatchCount,
+			IgnoredMatchCount:  deck.IgnoredMatchCount,
 			PokemonSprites:     pokemonSprites,
 			DeckPokemonSprites: deckPokemonSprites,
 		})

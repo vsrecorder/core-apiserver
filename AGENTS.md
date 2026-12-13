@@ -216,6 +216,8 @@ Deck・User の各usecaseへ注入され、書き込み処理の中でバッジ�
 **対戦を数える集計を足すときは両方を条件に入れる**(既存の集計は `matches.deleted_at IS NULL` の隣に
 `matches.ignore_stats_flg = false` を書いている)。記録数・イベント数のような記録の数え上げ、記録カードの
 勝敗(`FindSummariesByRecordIds`)、称号・バッジ・きずな・カレンダーは対戦単位のフラグを見ない。
+デッキ使用率は、外した対戦の数をデッキごとに `ignored_match_count` で返す(外した対戦しか無いデッキを、
+画面が「まだ対戦記録がありません」と出さないため。不戦の `default_match_count` と同じ扱い)。
 対戦の更新(`PUT /matches/:id`)で `ignore_stats_flg` を省くと今の値を残す(古い画面からの更新で外れないように)。
 
 ### 書き込みの整合性

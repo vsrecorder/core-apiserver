@@ -18,6 +18,8 @@ type DeckUsageItemResponse struct {
 	GoSecondWinRate   float64 `json:"go_second_win_rate"`
 	IgnoredCount      int     `json:"ignored_count,omitempty"`
 	DefaultMatchCount int     `json:"default_match_count,omitempty"`
+	// IgnoredMatchCount は対戦単位で集計から外した対戦数(記録ごと外したぶんは ignored_count)。
+	IgnoredMatchCount int `json:"ignored_match_count,omitempty"`
 	// PokemonSprites はこの行の成績に対応するスプライト(期間中の対戦で使ったバージョンのもの)。
 	PokemonSprites []*PokemonSpriteResponse `json:"pokemon_sprites"`
 	// DeckPokemonSprites はデッキ自体のいまのスプライト。期間によって変わらないので、

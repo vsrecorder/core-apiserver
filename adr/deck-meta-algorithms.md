@@ -32,7 +32,7 @@ GET /api/v1beta/deck_meta/weekly_usage?week=YYYY-MM-DD&grouping=exact|first_spri
 ### 1.1 対象データ
 
 - `matches JOIN records` で対象週の全マッチ(1マッチ=1行)
-- 除外: `records.deleted_at IS NULL` / `records.ignore_stats_flg = false` / `matches.deleted_at IS NULL`
+- 除外: `records.deleted_at IS NULL` / `records.ignore_stats_flg = false` / `matches.deleted_at IS NULL` / `matches.ignore_stats_flg = false`（対戦単位の集計対象外。2026-12-13 追加）
 - 期間: `records.event_date` の半開区間 `[週の月曜, 翌週の月曜)`。`week` パラメータは月曜日の `YYYY-MM-DD`
 - `private_flg` はフィルタしない(全件 true の予約フラグのため)
 

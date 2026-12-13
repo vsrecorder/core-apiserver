@@ -28,6 +28,11 @@ type DeckUsage struct {
 	// 見分けがつかないため、外した件数を返して画面側で理由を示せるようにする。
 	// IgnoredCount と同じくコンストラクタ外でフィールドに直接設定する。
 	DefaultMatchCount int
+	// IgnoredMatchCount は対戦単位で集計対象外(matches.ignore_stats_flg=true)にした対戦数。
+	// 記録ごと外したぶん(IgnoredCount が記録の件数で数える)は含まない。
+	// 外した対戦しか無いデッキは Count が 0 になるため、DefaultMatchCount と同じ理由で件数を返す。
+	// コンストラクタ外でフィールドに直接設定する。
+	IgnoredMatchCount int
 	// PokemonSprites はこの行の成績に対応するスプライト。期間中の対戦で使ったバージョンのもの
 	// (1デッキ1行の集計ではいちばん多く使った組み合わせ、行を分ける集計ではその行の組み合わせ)。
 	PokemonSprites []*PokemonSprite

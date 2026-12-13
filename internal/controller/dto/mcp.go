@@ -115,7 +115,7 @@ type McpGetRecordOutput struct {
 
 // McpListMatchesInput は list_matches の引数。
 type McpListMatchesInput struct {
-	OpponentDeck string `json:"opponent_deck,omitempty" jsonschema:"相手のデッキの表記に含まれる文字列で絞る(部分一致。大文字と小文字・全角と半角・ひらがなとカタカナ・空白の有無は区別しない)。get_opponent_deck_stats の opponent_deck をそのまま渡せる。利用者ごとに呼び方がゆれるので、短い語(例: ドラパルト)で探すと拾いやすい"`
+	OpponentDeck string `json:"opponent_deck,omitempty" jsonschema:"相手のデッキの表記に含まれる文字列で絞る(部分一致。大文字と小文字・全角と半角・ひらがなとカタカナ・空白の有無は区別しない)。get_opponent_deck_stats の opponent_deck をそのまま渡せる。利用者ごとに呼び方がゆれるので、短い語(例: ドラパルト)で探すと拾いやすい。短い語は名前のよく似た別のデッキ(メガルカリオ と メガルカリオZ)の対戦も拾うので、結果の opponent_pokemon で見分ける"`
 	Result       string `json:"result,omitempty" jsonschema:"利用者から見た結果で絞る。win(勝ち)、lose(負け)、draw(引き分け)のいずれか"`
 	DeckId       string `json:"deck_id,omitempty" jsonschema:"使用デッキの ID。このデッキを使った記録の対戦だけに絞る。list_decks の結果の id、または記録の deck.id"`
 	From         string `json:"from,omitempty" jsonschema:"対戦した日の範囲の始まり(YYYY-MM-DD、この日を含む)。省略すると始まりを絞らない。from か to を指定すると、対戦した日を入れていない記録の対戦は結果に出ない"`
@@ -300,7 +300,7 @@ type McpGetOpponentDeckStatsInput struct {
 
 // McpOpponentDeckStat は相手デッキ1種類との成績。
 type McpOpponentDeckStat struct {
-	OpponentDeck    string       `json:"opponent_deck" jsonschema:"相手のデッキ。利用者が入力した表記(同じデッキでも表記が違えば別の行になる)。表記が同じでも opponent_pokemon の組み合わせや並びが違えば別の行になるので、ある相手デッキ全体の成績は該当する行を足し合わせる"`
+	OpponentDeck    string       `json:"opponent_deck" jsonschema:"相手のデッキ。利用者が入力した表記(同じデッキでも表記が違えば別の行になる)。表記が同じでも opponent_pokemon の組み合わせや並びが違えば別の行になるので、ある相手デッキ全体の成績は該当する行を足し合わせる(メガルカリオ と メガルカリオZ のように、ポケモンが違う行は別のデッキなので足さない)"`
 	OpponentPokemon []string     `json:"opponent_pokemon" jsonschema:"相手のデッキを表すポケモンの名前(利用者が選んだもの)"`
 	Result          McpStats     `json:"result" jsonschema:"この相手デッキとの対戦の成績(利用者から見た勝敗)"`
 	Share           float64      `json:"share" jsonschema:"当たった割合(0〜1)。この相手デッキとの対戦の数 ÷ total_matches"`

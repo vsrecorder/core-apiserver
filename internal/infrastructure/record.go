@@ -236,6 +236,13 @@ func (i *Record) FindByUserIdWithFilter(
 		tx = tx.Where("COALESCE(records.deck_id, '') <> '' AND NOT " + inUseDeck)
 	}
 
+	switch filter.StatsStatus {
+	case entity.RecordListStatsStatusIncluded:
+		tx = tx.Where("records.ignore_stats_flg = ?", false)
+	case entity.RecordListStatsStatusExcluded:
+		tx = tx.Where("records.ignore_stats_flg = ?", true)
+	}
+
 	// 日付は文字列を DATE に直して比べる。time.Time で渡すと、接続のタイムゾーンしだいで
 	// 暦日が1日ずれる(event_date は時刻を持たない DATE。mcp_record.go と同じ)。
 	if filter.From != "" {

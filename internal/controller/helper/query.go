@@ -143,6 +143,11 @@ func GetQueryDeckStatus(ctx *gin.Context) string {
 	return ctx.Query("deck_status")
 }
 
+// GetQueryStatsStatus は GET /records の絞り込み(戦績の集計に含めるかどうか = included / excluded)。
+func GetQueryStatsStatus(ctx *gin.Context) string {
+	return ctx.Query("stats_status")
+}
+
 // GetQueryOfficialTypeId は GET /records の絞り込み(公式イベントの種別 = official_events.type_id)。
 func GetQueryOfficialTypeId(ctx *gin.Context) string {
 	return ctx.Query("official_type_id")

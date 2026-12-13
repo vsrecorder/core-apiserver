@@ -115,7 +115,7 @@ type McpGetRecordOutput struct {
 
 // McpListMatchesInput は list_matches の引数。
 type McpListMatchesInput struct {
-	OpponentDeck string `json:"opponent_deck,omitempty" jsonschema:"相手のデッキの表記に含まれる文字列で絞る(部分一致。大文字と小文字は区別しない)。get_opponent_deck_stats の opponent_deck をそのまま渡せる。表記にはゆれがあるので、短い語(例: ドラパルト)で探すと拾いやすい"`
+	OpponentDeck string `json:"opponent_deck,omitempty" jsonschema:"相手のデッキの表記に含まれる文字列で絞る(部分一致。大文字と小文字・全角と半角・ひらがなとカタカナ・空白の有無は区別しない)。get_opponent_deck_stats の opponent_deck をそのまま渡せる。利用者ごとに呼び方がゆれるので、短い語(例: ドラパルト)で探すと拾いやすい"`
 	Result       string `json:"result,omitempty" jsonschema:"利用者から見た結果で絞る。win(勝ち)、lose(負け)、draw(引き分け)のいずれか"`
 	DeckId       string `json:"deck_id,omitempty" jsonschema:"使用デッキの ID。このデッキを使った記録の対戦だけに絞る。list_decks の結果の id、または記録の deck.id"`
 	From         string `json:"from,omitempty" jsonschema:"対戦した日の範囲の始まり(YYYY-MM-DD、この日を含む)。省略すると始まりを絞らない。from か to を指定すると、対戦した日を入れていない記録の対戦は結果に出ない"`
@@ -123,7 +123,7 @@ type McpListMatchesInput struct {
 	McpEventFilterInput
 	Stage     string `json:"stage,omitempty" jsonschema:"大会の中の段階で絞る。qualifying(予選)、final(決勝トーナメント)のいずれか"`
 	HasMemo   bool   `json:"has_memo,omitempty" jsonschema:"true なら、利用者が対戦のメモ(memo)を書いた対戦だけに絞る(振り返りを読みたいとき)。ゲームごとのメモは見ない"`
-	MemoQuery string `json:"memo_query,omitempty" jsonschema:"メモに含まれる語で絞る(部分一致。大文字と小文字は区別しない)。対戦のメモか、その対戦のゲームごとのメモに含まれていれば当たる。語は1つだけ渡す(空白で区切っても1つの語として探す)。has_memo とは併用しない(併用すると、ゲームのメモだけに語がある対戦が外れる)"`
+	MemoQuery string `json:"memo_query,omitempty" jsonschema:"メモに含まれる語で絞る(部分一致。大文字と小文字・全角と半角・ひらがなとカタカナ・空白の有無は区別しない)。対戦のメモか、その対戦のゲームごとのメモに含まれていれば当たる。語は1つだけ渡す(空白で区切っても、空白を除いた1つの語として探す)。has_memo とは併用しない(併用すると、ゲームのメモだけに語がある対戦が外れる)"`
 	Limit     int    `json:"limit,omitempty" jsonschema:"1回に返す件数。省略すると30、最大100"`
 	Cursor    string `json:"cursor,omitempty" jsonschema:"続きを取るときに、前回の結果の next_cursor をそのまま渡す。絞り込みの条件は前回と同じにすること"`
 }

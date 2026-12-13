@@ -80,7 +80,7 @@ adr/                   # アーキテクチャ・デシジョン・レコード
 | `/notifications`         | 通知                       |
 | `/usersplayers`          | プレイヤーズクラブID連携   |
 | `/users/api_tokens`      | 個人用アクセストークン（AI エージェントなど外部のサービスに預ける読み取り専用の鍵）の発行・一覧・失効 |
-| `/mcp`                   | AI エージェント向けの MCP エンドポイント（streamable HTTP）。個人用アクセストークンで認証し、持ち主本人の対戦記録・デッキ・成績・称号とランク・利用者の情報と、Myジムのイベントの予定を読み取り専用で返す(ツール 14 本。称号ごとの人数だけは全利用者の集計)。設計は `adr/personal-access-token-and-mcp.md` |
+| `/mcp`                   | AI エージェント向けの MCP エンドポイント（streamable HTTP）。個人用アクセストークンで認証し、持ち主本人の対戦記録・デッキ・成績・称号とランク・利用者の情報と、Myジムのイベントの予定を読み取り専用で返す(ツール 15 本。称号ごとの人数だけは全利用者の集計)。設計は `adr/personal-access-token-and-mcp.md` |
 | `/championship_series`, `/cityleague_schedules`, `/cityleague_results`, `/championsleague_schedules`, `/championsleague_results`, `/standard_regulations`, `/regulations`, `/environments` | マスタ／参照系 |
 
 認証が必要なエンドポイントは `Authorization: Bearer <JWT>` ヘッダを要求します。
@@ -213,6 +213,39 @@ make deploy
 # ログ確認
 make log
 ```
+
+### ログ
+
+コンテナのログは journald に出す(`docker-compose.yml` の `logging`)。コンテナを作り直しても(`make deploy`)残る。1 行が 1 つの JSON。
+
+```sh
+journalctl -t core-apiserver --since today -o cat             # 今日のログ(デプロイをまたぐ)
+journalctl -t core-apiserver -f -o cat                        # 追う(make log でも同じものが見える)
+journalctl --disk-usage                                       # journald が使っている量
+```
+
+残る期間は journald の上限で決まる(`/etc/systemd/journald.conf` の `SystemMaxUse`。既定はディスクの 10%、最大 4GiB。ホストのほかのログと分け合う)。`/var/log/journal` が無いホストでは、journald はメモリにだけ持ち、再起動で消える。
+
+MCP のツールの呼び出しは、終わったときに `mcp tool call finished` の 1 行を残す(`tool`・`outcome`(ok / error)・`duration_ms`・成功なら `result_bytes`・失敗なら `reason`・`user_agent`・`uid`・`api_token_id`)。引数と結果の中身は残さない。集計は `jq` で行う(無ければ `sudo apt install jq`)。
+
+```sh
+# ツールごとの呼び出しの数(成功・失敗)
+journalctl -t core-apiserver --since today -o cat | jq -r 'select(.msg=="mcp tool call finished") | "\(.tool) \(.outcome)"' | sort | uniq -c | sort -rn
+
+# 失敗の理由
+journalctl -t core-apiserver --since today -o cat | jq -r 'select(.msg=="mcp tool call finished" and .outcome=="error") | "\(.tool)\t\(.reason)"' | sort | uniq -c | sort -rn
+
+# どの AI から使われているか
+journalctl -t core-apiserver --since today -o cat | jq -r 'select(.msg=="mcp tool call finished") | .user_agent' | sort | uniq -c | sort -rn
+
+# 探したが 1 件も当たらなかった対戦の検索(0 件の応答は {"matches":[]} の 14 バイト)
+journalctl -t core-apiserver --since today -o cat | jq -c 'select(.msg=="mcp tool call finished" and .tool=="list_matches" and .result_bytes==14)' | wc -l
+
+# 遅かった呼び出し(1 秒以上)
+journalctl -t core-apiserver --since today -o cat | jq -c 'select(.msg=="mcp tool call finished" and .duration_ms>=1000) | {time, tool, duration_ms, outcome}'
+```
+
+利用状況を数えるときは、運用者自身の確認の呼び出しを `uid` か `user_agent` で除く。
 
 ## テスト
 

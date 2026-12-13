@@ -144,9 +144,13 @@ func (i *McpMatch) FindByUserId(
 		Select(mcpMatchSelect).
 		Joins("JOIN records r ON r.id = m.record_id AND r.user_id = ? AND r.deleted_at IS NULL", userId)
 
-	if filter.OpponentDeck != "" {
-		// 相手のデッキは利用者が自由に入力した表記なので、部分一致で探す。
-		tx = tx.Where(`m.opponents_deck_info ILIKE ? ESCAPE '\'`, "%"+escapeLikePattern(filter.OpponentDeck)+"%")
+	// 相手のデッキは利用者が自由に入力した表記なので、部分一致で探す。空白・全角半角・ひらがなカタカナの
+	// 違いは、両辺を同じ形に寄せて吸収する(mcp_search_fold.go)。寄せると何も残らない語(空白だけ)は絞らない。
+	if opponentDeck := foldMcpSearchText(filter.OpponentDeck); opponentDeck != "" {
+		tx = tx.Where(
+			mcpFoldedSQL("m.opponents_deck_info")+` ILIKE ? ESCAPE '\'`,
+			mcpFoldFrom, mcpFoldTo, "%"+escapeLikePattern(opponentDeck)+"%",
+		)
 	}
 
 	// 勝敗の判定は entity.Match.Result と同じ(引き分け → 勝ち → それ以外は負け)。
@@ -201,14 +205,16 @@ func (i *McpMatch) FindByUserId(
 		tx = tx.Where("m.memo <> ''")
 	}
 
-	if filter.MemoQuery != "" {
+	if memoQuery := foldMcpSearchText(filter.MemoQuery); memoQuery != "" {
 		// 対戦のメモか、その対戦のゲームごとのメモに含まれていれば当たる(返すゲームと同じく、
 		// 本人のゲームだけを見る)。返すメモは先頭だけに切ることがあるが、探すのは全文。
-		pattern := "%" + escapeLikePattern(filter.MemoQuery) + "%"
+		// 表記のゆれは相手のデッキと同じく、両辺を同じ形に寄せて吸収する。
+		pattern := "%" + escapeLikePattern(memoQuery) + "%"
 		tx = tx.Where(
-			`(m.memo ILIKE ? ESCAPE '\' OR EXISTS (`+
-				`SELECT 1 FROM games mg WHERE mg.match_id = m.id AND mg.user_id = ? AND mg.deleted_at IS NULL AND mg.memo ILIKE ? ESCAPE '\'))`,
-			pattern, userId, pattern,
+			`(`+mcpFoldedSQL("m.memo")+` ILIKE ? ESCAPE '\' OR EXISTS (`+
+				`SELECT 1 FROM games mg WHERE mg.match_id = m.id AND mg.user_id = ? AND mg.deleted_at IS NULL AND `+
+				mcpFoldedSQL("mg.memo")+` ILIKE ? ESCAPE '\'))`,
+			mcpFoldFrom, mcpFoldTo, pattern, userId, mcpFoldFrom, mcpFoldTo, pattern,
 		)
 	}
 

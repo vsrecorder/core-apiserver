@@ -154,10 +154,18 @@ func TestMcpMatchInfrastructure(t *testing.T) {
 				pattern string
 				args    []driver.Value
 			}{
-				// % と _ と \ は「その文字そのもの」として探す
+				// % と _ と \ は「その文字そのもの」として探す。探す先は表記のゆれを寄せてから比べる
 				{
 					"相手のデッキ", entity.McpMatchFilter{OpponentDeck: `100%_ex\`},
-					` WHERE m\.opponents_deck_info ILIKE \$3 ESCAPE '\\'`, []driver.Value{`%100\%\_ex\\%`},
+					` WHERE translate\(m\.opponents_deck_info, \$3, \$4\) ILIKE \$5 ESCAPE '\\'`,
+					[]driver.Value{mcpFoldFrom, mcpFoldTo, `%100\%\_ex\\%`},
+				},
+				// 探す語も同じ形に寄せる(空白を除く・全角の英数記号を半角に・ひらがなをカタカナに)。
+				// 全角の ％ と ＿ は半角になってから、文字そのものとして探すようエスケープされる
+				{
+					"相手のデッキ(表記のゆれ)", entity.McpMatchFilter{OpponentDeck: "どらぱると ｅｘ　１００％＿"},
+					` WHERE translate\(m\.opponents_deck_info, \$3, \$4\) ILIKE \$5 ESCAPE '\\'`,
+					[]driver.Value{mcpFoldFrom, mcpFoldTo, `%ドラパルトex100\%\_%`},
 				},
 				{"勝ち", entity.McpMatchFilter{Result: "win"}, ` WHERE m\.victory_flg AND NOT m\.draw_flg`, nil},
 				{"負け", entity.McpMatchFilter{Result: "lose"}, ` WHERE NOT m\.victory_flg AND NOT m\.draw_flg`, nil},
@@ -189,16 +197,18 @@ func TestMcpMatchInfrastructure(t *testing.T) {
 				// (外れると、持ち主の条件より弱く結び付いて他人の対戦まで拾う)。
 				{
 					"メモの語", entity.McpMatchFilter{MemoQuery: `50%_off\`},
-					` WHERE \(m\.memo ILIKE \$3 ESCAPE '\\' OR EXISTS \(` +
-						`SELECT 1 FROM games mg WHERE mg\.match_id = m\.id AND mg\.user_id = \$4 AND mg\.deleted_at IS NULL AND mg\.memo ILIKE \$5 ESCAPE '\\'\)\)`,
-					[]driver.Value{`%50\%\_off\\%`, uid, `%50\%\_off\\%`},
+					` WHERE \(translate\(m\.memo, \$3, \$4\) ILIKE \$5 ESCAPE '\\' OR EXISTS \(` +
+						`SELECT 1 FROM games mg WHERE mg\.match_id = m\.id AND mg\.user_id = \$6 AND mg\.deleted_at IS NULL ` +
+						`AND translate\(mg\.memo, \$7, \$8\) ILIKE \$9 ESCAPE '\\'\)\)`,
+					[]driver.Value{mcpFoldFrom, mcpFoldTo, `%50\%\_off\\%`, uid, mcpFoldFrom, mcpFoldTo, `%50\%\_off\\%`},
 				},
 				{
 					"種別とメモの語", entity.McpMatchFilter{EventCategory: "ジムイベント", HasMemo: true, MemoQuery: "事故"},
 					` WHERE \(EXISTS \(SELECT 1 FROM official_events oe WHERE oe\.id = r\.official_event_id AND oe\.type_id = \$3\)\) AND m\.memo <> '' ` +
-						`AND \(\(m\.memo ILIKE \$4 ESCAPE '\\' OR EXISTS \(` +
-						`SELECT 1 FROM games mg WHERE mg\.match_id = m\.id AND mg\.user_id = \$5 AND mg\.deleted_at IS NULL AND mg\.memo ILIKE \$6 ESCAPE '\\'\)\)\)`,
-					[]driver.Value{int64(4), "%事故%", uid, "%事故%"},
+						`AND \(\(translate\(m\.memo, \$4, \$5\) ILIKE \$6 ESCAPE '\\' OR EXISTS \(` +
+						`SELECT 1 FROM games mg WHERE mg\.match_id = m\.id AND mg\.user_id = \$7 AND mg\.deleted_at IS NULL ` +
+						`AND translate\(mg\.memo, \$8, \$9\) ILIKE \$10 ESCAPE '\\'\)\)\)`,
+					[]driver.Value{int64(4), mcpFoldFrom, mcpFoldTo, "%事故%", uid, mcpFoldFrom, mcpFoldTo, "%事故%"},
 				},
 				{
 					"続きの位置(日付あり)", entity.McpMatchFilter{Cursor: &entity.McpMatchCursor{EventDate: "2026-12-05", RecordID: "rec-2", Order: 3}},
@@ -218,12 +228,12 @@ func TestMcpMatchInfrastructure(t *testing.T) {
 						EventType: entity.McpEventTypeOfficial, Stage: entity.McpMatchStageFinal, HasMemo: true,
 						Cursor: &entity.McpMatchCursor{RecordID: "rec-2", Order: 3},
 					},
-					` WHERE m\.opponents_deck_info ILIKE \$3 ESCAPE '\\' AND \(?NOT m\.victory_flg AND NOT m\.draw_flg\)? AND r\.deck_id = \$4 ` +
-						`AND r\.event_date >= CAST\(\$5 AS DATE\) AND r\.event_date <= CAST\(\$6 AS DATE\) AND r\.official_event_id != 0 ` +
+					` WHERE translate\(m\.opponents_deck_info, \$3, \$4\) ILIKE \$5 ESCAPE '\\' AND \(?NOT m\.victory_flg AND NOT m\.draw_flg\)? AND r\.deck_id = \$6 ` +
+						`AND r\.event_date >= CAST\(\$7 AS DATE\) AND r\.event_date <= CAST\(\$8 AS DATE\) AND r\.official_event_id != 0 ` +
 						`AND m\.final_tournament_flg AND m\.memo <> '' ` +
 						// 条件が複数あるとき、GORM は括弧つきの条件をもう一度括弧で包む
-						`AND \(\(r\.event_date IS NULL AND \(r\.id < \$7 OR \(r\.id = \$8 AND m\.match_order > \$9\)\)\)\)`,
-					[]driver.Value{"%ドラパルト%", "deck-1", "2026-11-01", "2026-11-30", "rec-2", "rec-2", 3},
+						`AND \(\(r\.event_date IS NULL AND \(r\.id < \$9 OR \(r\.id = \$10 AND m\.match_order > \$11\)\)\)\)`,
+					[]driver.Value{mcpFoldFrom, mcpFoldTo, "%ドラパルト%", "deck-1", "2026-11-01", "2026-11-30", "rec-2", "rec-2", 3},
 				},
 			}
 

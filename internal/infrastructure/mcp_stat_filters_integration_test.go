@@ -420,4 +420,45 @@ func TestIntegrationMcpStatFilters(t *testing.T) {
 		require.Equal(t, []string{"rec-sf2"}, recordIds("ジムイベント"))
 		require.Empty(t, recordIds("その他"))
 	})
+
+	// ほかの検証の件数を変えないよう、表記のゆれを確かめるための記録と対戦は、最後に足す。
+	t.Run("対戦を表記のゆれがあっても探せる", func(t *testing.T) {
+		exec(`INSERT INTO records (id, created_at, updated_at, deleted_at, user_id, event_date, official_event_id, tonamel_event_id, unofficial_event_id, deck_id, ignore_stats_flg) VALUES
+			('rec-sf-fold', now(), now(), NULL, ?, '2026-01-05', 0, '', '', 'deck-sf1', false)`, uid)
+		// mat-sff1 は空白と全角の英字、mat-sff2 はひらがなと全角の空白と全角の記号で保存されている
+		exec(`INSERT INTO matches (id, created_at, updated_at, record_id, user_id, bo3_flg, qualifying_round_flg, final_tournament_flg,
+		                           default_victory_flg, victory_flg, draw_flg, opponents_deck_info, memo, position) VALUES
+			('mat-sff1', now(), now(), 'rec-sf-fold', ?, false, false, false, false, true, false, 'リザードン ｅｘ',       'ボスの指令 を引けず',   1),
+			('mat-sff2', now(), now(), 'rec-sf-fold', ?, false, false, false, false, true, false, 'りざーどん　ＥＸ（悪）', 'ＡＣＥ　ＳＰＥＣ１００％', 2)`,
+			uid, uid)
+		exec(`INSERT INTO games (id, created_at, updated_at, match_id, user_id, go_first, winning_flg, memo) VALUES
+			('gm-sff1', now(), now(), 'mat-sff1', ?, true, true, 'さいど おちが ひどい')`, uid)
+
+		// 相手のデッキ。探す語と保存された表記の、空白・全角半角・ひらがなカタカナ・大文字小文字が違っても当たる
+		for _, query := range []string{"リザードンex", "リザードン ex", "リザードンｅｘ", "りざーどんEX", "リザードン　ＥＸ", "りざ ーどん"} {
+			require.Equal(t, []string{"mat-sff1", "mat-sff2"}, matchIds(t, entity.McpMatchFilter{OpponentDeck: query}), query)
+		}
+		require.Equal(t, []string{"mat-sff2"}, matchIds(t, entity.McpMatchFilter{OpponentDeck: "ex(悪)"}))
+		require.Equal(t, []string{"mat-sff2"}, matchIds(t, entity.McpMatchFilter{OpponentDeck: "EX （悪）"}))
+
+		// これまでどおりの表記でも、これまでどおり当たる(寄せても、当たっていたものは外れない)
+		require.Contains(t, matchIds(t, entity.McpMatchFilter{OpponentDeck: "ドラパルトex"}), "mat-sf1")
+		require.Contains(t, matchIds(t, entity.McpMatchFilter{OpponentDeck: "どらぱると ｅｘ"}), "mat-sf1")
+		require.NotContains(t, matchIds(t, entity.McpMatchFilter{OpponentDeck: "ドラパルトex"}), "mat-sff1")
+
+		// メモの語。対戦のメモでも、ゲームのメモでも同じ
+		require.Equal(t, []string{"mat-sff1"}, matchIds(t, entity.McpMatchFilter{MemoQuery: "ボスの指令を引けず"}))
+		require.Equal(t, []string{"mat-sff1"}, matchIds(t, entity.McpMatchFilter{MemoQuery: "ぼすの指令"}))
+		require.Equal(t, []string{"mat-sff2"}, matchIds(t, entity.McpMatchFilter{MemoQuery: "ace spec"}))
+		require.Equal(t, []string{"mat-sff2"}, matchIds(t, entity.McpMatchFilter{MemoQuery: "SPEC100%"}))
+		require.Equal(t, []string{"mat-sff1"}, matchIds(t, entity.McpMatchFilter{MemoQuery: "サイドオチガヒドイ"}))
+		// 漢字とかなの違いは寄せない
+		require.Empty(t, matchIds(t, entity.McpMatchFilter{MemoQuery: "サイドオチガ酷い"}))
+
+		// 全角の ％ も、探す語の % は文字として探す(どのメモにも当たる、にはならない)
+		require.Equal(t, []string{"mat-sf8", "mat-sff2"}, matchIds(t, entity.McpMatchFilter{MemoQuery: "％"}))
+
+		// 空白だけの語は絞り込まない(寄せると何も残らない)
+		require.Len(t, matchIds(t, entity.McpMatchFilter{OpponentDeck: "　"}), len(matchIds(t, entity.McpMatchFilter{})))
+	})
 }

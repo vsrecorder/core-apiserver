@@ -21,7 +21,7 @@ const (
 	PushCampaignStreakNudge = "streak_nudge"
 	// PushCampaignWeeklyReport は P-2 週次バトルレポート(月曜 08:00)。
 	PushCampaignWeeklyReport = "weekly_report"
-	// PushCampaignWeekendReminder は B-2 週末リマインド(金曜 20:00)。
+	// PushCampaignWeekendReminder は B-2 週末リマインド(日曜 21:00。2026-12-14 までは金曜 20:00)。
 	PushCampaignWeekendReminder = "weekend_reminder"
 	// PushCampaignEnvNews は P-2 の代替、記録ゼロの週の環境ニュース(月曜 08:00・購読者のみ)。
 	PushCampaignEnvNews = "env_news"

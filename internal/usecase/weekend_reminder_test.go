@@ -13,11 +13,11 @@ import (
 	"github.com/vsrecorder/core-apiserver/internal/mock/mock_repository"
 )
 
-// weekendReminderOddWeekNow は 2026-08-28(金) 20:00。週の偶奇(isEvenWeek)は奇数。mondayOf は 08-24(月)。
-// weekendReminderEvenWeekNow は 2026-09-04(金) 20:00。週の偶奇(isEvenWeek)は偶数。mondayOf は 08-31(月)。
+// weekendReminderOddWeekNow は 2026-08-30(日) 21:00。週の偶奇(isEvenWeek)は奇数。mondayOf は 08-24(月)。
+// weekendReminderEvenWeekNow は 2026-09-06(日) 21:00。週の偶奇(isEvenWeek)は偶数。mondayOf は 08-31(月)。
 var (
-	weekendReminderOddWeekNow  = time.Date(2026, 8, 28, 20, 0, 0, 0, time.Local)
-	weekendReminderEvenWeekNow = time.Date(2026, 9, 4, 20, 0, 0, 0, time.Local)
+	weekendReminderOddWeekNow  = time.Date(2026, 8, 30, 21, 0, 0, 0, time.Local)
+	weekendReminderEvenWeekNow = time.Date(2026, 9, 6, 21, 0, 0, 0, time.Local)
 )
 
 type weekendReminderMocks struct {
@@ -137,6 +137,56 @@ func TestWeekendReminder_RemindUser(t *testing.T) {
 
 		require.NoError(t, err)
 		require.False(t, sent)
+	})
+
+	t.Run("対象外_今週に古い見出しのリマインドがあっても2通目を作らない(見出しを変えた週)", func(t *testing.T) {
+		m, u := setup4WeekendReminder(t, weekendReminderOddWeekNow)
+
+		m.userStreak.EXPECT().FindByUserId(gomock.Any(), "user-1").Return(entity.NewUserStreak("user-1", 3, 3, 0, 0, time.Date(2026, 8, 17, 0, 0, 0, 0, time.Local), time.Now()), nil)
+		m.pushSubscription.EXPECT().FindLiveByUserId(gomock.Any(), "user-1").Return(liveSubscriptions(), nil)
+		m.notification.EXPECT().FindByUserId(gomock.Any(), "user-1", weekendReminderDedupScanLimit).Return([]*entity.Notification{
+			// 金曜 20:00 に送っていた頃の見出し
+			entity.NewNotification("n-fri", weekendReminderOddWeekNow.AddDate(0, 0, -2).Add(-time.Hour), "user-1", NotificationCategoryReminder, "今週末、対戦の予定は？", "", weekendReminderLinkUrl),
+		}, nil)
+
+		sent, err := u.RemindUser(context.Background(), "user-1", false)
+
+		require.NoError(t, err)
+		require.False(t, sent)
+	})
+
+	t.Run("対象外_今週B-5の途切れ防止通知を受け取った人には送らない", func(t *testing.T) {
+		m, u := setup4WeekendReminder(t, weekendReminderOddWeekNow)
+
+		m.userStreak.EXPECT().FindByUserId(gomock.Any(), "user-1").Return(entity.NewUserStreak("user-1", 3, 3, 0, 0, time.Date(2026, 8, 17, 0, 0, 0, 0, time.Local), time.Now()), nil)
+		m.pushSubscription.EXPECT().FindLiveByUserId(gomock.Any(), "user-1").Return(liveSubscriptions(), nil)
+		m.notification.EXPECT().FindByUserId(gomock.Any(), "user-1", weekendReminderDedupScanLimit).Return([]*entity.Notification{
+			// 同じ日曜の 20:00 に B-5 が届いている
+			entity.NewNotification("n-nudge", weekendReminderOddWeekNow.Add(-time.Hour), "user-1", NotificationCategoryStreak, streakNudgeTitle, "", streakNudgeLinkUrl),
+		}, nil)
+
+		sent, err := u.RemindUser(context.Background(), "user-1", false)
+
+		require.NoError(t, err)
+		require.False(t, sent)
+	})
+
+	t.Run("正常系_先週のB-5や今週のほかの連続記録の通知は妨げにならない", func(t *testing.T) {
+		m, u := setup4WeekendReminder(t, weekendReminderOddWeekNow)
+
+		m.userStreak.EXPECT().FindByUserId(gomock.Any(), "user-1").Return(entity.NewUserStreak("user-1", 3, 3, 0, 0, time.Date(2026, 8, 17, 0, 0, 0, 0, time.Local), time.Now()), nil)
+		m.pushSubscription.EXPECT().FindLiveByUserId(gomock.Any(), "user-1").Return(liveSubscriptions(), nil)
+		m.notification.EXPECT().FindByUserId(gomock.Any(), "user-1", weekendReminderDedupScanLimit).Return([]*entity.Notification{
+			entity.NewNotification("n-nudge-old", weekendReminderOddWeekNow.AddDate(0, 0, -7), "user-1", NotificationCategoryStreak, streakNudgeTitle, "", streakNudgeLinkUrl),
+			entity.NewNotification("n-streak", weekendReminderOddWeekNow.Add(-2*time.Hour), "user-1", NotificationCategoryStreak, "4週連続で記録しました", "", "/"),
+		}, nil)
+		m.pushDelivery.EXPECT().FindRecentByUserIdAndCampaign(gomock.Any(), "user-1", PushCampaignWeekendReminder, pushQuietRecentScanLimit).Return(nil, nil)
+		m.notification.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
+
+		sent, err := u.RemindUser(context.Background(), "user-1", false)
+
+		require.NoError(t, err)
+		require.True(t, sent)
 	})
 
 	t.Run("dry-run_対象でも通知は作成せずtrueを返す", func(t *testing.T) {

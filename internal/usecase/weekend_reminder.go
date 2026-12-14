@@ -15,14 +15,25 @@ const (
 	// webapp 側の NotificationCategory / ベルのアイコン対応表と一致させる。
 	NotificationCategoryReminder = "reminder"
 
-	// 文言は B1_B2_PUSH_NOTIFICATION_PLAN.md §5.5 のとおり。見出しは同一週の二重送信判定の
-	// キーにもなるため固定文言にする。
+	// 2026-12-14 に、金曜 20:00「今週末、対戦の予定は？」から日曜 21:00「今週の対戦、記録しましたか？」へ
+	// 作り直した(engagement-weekly-2026-12-14.md)。金曜の夜はまだ対戦していないので、開いても
+	// 記録するものが無い。10/26〜12/07週の7週で 189 件送ってタップは2件だった。
+	//
+	// 日曜 21:00 にした理由(本番 DB・直近8週):
+	//   - 土日の対戦の記録は、当日21時までに 80〜81%、当日中に 88% が付く。残りは翌日以降になる。
+	//     日曜の夜なら、土曜に付け忘れた分と日曜の分の両方に声をかけられる
+	//   - 月曜 08:00 のバトルレポート(notify-weekly-report)は、先週に開催日(event_date)のある記録を
+	//     持ち、対戦結果(不戦勝・不戦敗を除く)が1戦以上ある人へ届く。日曜の夜に対戦結果まで記録すれば、
+	//     翌朝そのレポートが届く。購読者がいちばん開く通知で、それを記録する理由として本文に書ける
+	//
+	// 二重送信の判定はカテゴリ(reminder)で行う。見出しを変えた週に、古い見出しの通知を見落として
+	// 2通目を作らないため(reminder カテゴリを作るのはこのバッチだけ)。
 	//
 	// リンク先は /records/create(B-5 と同じ)。宛先は全員が記録経験者で、最短フォーム
 	// /records/quick は記録のあるユーザーを /records/create へリダイレクトする。その際に
 	// SW が付けたタップ計測の ?pd= が落ち、タップが1件も記録されていなかった(2026-10-20 判明)。
-	weekendReminderTitle   = "今週末、対戦の予定は？"
-	weekendReminderBody    = "帰り道の3タップで記録できます。先週の戦績もすぐ見返せます"
+	weekendReminderTitle   = "今週の対戦、記録しましたか？"
+	weekendReminderBody    = "今夜のうちに今週の対戦結果を記録すると、明日の朝8時に今週のバトルレポートが届きます"
 	weekendReminderLinkUrl = "/records/create"
 
 	// weekendReminderDedupScanLimit は二重送信判定で遡って確認する直近通知の件数(B-5 と同じ考え方)。
@@ -30,8 +41,9 @@ const (
 )
 
 type WeekendReminderInterface interface {
-	// RemindUser は「今週まだ記録が無く、push の購読がある記録経験者」へ、週末の記録を想起させる
+	// RemindUser は「今週まだ記録が無く、push の購読がある記録経験者」へ、今週の記録を想起させる
 	// 通知を1件作成して push する。同じ週に既に送っていれば作らない(冪等)。
+	// 同じ週に B-5(連続記録の途切れ防止・日曜 20:00)を受け取った人にも送らない。
 	// dryRun=true の場合は作成対象かどうかだけを返し、通知は作らない。
 	// 戻り値の bool は「作成した(dryRunなら作成対象だった)」かどうか。
 	RemindUser(ctx context.Context, userId string, dryRun bool) (bool, error)
@@ -91,7 +103,7 @@ func (u *WeekendReminder) RemindUser(ctx context.Context, userId string, dryRun 
 		return false, nil
 	}
 
-	already, err := u.alreadyRemindedThisWeek(ctx, userId, thisMonday)
+	already, err := u.alreadyNotifiedThisWeek(ctx, userId, thisMonday)
 	if err != nil {
 		logError(ctx, err)
 		return false, err
@@ -143,17 +155,29 @@ func (u *WeekendReminder) RemindUser(ctx context.Context, userId string, dryRun 
 	return true, nil
 }
 
-// alreadyRemindedThisWeek は、今週(月曜以降)に既に週末リマインドを作っているかを返す。
-// 判定先を notifications にしているのは、push が上限や鍵未設定で送られなかった週でも
-// 同じ週に2通目のアプリ内通知を作らないため。
-func (u *WeekendReminder) alreadyRemindedThisWeek(ctx context.Context, userId string, thisMonday time.Time) (bool, error) {
+// alreadyNotifiedThisWeek は、今週(月曜以降)に既にこのリマインドか B-5 の途切れ防止通知を
+// 作っているかを返す。
+//
+//   - このリマインド: 判定先を notifications にしているのは、push が上限や鍵未設定で送られなかった週でも
+//     同じ週に2通目のアプリ内通知を作らないため。見出しではなくカテゴリで見るのは、見出しを変えた週に
+//     古い見出しの通知を見落とさないため
+//   - B-5: 日曜 20:00 に「連続記録がとぎれそうです」を受け取った人は、このリマインドの宛先
+//     (今週まだ記録が無い購読者)と重なる。1時間おいて同じことを2回言わない。B-5 のほうが
+//     その人に向けた具体的な内容なので、そちらを残す
+func (u *WeekendReminder) alreadyNotifiedThisWeek(ctx context.Context, userId string, thisMonday time.Time) (bool, error) {
 	notifications, err := u.notificationRepo.FindByUserId(ctx, userId, weekendReminderDedupScanLimit)
 	if err != nil {
 		return false, err
 	}
 
 	for _, n := range notifications {
-		if n.Category == NotificationCategoryReminder && n.Title == weekendReminderTitle && !n.CreatedAt.Before(thisMonday) {
+		if n.CreatedAt.Before(thisMonday) {
+			continue
+		}
+		if n.Category == NotificationCategoryReminder {
+			return true, nil
+		}
+		if n.Category == NotificationCategoryStreak && n.Title == streakNudgeTitle {
 			return true, nil
 		}
 	}

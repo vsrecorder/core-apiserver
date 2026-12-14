@@ -81,14 +81,16 @@ TZ=Asia/Tokyo
 0 12 * * * cd /home/ubuntu/vsrecorder/core-apiserver && DB_MAX_OPEN_CONNS=5 flock -n /run/lock/vsrecorder-notify-period-report.lock /home/ubuntu/vsrecorder/core-apiserver/bin/notify-period-report -dry-run=false -notify-slack >> /var/log/vsrecorder/period-report.log 2>&1
 
 # ── B-2 週末リマインド（B1_B2_PUSH_NOTIFICATION_PLAN.md §5.5）──
-# 毎週金曜 20:00 JST。Web Push を購読していて今週まだ記録が無い記録経験者へ、
-# 週末の記録を想起させる通知(アプリ内通知 + push)を作成する。
+# 毎週日曜 21:00 JST(2026-12-14 に金曜 20:00 から移した)。Web Push を購読していて今週まだ記録が無い
+# 記録経験者へ、今週の記録を想起させる通知(アプリ内通知 + push)を作成する。
+# 文言は日曜の夜に合わせてあり、日曜以外に動くと送らずに止まる(-notify-slack なら Slack へ知らせる)。
+# 日曜 20:00 の B-5 を受け取った人には送らないので、B-5 より後に動かすこと。
 # push には .env の VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY / VAPID_SUBJECT が必要。
 
 # 2026-08-31 に本番切替済み（-dry-run=false）。検証時は -dry-run=true にすると
 # 対象者をログ出力するだけで通知は作られない。
-# 毎週金曜 20:00 JST — 週末リマインド
-0 20 * * 5 cd /home/ubuntu/vsrecorder/core-apiserver && DB_MAX_OPEN_CONNS=5 flock -n /run/lock/vsrecorder-notify-weekend-reminder.lock /home/ubuntu/vsrecorder/core-apiserver/bin/notify-weekend-reminder -dry-run=false -notify-slack >> /var/log/vsrecorder/weekend-reminder.log 2>&1
+# 毎週日曜 21:00 JST — 週末リマインド
+0 21 * * 0 cd /home/ubuntu/vsrecorder/core-apiserver && DB_MAX_OPEN_CONNS=5 flock -n /run/lock/vsrecorder-notify-weekend-reminder.lock /home/ubuntu/vsrecorder/core-apiserver/bin/notify-weekend-reminder -dry-run=false -notify-slack >> /var/log/vsrecorder/weekend-reminder.log 2>&1
 
 # ※ B-5 (notify-streak-nudge) と P-2 (notify-weekly-report) も同じ .env の VAPID_* を読み、
 #   購読者にはアプリ内通知に加えて push を送る(B1_EXECUTION_STEPS.md Step 2-2)。

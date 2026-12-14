@@ -78,6 +78,29 @@ const (
 	// utm_campaign が "winback_" で始まる URL に着地したシグナル(X の呼び戻し投稿など)。
 	// ログインして元のページへ戻った直後も含む。
 	UserDailyActivityCategoryWinbackLanding = "winback_landing"
+
+	// 以下3つは、記録フォーム(record_form)を開いてから保存するまでのどこで止まったかを測る
+	// (engagement-weekly-2026-12-14.md §5.3)。
+	//
+	// 初回記録ファネル(㊵)では、フォームを開いた人の2〜6割が7日以内に記録していない。
+	// 「何を入れればよいか分からず止まった」のか「入れ終えたのに保存しなかった」のか
+	// 「保存を押したが失敗した」のかで打ち手が違うのに、record_form と records の2点しか無かった。
+	// 3つとも記録経験者も日常的に立てるので、初回記録ファネルとして読むときは
+	// record_form と同じく「初回記録より前に立った分」だけを見ること。
+
+	// UserDailyActivityCategoryRecordFormFilled はその日、記録フォームの必須項目がそろって
+	// 保存を押せる状態になったシグナル(通常のフォームはイベント、クイック記録はイベント・
+	// 相手のデッキ・先攻後攻・勝敗)。
+	UserDailyActivityCategoryRecordFormFilled = "record_form_filled"
+
+	// UserDailyActivityCategoryRecordFormDeck はその日、記録フォームで使用デッキが
+	// 選ばれていたシグナル。デッキは任意の項目なので、ファネルの段ではなく脇の列として読む。
+	// デッキの登録から記録フォームへ進んだ(A-2)ときのように、最初から選ばれている場合も立つ。
+	UserDailyActivityCategoryRecordFormDeck = "record_form_deck"
+
+	// UserDailyActivityCategoryRecordFormSubmit はその日、記録フォームの保存を押したシグナル。
+	// records と比べて、押したのに記録ができていなければ、保存の失敗(通信・入力の不備)を疑う。
+	UserDailyActivityCategoryRecordFormSubmit = "record_form_submit"
 )
 
 // UserDailyActivityCategories は既知の計測カテゴリの集合。
@@ -94,6 +117,10 @@ var UserDailyActivityCategories = map[string]struct{}{
 	UserDailyActivityCategoryDeckForm:       {},
 	UserDailyActivityCategoryWinbackCard:    {},
 	UserDailyActivityCategoryWinbackLanding: {},
+
+	UserDailyActivityCategoryRecordFormFilled: {},
+	UserDailyActivityCategoryRecordFormDeck:   {},
+	UserDailyActivityCategoryRecordFormSubmit: {},
 }
 
 // IsKnownUserDailyActivityCategory は既知のカテゴリかどうかを返す。

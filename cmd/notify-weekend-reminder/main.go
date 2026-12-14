@@ -1,5 +1,5 @@
 // notify-weekend-reminder は、今週まだ記録がなく Web Push を購読しているユーザーへ、
-// 週末の記録を想起させる通知(アプリ内通知 + push)を作成する定期バッチ(施策 B-2)。
+// 今週の記録を想起させる通知(アプリ内通知 + push)を作成する定期バッチ(施策 B-2)。
 //
 // サイト外から週次で呼び戻す最初の装置。B-5(ストリーク途切れ防止 nudge)がアプリ内通知
 // だけでは「サイトに来ない人に届かない」問題を、push を配達手段にして解く
@@ -9,11 +9,16 @@
 //   - 記録経験者(user_streaks に行がある)で、今週(月曜以降)まだ記録が無い
 //   - 生きている push 購読がある(購読していない人には物理的に届かないため対象外)
 //   - 今週まだ週末リマインドを作っていない(同一週の二重送信ガード。cron 多重起動でも安全)
+//   - 今週まだ B-5(連続記録の途切れ防止・日曜 20:00)を受け取っていない
 //   - 直近4回連続で未タップかつ記録も無い人は隔週(ISO偶数週)だけ送る
 //
 // 1ユーザー週2通の上限(週末リマインド + nudge)は push 送出側(usecase.PushNotifier)が守る。
 //
-// 想定運用: OSのcronから毎週金曜 20:00 JST に起動する(crontab例は config/crontab 参照)。
+// 想定運用: OSのcronから毎週日曜 21:00 JST に起動する(crontab例は config/crontab 参照)。
+// 2026-12-14 までは金曜 20:00 だった。文言は日曜の夜に合わせてあるので、日曜以外に
+// 実際に送ろうとすると(-dry-run=false)、送らずに止まり、-notify-slack なら Slack へ知らせる。
+// cron の書き換え忘れで、金曜に「今夜のうちに…明日の朝8時に」が届くのを防ぐため。
+// 検証などで日曜以外に送るときは -any-day を付ける。
 // VAPID 鍵(.env の VAPID_*)が未設定なら push は送らず、アプリ内通知だけが作られる。
 //
 // B-1 の効果測定のため、想起系 push は PUSH_HOLDOUT_RATIO(既定 0 = 実験しない)で
@@ -38,6 +43,7 @@ import (
 	"flag"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/joho/godotenv"
 	"gorm.io/gorm"
@@ -69,6 +75,7 @@ func main() {
 	dryRun := flag.Bool("dry-run", true, "true の場合、通知は作成せず対象者の確認のみ行う")
 	targetUserId := flag.String("user-id", "", "指定した場合、そのユーザーのみを対象にする(未指定なら全対象ユーザー)")
 	notifySlack := flag.Bool("notify-slack", false, "true の場合、失敗した利用者がいたら SLACK_WEBHOOK_URL へ通知する")
+	anyDay := flag.Bool("any-day", false, "true の場合、日曜以外でも送る(検証用。文言は日曜の夜に合わせてある)")
 	flag.Parse()
 
 	// .env が無くても環境変数から設定できるため、読み込み失敗は起動を止めない。
@@ -88,6 +95,14 @@ func main() {
 	var notifyFailure batchreport.Notifier
 	if *notifySlack {
 		notifyFailure = func(message string) error { return slack.Notify(slackWebhookURL, message) }
+	}
+
+	// 文言(「今夜のうちに…明日の朝8時に」)は日曜の夜に合わせてある。cron を日曜へ移し忘れたまま
+	// 金曜に動くと、意味の通らない通知が届く。送る前に止める(確認だけの dry-run は止めない)
+	if !*dryRun && !*anyDay && !isSendDay(time.Now()) {
+		slog.Error("not sunday in Asia/Tokyo: refusing to send. move the cron entry to sunday 21:00, or pass -any-day",
+			slog.String("weekday", time.Now().In(jst).Weekday().String()))
+		os.Exit(batchreport.Abort(appName, "日曜ではないので送りませんでした(cron が日曜 21:00 になっているか確かめてください)", notifyFailure))
 	}
 
 	db, err := postgres.NewDB(
@@ -171,6 +186,19 @@ func main() {
 		batchreport.Result{AppName: appName, Candidates: len(userIds), Failed: failed},
 		notifyFailure,
 	))
+}
+
+// jst は送る曜日の判定に使う。本番のプロセスはもともと JST で動いているが、TZ の設定に頼らない。
+var jst = func() *time.Location {
+	if loc, err := time.LoadLocation("Asia/Tokyo"); err == nil {
+		return loc
+	}
+	return time.FixedZone("JST", 9*60*60)
+}()
+
+// isSendDay は、t が日本時間で日曜かどうかを返す。
+func isSendDay(t time.Time) bool {
+	return t.In(jst).Weekday() == time.Sunday
 }
 
 // findCandidateUserIds は生きている push 購読を持つユーザーを候補として返す。

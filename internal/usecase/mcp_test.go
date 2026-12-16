@@ -776,7 +776,7 @@ func TestMcpUsecase_Stats(t *testing.T) {
 		)
 		m.deck.EXPECT().FindNamesByIdsAndUserId(gomock.Any(), gomock.Any(), uid).Return(map[string]string{}, nil).AnyTimes()
 		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(map[string]string{}, nil).AnyTimes()
-		_, err = u.GetDeckStats(context.Background(), uid, filter())
+		_, err = u.GetDeckStats(context.Background(), uid, filter(), "")
 		require.NoError(t, err)
 
 		u, m = newMcpUsecase(t)
@@ -816,7 +816,7 @@ func TestMcpUsecase_Stats(t *testing.T) {
 
 		u, m = newMcpUsecase(t)
 		m.championshipSeries.EXPECT().FindById(gomock.Any(), "series_1999").Return(nil, apperror.ErrRecordNotFound)
-		_, err = u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{Season: "1999"})
+		_, err = u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{Season: "1999"}, "")
 		require.ErrorIs(t, err, apperror.ErrSeasonNotFound)
 
 		u, m = newMcpUsecase(t)
@@ -902,7 +902,7 @@ func TestMcpUsecase_Stats(t *testing.T) {
 			map[string]string{"0006": "リザードン"}, nil,
 		)
 
-		got, err := u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{ExcludeDefaultMatches: true})
+		got, err := u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{ExcludeDefaultMatches: true}, "")
 
 		require.NoError(t, err)
 		require.Equal(t, 9, got.TotalMatches)
@@ -919,12 +919,50 @@ func TestMcpUsecase_Stats(t *testing.T) {
 		require.Equal(t, "リザードン", got.PokemonSpriteNames["0006"])
 	})
 
+	t.Run("GetDeckStats_正常系_deckIdを渡すとその行だけを返し総数は絞る前のまま", func(t *testing.T) {
+		stat := func() *entity.DeckUsageStat {
+			return entity.NewDeckUsageStat(uid, 8, []*entity.DeckUsage{
+				deckUsage("deck-1", "", 5, "0006"),
+				deckUsage("deck-2", "", 3, "0025"),
+				deckUsage("deck-unused", "", 0, "0150"),
+			})
+		}
+
+		u, m := newMcpUsecase(t)
+		m.deckUsageStat.EXPECT().FindDeckUsageStat(gomock.Any(), uid, repository.StatPeriod{}, uint(0), false).Return(stat(), nil)
+		// 名前もポケモンも、返す行のぶんだけ引く
+		m.deck.EXPECT().FindNamesByIdsAndUserId(gomock.Any(), []string{"deck-2"}, uid).Return(map[string]string{"deck-2": "2つ目"}, nil)
+		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), []string{"0025"}).Return(map[string]string{"0025": "ピカチュウ"}, nil)
+
+		got, err := u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{}, "deck-2")
+
+		require.NoError(t, err)
+		require.Equal(t, 8, got.TotalMatches)
+		require.Len(t, got.Decks, 1)
+		require.Equal(t, "2つ目", got.Decks[0].Name)
+		require.Equal(t, 3, got.Decks[0].Count)
+
+		// 対戦の無いデッキ・本人が使っていないデッキは、行が無いだけでエラーにはしない
+		for _, deckId := range []string{"deck-unused", "deck-other"} {
+			u, m = newMcpUsecase(t)
+			m.deckUsageStat.EXPECT().FindDeckUsageStat(gomock.Any(), uid, repository.StatPeriod{}, uint(0), false).Return(stat(), nil)
+			m.deck.EXPECT().FindNamesByIdsAndUserId(gomock.Any(), gomock.Len(0), uid).Return(map[string]string{}, nil)
+			m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Len(0)).Return(map[string]string{}, nil)
+
+			got, err = u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{}, deckId)
+
+			require.NoError(t, err, deckId)
+			require.Equal(t, 8, got.TotalMatches, deckId)
+			require.Empty(t, got.Decks, deckId)
+		}
+	})
+
 	t.Run("GetDeckStats_異常系_途中の取得エラーをそのまま返す", func(t *testing.T) {
 		dbDown := errors.New("db down")
 
 		u, m := newMcpUsecase(t)
 		m.deckUsageStat.EXPECT().FindDeckUsageStat(gomock.Any(), uid, gomock.Any(), uint(0), false).Return(nil, dbDown)
-		_, err := u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{})
+		_, err := u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{}, "")
 		require.ErrorIs(t, err, dbDown)
 
 		u, m = newMcpUsecase(t)
@@ -932,7 +970,7 @@ func TestMcpUsecase_Stats(t *testing.T) {
 			entity.NewDeckUsageStat(uid, 1, []*entity.DeckUsage{deckUsage("deck-1", "", 1)}), nil,
 		)
 		m.deck.EXPECT().FindNamesByIdsAndUserId(gomock.Any(), gomock.Any(), uid).Return(nil, dbDown)
-		_, err = u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{})
+		_, err = u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{}, "")
 		require.ErrorIs(t, err, dbDown)
 
 		u, m = newMcpUsecase(t)
@@ -941,7 +979,7 @@ func TestMcpUsecase_Stats(t *testing.T) {
 		)
 		m.deck.EXPECT().FindNamesByIdsAndUserId(gomock.Any(), gomock.Any(), uid).Return(map[string]string{}, nil)
 		m.spriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(nil, dbDown)
-		_, err = u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{})
+		_, err = u.GetDeckStats(context.Background(), uid, &entity.McpStatFilter{}, "")
 		require.ErrorIs(t, err, dbDown)
 	})
 

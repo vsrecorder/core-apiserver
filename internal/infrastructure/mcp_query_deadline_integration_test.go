@@ -213,16 +213,16 @@ func TestIntegrationMcpQueriesCarryDeadline(t *testing.T) {
 			return one(u.GetOverallStats(ctx, uid, &entity.McpStatFilter{EnvironmentId: environmentId, ExcludeDefaultMatches: true}))
 		}},
 		{"get_deck_stats", 4, func(ctx context.Context) error {
-			return one(u.GetDeckStats(ctx, uid, &entity.McpStatFilter{}))
+			return one(u.GetDeckStats(ctx, uid, &entity.McpStatFilter{}, ""))
 		}},
 		{"get_deck_stats(不戦を除く)", 4, func(ctx context.Context) error {
-			return one(u.GetDeckStats(ctx, uid, &entity.McpStatFilter{ExcludeDefaultMatches: true}))
+			return one(u.GetDeckStats(ctx, uid, &entity.McpStatFilter{ExcludeDefaultMatches: true}, ""))
 		}},
 		{"get_overall_stats(イベントで絞る)", 2, func(ctx context.Context) error {
 			return one(u.GetOverallStats(ctx, uid, &entity.McpStatFilter{EventType: entity.McpEventTypeOfficial, EventCategory: "ジムイベント"}))
 		}},
 		{"get_deck_stats(イベントで絞る)", 2, func(ctx context.Context) error {
-			return one(u.GetDeckStats(ctx, uid, &entity.McpStatFilter{EventType: entity.McpEventTypeUnofficial}))
+			return one(u.GetDeckStats(ctx, uid, &entity.McpStatFilter{EventType: entity.McpEventTypeUnofficial}, ""))
 		}},
 		{"get_stats_trend(月ごと)", 1, func(ctx context.Context) error {
 			return one(u.GetStatsTrend(ctx, uid, &entity.McpStatsTrendFilter{

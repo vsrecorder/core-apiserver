@@ -41,7 +41,7 @@ const (
 
 	mcpServerName = "vsrecorder"
 	// mcpServerVersion は MCP のサーバとしての版。ツールの入出力を変えたら上げる。
-	mcpServerVersion = "0.12.0"
+	mcpServerVersion = "0.13.0"
 
 	mcpToolListRecords          = "list_records"
 	mcpToolGetRecord            = "get_record"
@@ -755,8 +755,8 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 		Name:  mcpToolGetDeckStats,
 		Title: "使用デッキ別の成績",
 		Description: "利用者本人の成績を、使ったデッキごとに分けて返します。デッキごとに対戦の数・勝敗・勝率・使用率と、先攻・後攻それぞれのゲームの勝率が入ります。" +
-			"対戦の数の多い順です。" + mcpStatPeriodDescription + mcpWinRateDescription +
-			"total_matches は集計した対戦の数で、使用デッキを設定していない記録の対戦は含みません。usage_rate はそのデッキの対戦の数 ÷ total_matches です。" +
+			"対戦の数の多い順です。deck_id で1つのデッキに絞れます。" + mcpStatPeriodDescription + mcpWinRateDescription +
+			"total_matches は集計した対戦の数で、使用デッキを設定していない記録の対戦は含みません。usage_rate はそのデッキの対戦の数 ÷ total_matches です(deck_id で絞っても total_matches は全デッキの数)。" +
 			"went_first と went_second は、先攻・後攻だったゲームの数(games)・勝った数(wins)・勝率(win_rate、勝ったゲーム ÷ ゲームの数)で、BO3 の対戦は1対戦で複数のゲームを数えます。" +
 			"削除済みのデッキは deck_name が空文字になります。",
 		Annotations: readOnly,
@@ -1146,7 +1146,11 @@ func (c *Mcp) getDeckStats(
 		return nil, err
 	}
 
-	stats, err := c.usecase.GetDeckStats(ctx, uid, filter)
+	if input.DeckId != "" && !isMcpId(input.DeckId) {
+		return nil, errors.New("deck_id が正しくありません。list_decks の結果の id を渡してください。")
+	}
+
+	stats, err := c.usecase.GetDeckStats(ctx, uid, filter, input.DeckId)
 	if err != nil {
 		return nil, mcpStatError(err)
 	}

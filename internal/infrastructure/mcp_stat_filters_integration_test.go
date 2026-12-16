@@ -170,8 +170,22 @@ func TestIntegrationMcpStatFilters(t *testing.T) {
 		require.Equal(t, 1, stat.TotalRecords)
 	})
 
+	t.Run("使用デッキ別の成績をデッキで絞っても値は絞らないときの同じ行と一致する", func(t *testing.T) {
+		all, err := u.GetDeckStats(ctx, uid, &entity.McpStatFilter{}, "")
+		require.NoError(t, err)
+		require.Len(t, all.Decks, 2)
+
+		for _, want := range all.Decks {
+			got, err := u.GetDeckStats(ctx, uid, &entity.McpStatFilter{}, want.DeckId)
+
+			require.NoError(t, err)
+			require.Equal(t, all.TotalMatches, got.TotalMatches)
+			require.Equal(t, []*entity.DeckUsage{want}, got.Decks)
+		}
+	})
+
 	t.Run("使用デッキ別の成績をイベントで絞れる", func(t *testing.T) {
-		stats, err := u.GetDeckStats(ctx, uid, &entity.McpStatFilter{EventCategory: "シティリーグ"})
+		stats, err := u.GetDeckStats(ctx, uid, &entity.McpStatFilter{EventCategory: "シティリーグ"}, "")
 
 		require.NoError(t, err)
 		require.Equal(t, 2, stats.TotalMatches)
@@ -188,14 +202,14 @@ func TestIntegrationMcpStatFilters(t *testing.T) {
 		require.Equal(t, 2, deck.GoSecondCount)
 		require.Equal(t, 1, deck.GoSecondWins)
 
-		stats, err = u.GetDeckStats(ctx, uid, &entity.McpStatFilter{EventType: entity.McpEventTypeTonamel})
+		stats, err = u.GetDeckStats(ctx, uid, &entity.McpStatFilter{EventType: entity.McpEventTypeTonamel}, "")
 		require.NoError(t, err)
 		require.Equal(t, 1, stats.TotalMatches)
 		require.Len(t, stats.Decks, 1)
 		require.Equal(t, "deck-sf2", stats.Decks[0].DeckId)
 
 		// デッキを設定していない記録しか無い種類では、行が無い(対戦 0 のデッキの行も出さない)
-		stats, err = u.GetDeckStats(ctx, uid, &entity.McpStatFilter{EventType: entity.McpEventTypeUnofficial})
+		stats, err = u.GetDeckStats(ctx, uid, &entity.McpStatFilter{EventType: entity.McpEventTypeUnofficial}, "")
 		require.NoError(t, err)
 		require.Zero(t, stats.TotalMatches)
 		require.Empty(t, stats.Decks)

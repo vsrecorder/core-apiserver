@@ -1193,7 +1193,7 @@ func TestMcpController(t *testing.T) {
 			// 成績の3本は、期間とイベントの引数が同じ名前・同じ意味で揃っている
 			period := []string{"year_month", "week", "season", "environment_id", "exclude_default_results", "event_type", "event_category"}
 			require.ElementsMatch(t, period, properties[mcpToolGetOverallStats])
-			require.ElementsMatch(t, period, properties[mcpToolGetDeckStats])
+			require.ElementsMatch(t, append([]string{"deck_id"}, period...), properties[mcpToolGetDeckStats])
 			require.ElementsMatch(t, append([]string{"deck_id", "limit"}, period...), properties[mcpToolGetOpponentDeckStats])
 			// 推移は期間を日付の範囲で取る(環境・シーズンは取らない)。イベントの引数はほかの成績と同じ
 			require.ElementsMatch(t, []string{
@@ -1968,7 +1968,7 @@ func TestMcpControllerStats(t *testing.T) {
 
 			want := &entity.McpStatFilter{YearMonth: "2026-11", EventType: entity.McpEventTypeOfficial, EventCategory: "シティリーグ"}
 			mockUsecase.EXPECT().GetOverallStats(gomock.Any(), testMcpUID, want).Return(&entity.UserStat{}, nil)
-			mockUsecase.EXPECT().GetDeckStats(gomock.Any(), testMcpUID, want).Return(&entity.McpDeckStats{}, nil)
+			mockUsecase.EXPECT().GetDeckStats(gomock.Any(), testMcpUID, want, "").Return(&entity.McpDeckStats{}, nil)
 			mockUsecase.EXPECT().GetOpponentDeckStats(gomock.Any(), testMcpUID, want, "", 0).Return(&entity.McpOpponentDeckStats{}, nil)
 
 			for _, tool := range []string{"get_overall_stats", "get_deck_stats", "get_opponent_deck_stats"} {
@@ -2137,7 +2137,7 @@ func TestMcpControllerStats(t *testing.T) {
 				t.Run(tt.name, func(t *testing.T) {
 					r, mockUsecase := setup4TestMcpController(t, true)
 					mockUsecase.EXPECT().GetOverallStats(gomock.Any(), testMcpUID, gomock.Any()).Return(nil, tt.err)
-					mockUsecase.EXPECT().GetDeckStats(gomock.Any(), testMcpUID, gomock.Any()).Return(nil, tt.err)
+					mockUsecase.EXPECT().GetDeckStats(gomock.Any(), testMcpUID, gomock.Any(), "").Return(nil, tt.err)
 					mockUsecase.EXPECT().GetOpponentDeckStats(gomock.Any(), testMcpUID, gomock.Any(), "", 0).Return(nil, tt.err)
 
 					// 成績の3本とも同じ文言になる
@@ -2157,7 +2157,7 @@ func TestMcpControllerStats(t *testing.T) {
 		t.Run("正常系_使用デッキごとの成績と先攻後攻の勝率を返す", func(t *testing.T) {
 			r, mockUsecase := setup4TestMcpController(t, true)
 
-			mockUsecase.EXPECT().GetDeckStats(gomock.Any(), testMcpUID, &entity.McpStatFilter{YearMonth: "2026-11"}).Return(&entity.McpDeckStats{
+			mockUsecase.EXPECT().GetDeckStats(gomock.Any(), testMcpUID, &entity.McpStatFilter{YearMonth: "2026-11"}, "").Return(&entity.McpDeckStats{
 				TotalMatches: 12,
 				Decks: []*entity.DeckUsage{
 					// 9 戦 6 勝 2 敗 → 1 分。ゲームは先攻 5(3 勝)・後攻 6(2 勝)
@@ -2194,12 +2194,31 @@ func TestMcpControllerStats(t *testing.T) {
 
 		t.Run("正常系_対戦が無ければdecksは空の配列になる", func(t *testing.T) {
 			r, mockUsecase := setup4TestMcpController(t, true)
-			mockUsecase.EXPECT().GetDeckStats(gomock.Any(), testMcpOtherUID, gomock.Any()).Return(&entity.McpDeckStats{}, nil)
+			mockUsecase.EXPECT().GetDeckStats(gomock.Any(), testMcpOtherUID, gomock.Any(), "").Return(&entity.McpDeckStats{}, nil)
 
 			isError, text, structured := callMcpTool(t, r, testMcpOtherToken, "get_deck_stats", nil)
 
 			require.False(t, isError, text)
 			require.JSONEq(t, `{"total_matches": 0, "decks": []}`, string(structured))
+		})
+
+		// 2026-12-16 に、公開後の最初の利用者の AI が deck_id を渡し、知らない引数として断られていた
+		t.Run("正常系_deck_idと期間をあわせて渡せる", func(t *testing.T) {
+			r, mockUsecase := setup4TestMcpController(t, true)
+			mockUsecase.EXPECT().GetDeckStats(gomock.Any(), testMcpUID, &entity.McpStatFilter{YearMonth: "2026-11"}, "deck-1").Return(&entity.McpDeckStats{}, nil)
+
+			isError, text, _ := callMcpTool(t, r, testMcpToken, "get_deck_stats", map[string]any{"year_month": "2026-11", "deck_id": "deck-1"})
+
+			require.False(t, isError, text)
+		})
+
+		t.Run("異常系_deck_idの形が正しくなければ集計しない", func(t *testing.T) {
+			r, _ := setup4TestMcpController(t, true)
+
+			isError, text, _ := callMcpTool(t, r, testMcpToken, "get_deck_stats", map[string]any{"deck_id": "deck-1'; --"})
+
+			require.True(t, isError)
+			require.Contains(t, text, "deck_id が正しくありません")
 		})
 
 		t.Run("異常系_期間の引数が正しくなければ集計しない", func(t *testing.T) {

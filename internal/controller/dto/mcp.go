@@ -268,6 +268,7 @@ type McpGetOverallStatsOutput struct {
 // McpGetDeckStatsInput は get_deck_stats の引数。
 type McpGetDeckStatsInput struct {
 	McpStatPeriodInput
+	DeckId string `json:"deck_id,omitempty" jsonschema:"使用デッキの ID。このデッキの行だけを返す"`
 }
 
 // McpTurnStats は先攻または後攻だったゲームの成績。

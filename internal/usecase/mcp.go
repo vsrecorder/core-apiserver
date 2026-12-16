@@ -127,10 +127,13 @@ type McpInterface interface {
 	) (*entity.UserStat, error)
 
 	// GetDeckStats は userId の使用デッキ別の成績を、対戦数の多い順に返す。
+	// deckId が空でなければ、そのデッキの行だけを返す。対戦の総数と使用率の分母は絞る前のまま
+	// (すべてのデッキの対戦)で、絞らずに呼んだときの同じ行と値が一致する。
 	GetDeckStats(
 		ctx context.Context,
 		userId string,
 		filter *entity.McpStatFilter,
+		deckId string,
 	) (*entity.McpDeckStats, error)
 
 	// GetOpponentDeckStats は userId の相手デッキ別の成績を、対戦数の多い順に返す。
@@ -728,6 +731,7 @@ func (u *Mcp) GetDeckStats(
 	ctx context.Context,
 	userId string,
 	filter *entity.McpStatFilter,
+	deckId string,
 ) (*entity.McpDeckStats, error) {
 	period, err := u.statPeriod(ctx, filter)
 	if err != nil {
@@ -748,6 +752,13 @@ func (u *Mcp) GetDeckStats(
 	spriteIds := newMcpSpriteIdSet()
 	for _, deck := range stat.Decks {
 		if deck.Count == 0 {
+			continue
+		}
+
+		// 集計のあとで行を選ぶ(クエリを deckId で絞ると、使用率の分母がそのデッキの対戦だけになり、
+		// いつも 1 になる)。集計は userId の記録だけが対象なので、他人のデッキの ID を渡されても
+		// 他人のデータは混ざらない。
+		if deckId != "" && deck.DeckId != deckId {
 			continue
 		}
 

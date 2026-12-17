@@ -61,6 +61,8 @@ func TestStreakNudge_NudgeUser(t *testing.T) {
 		require.Equal(t, streakNudgeTitle, saved.Title)
 		require.Equal(t, streakNudgeLinkUrl, saved.LinkUrl)
 		require.Contains(t, saved.Body, "3週連続") // current_weeks=3 が本文に反映される
+		// 連続記録は対戦結果の付いた記録の週だけを数えるので、対戦結果まで入れるよう伝える
+		require.Contains(t, saved.Body, "対戦結果を1件記録すると")
 		// 通知を作った上で push を撃つ(D2)。配達手段の追加であり判定は変わらない
 		require.Equal(t, []string{PushCampaignStreakNudge}, pushNotifier.campaigns())
 	})

@@ -1128,7 +1128,11 @@ CREATE TABLE notifications (
     body        VARCHAR(256) NOT NULL,
     link_url    VARCHAR(256) NOT NULL DEFAULT '',
     is_read     BOOLEAN NOT NULL DEFAULT FALSE,
-    read_at     TIMESTAMP DEFAULT NULL
+    read_at     TIMESTAMP DEFAULT NULL,
+    -- 既読の印と既読の時刻は必ずそろえる(既読なら read_at あり、未読なら read_at なし)。
+    -- 2026-12-18 に、既読なのに read_at が空の通知が 128 件見つかった(バックフィルが既読として
+    -- 作る通知と内容の上書きが印だけを書いていた。core #118 で直し、データも直した)。
+    CONSTRAINT notifications_read_at_chk CHECK (is_read = (read_at IS NOT NULL))
 );
 
 CREATE INDEX idx_notifications_user_id_created_at ON notifications (user_id, created_at DESC);

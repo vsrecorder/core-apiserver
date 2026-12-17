@@ -60,6 +60,40 @@ func TestNotificationInfrastructure(t *testing.T) {
 			require.NoError(t, mock.ExpectationsWereMet())
 		})
 
+		t.Run("正常系_既読なのに既読の時刻が無ければ作成日時を既読の時刻にする", func(t *testing.T) {
+			db, mock := setupSqlmockDB(t)
+			r := NewNotification(db)
+
+			mock.ExpectBegin()
+			mock.ExpectExec(`INSERT INTO "notifications"`).WithArgs(
+				id, createdAt, uid, "badge", "タイトル", "本文", "/badges", true, createdAt,
+			).WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectCommit()
+
+			n := entity.NewNotification(id, createdAt, uid, "badge", "タイトル", "本文", "/badges")
+			n.IsRead = true
+
+			require.NoError(t, r.Save(context.Background(), n))
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+
+		t.Run("正常系_未読なら既読の時刻が渡されても保存しない", func(t *testing.T) {
+			db, mock := setupSqlmockDB(t)
+			r := NewNotification(db)
+
+			mock.ExpectBegin()
+			mock.ExpectExec(`INSERT INTO "notifications"`).WithArgs(
+				id, createdAt, uid, "badge", "タイトル", "本文", "/badges", false, nil,
+			).WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectCommit()
+
+			n := entity.NewNotification(id, createdAt, uid, "badge", "タイトル", "本文", "/badges")
+			n.ReadAt = createdAt.Add(time.Hour)
+
+			require.NoError(t, r.Save(context.Background(), n))
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+
 		t.Run("異常系_保存エラーをそのまま返す", func(t *testing.T) {
 			db, mock := setupSqlmockDB(t)
 			r := NewNotification(db)
@@ -76,20 +110,38 @@ func TestNotificationInfrastructure(t *testing.T) {
 	})
 
 	t.Run("UpdateContent", func(t *testing.T) {
-		t.Run("正常系_タイトルと本文と既読状態を更新する", func(t *testing.T) {
+		t.Run("正常系_タイトルと本文と既読状態を更新し、既読の時刻が無ければ作成日時を入れる", func(t *testing.T) {
 			db, mock := setupSqlmockDB(t)
 			r := NewNotification(db)
 
 			mock.ExpectBegin()
 			// map指定のUpdatesはキーのアルファベット順にSET句が組み立てられる
 			mock.ExpectExec(regexp.QuoteMeta(
-				`UPDATE "notifications" SET "body"=$1,"created_at"=$2,"is_read"=$3,"title"=$4 WHERE id = $5`,
+				`UPDATE "notifications" SET "body"=$1,"created_at"=$2,"is_read"=$3,"read_at"=COALESCE(read_at, $4),"title"=$5 WHERE id = $6`,
 			)).WithArgs(
-				"新しい本文", createdAt, true, "新しいタイトル", id,
+				"新しい本文", createdAt, true, createdAt, "新しいタイトル", id,
 			).WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectCommit()
 
 			err := r.UpdateContent(context.Background(), id, createdAt, "新しいタイトル", "新しい本文", true)
+
+			require.NoError(t, err)
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+
+		t.Run("正常系_未読に戻すときは既読の時刻を消す", func(t *testing.T) {
+			db, mock := setupSqlmockDB(t)
+			r := NewNotification(db)
+
+			mock.ExpectBegin()
+			mock.ExpectExec(regexp.QuoteMeta(
+				`UPDATE "notifications" SET "body"=$1,"created_at"=$2,"is_read"=$3,"read_at"=$4,"title"=$5 WHERE id = $6`,
+			)).WithArgs(
+				"新しい本文", createdAt, false, nil, "新しいタイトル", id,
+			).WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectCommit()
+
+			err := r.UpdateContent(context.Background(), id, createdAt, "新しいタイトル", "新しい本文", false)
 
 			require.NoError(t, err)
 			require.NoError(t, mock.ExpectationsWereMet())

@@ -87,7 +87,10 @@ func (u *StreakNudge) NudgeUser(ctx context.Context, userId string, dryRun bool)
 		return false, err
 	}
 
-	body := fmt.Sprintf("今週まだ記録がありません。1件記録すると%d週連続をキープできます", streak.CurrentWeeks)
+	// 連続記録は対戦結果の付いた記録の週だけを数える(BadgeEvaluation.recomputeStreak)。
+	// 記録だけを作っても週は埋まらないので、対戦結果まで入れるよう本文で伝える。
+	// プッシュ通知もこの本文をそのまま使う。
+	body := fmt.Sprintf("今週はまだ対戦結果がありません。対戦結果を1件記録すると%d週連続をキープできます", streak.CurrentWeeks)
 
 	notification := entity.NewNotification(
 		id,

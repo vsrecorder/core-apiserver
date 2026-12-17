@@ -503,7 +503,11 @@ func (u *Match) Update(
 		return nil, err
 	}
 
-	if err := u.verifyDeckReferences(ctx, param); err != nil {
+	// デッキとバージョンは、付け替えるときだけ確かめる(verifyChangedDeckReferences を参照)。
+	if err := verifyChangedDeckReferences(
+		ctx, u.deckRepository, u.deckCodeRepository, param.UserId,
+		param.DeckId, ret.DeckId, param.DeckCodeId, ret.DeckCodeId,
+	); err != nil {
 		logError(ctx, err)
 		return nil, err
 	}

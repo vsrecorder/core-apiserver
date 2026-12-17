@@ -27,9 +27,13 @@
 // 併記する)だけをログへ出し、変わらない行は completed ログの unchanged 件数にのみ
 // 計上する。全件を出すと実際に変わる行が埋もれ、再実行の影響を事前に確認できなくなるため。
 //
-// このツールは user_environment_badges 行の作成/更新のみを行い、通知(notifications)の
-// 作成は行わない。バッジ獲得に対する通知の作成は backfill-notifications 側にまとめている
-// (notification_id が空の行に対して通知を作成し、生成した通知IDを書き戻す)。
+// 新しく付与する行(change=create)には、獲得の通知(notifications)も同じトランザクションで作る。
+// 通知の内容は対戦の作成時と同じ(usecase.EnvironmentBadgeEvaluation.NotifyAchieved)で、
+// 過去にさかのぼって付けるものなので既読として作る(既読の時刻は通知の作成日時)。
+// 以前は通知を作らず backfill-notifications を後から流して付ける2段の作りで、2段目を
+// 流し忘れたバッジが通知の無いまま残っていた(2026-12-18 に1件見つかった)。
+// 既存の行の上書き(change=update)では通知を作らない。通知の無い既存の行や、通知だけが
+// 消えた行の補完は、従来どおり backfill-notifications が行う。
 //
 // 使い方:
 //
@@ -105,6 +109,14 @@ func main() {
 	environmentRepo := infrastructure.NewEnvironment(db)
 	officialEventEnvironmentRepo := infrastructure.NewOfficialEventEnvironment(db)
 	userEnvironmentBadgeRepo := infrastructure.NewUserEnvironmentBadge(db)
+	transactionManager := infrastructure.NewTransactionManager(db)
+	environmentBadgeEvaluation := usecase.NewEnvironmentBadgeEvaluation(
+		environmentRepo,
+		officialEventEnvironmentRepo,
+		userEnvironmentBadgeRepo,
+		infrastructure.NewNotification(db),
+		transactionManager,
+	)
 
 	q := db.Model(&model.User{})
 	if *targetUserId != "" {
@@ -127,7 +139,7 @@ func main() {
 	total := backfillStats{}
 	changedUsers := 0
 	for _, user := range users {
-		stats, err := backfillUser(context.Background(), db, environmentRepo, officialEventEnvironmentRepo, userEnvironmentBadgeRepo, user, *dryRun)
+		stats, err := backfillUser(context.Background(), db, environmentRepo, officialEventEnvironmentRepo, userEnvironmentBadgeRepo, environmentBadgeEvaluation, transactionManager, user, *dryRun)
 		// 途中で失敗しても、そこまでに処理した分は実際に反映されている(または反映予定で
 		// ある)ため、集計には含める。
 		total.add(stats)
@@ -262,6 +274,8 @@ func backfillUser(
 	environmentRepo repository.EnvironmentInterface,
 	officialEventEnvironmentRepo repository.OfficialEventEnvironmentInterface,
 	userEnvironmentBadgeRepo repository.UserEnvironmentBadgeInterface,
+	environmentBadgeEvaluation usecase.EnvironmentBadgeEvaluationInterface,
+	transactionManager repository.TransactionManager,
 	user *model.User,
 	dryRun bool,
 ) (backfillStats, error) {
@@ -376,11 +390,23 @@ func backfillUser(
 		if dryRun {
 			slog.Info("environment badge to backfill", append(attrs, slog.Bool("dry_run", true))...)
 		} else {
-			// notification_idは常に空で渡す。Save()はconflict時にachieved_at/created_atのみを
-			// 上書きし、notification_idは既存値を保持する(backfill-notificationsが後から
-			// 書き戻す値のため、ここで上書きしてしまわないようにするため)。
-			userEnvironmentBadge := entity.NewUserEnvironmentBadge(user.ID, env.ID, b.recordId, "", b.basisTime, b.matchCreatedAt)
-			if err := userEnvironmentBadgeRepo.Save(ctx, userEnvironmentBadge); err != nil {
+			// 新規付与なら通知を作り、そのIDを入れて保存する。通知とバッジは1つのトランザクションで
+			// 書き、片方だけ残らないようにする(対戦の作成時の判定と同じ)。
+			// 上書きでは notification_id を空で渡す。Save() は conflict 時に achieved_at/created_at
+			// だけを上書きし、notification_id は既存値を保持する。
+			if err := transactionManager.Do(ctx, func(ctx context.Context) error {
+				notificationId := ""
+				if change == badgeChangeCreate {
+					id, err := environmentBadgeEvaluation.NotifyAchieved(ctx, user.ID, env, b.matchCreatedAt, true)
+					if err != nil {
+						return err
+					}
+					notificationId = id
+				}
+
+				userEnvironmentBadge := entity.NewUserEnvironmentBadge(user.ID, env.ID, b.recordId, notificationId, b.basisTime, b.matchCreatedAt)
+				return userEnvironmentBadgeRepo.Save(ctx, userEnvironmentBadge)
+			}); err != nil {
 				return stats, err
 			}
 

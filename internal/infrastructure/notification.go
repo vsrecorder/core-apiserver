@@ -36,8 +36,15 @@ func (i *Notification) Save(
 		LinkUrl:   entity.LinkUrl,
 		IsRead:    entity.IsRead,
 	}
-	if !entity.ReadAt.IsZero() {
-		m.ReadAt = &entity.ReadAt
+	// 既読の印と既読の時刻は必ずそろえる(既読なら read_at あり、未読なら read_at なし)。
+	// 既読として作る通知(バックフィルが付け直すバッジの通知など)に時刻が渡されなければ、
+	// 作成日時を既読の時刻にする。2026-12-18 に、時刻の無い既読の通知が 128 件見つかった。
+	if entity.IsRead {
+		readAt := entity.ReadAt
+		if readAt.IsZero() {
+			readAt = entity.CreatedAt
+		}
+		m.ReadAt = &readAt
 	}
 
 	if tx := dbFromContext(ctx, i.db).Create(m); tx.Error != nil {
@@ -56,6 +63,13 @@ func (i *Notification) UpdateContent(
 	body string,
 	isRead bool,
 ) error {
+	// 既読の印を書き換えるときは、既読の時刻も合わせる(Save と同じ決まり)。既読にするなら、
+	// すでに既読の時刻がある通知はそのまま、無ければ作成日時を入れる。未読に戻すなら消す。
+	var readAt any
+	if isRead {
+		readAt = gorm.Expr("COALESCE(read_at, ?)", createdAt)
+	}
+
 	tx := dbFromContext(ctx, i.db).Model(&model.Notification{}).
 		Where("id = ?", id).
 		Updates(map[string]any{
@@ -63,6 +77,7 @@ func (i *Notification) UpdateContent(
 			"title":      title,
 			"body":       body,
 			"is_read":    isRead,
+			"read_at":    readAt,
 		})
 	if tx.Error != nil {
 		logError(ctx, tx.Error)

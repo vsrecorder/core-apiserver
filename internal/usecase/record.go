@@ -150,6 +150,10 @@ type Record struct {
 	// 絞るときに、その期間(統計と同じ from_date〜to_date)を引くために使う。
 	championshipSeriesRepo repository.ChampionshipSeriesInterface
 	standardRegulationRepo repository.StandardRegulationInterface
+	// environmentBadgeEval / matchRepository は、記録の編集で公式イベントや開催日が
+	// 変わったときに環境バッジを判定し直すために使う(WithRecordEnvironmentBadge)。
+	environmentBadgeEval EnvironmentBadgeEvaluationInterface
+	matchRepository      repository.MatchInterface
 }
 
 func NewRecord(
@@ -168,8 +172,9 @@ func NewRecord(
 	officialEventEnvironmentRepo repository.OfficialEventEnvironmentInterface,
 	championshipSeriesRepo repository.ChampionshipSeriesInterface,
 	standardRegulationRepo repository.StandardRegulationInterface,
+	opts ...RecordOption,
 ) RecordInterface {
-	return &Record{
+	u := &Record{
 		environmentRepo:              environmentRepo,
 		officialEventEnvironmentRepo: officialEventEnvironmentRepo,
 		championshipSeriesRepo:       championshipSeriesRepo,
@@ -185,6 +190,27 @@ func NewRecord(
 		tonamelEventRepo:             tonamelEventRepo,
 		tonamelEventStore:            tonamelEventStore,
 		transactionManager:           transactionManager,
+	}
+	for _, opt := range opts {
+		opt(u)
+	}
+
+	return u
+}
+
+// RecordOption は NewRecord に任意の依存を渡す。
+type RecordOption func(*Record)
+
+// WithRecordEnvironmentBadge は、記録の編集で公式イベントや開催日が変わったときに
+// 環境バッジを判定し直すための依存を渡す(Record.evaluateEnvironmentBadge)。
+// 渡さなければ判定しない(テストで記録の編集だけを確かめるとき)。
+func WithRecordEnvironmentBadge(
+	environmentBadgeEval EnvironmentBadgeEvaluationInterface,
+	matchRepository repository.MatchInterface,
+) RecordOption {
+	return func(u *Record) {
+		u.environmentBadgeEval = environmentBadgeEval
+		u.matchRepository = matchRepository
 	}
 }
 
@@ -694,6 +720,14 @@ func (u *Record) Update(
 	// 既に保存済みの大会なら再取得しない(persistTonamelEvent 内で判定)。
 	u.persistTonamelEvent(ctx, param.tonamelEventId)
 
+	// 環境バッジは対戦の作成時に判定する。記録をあとから公式イベントに付け替えたり開催日を
+	// 動かしたりすると、その記録の対戦は判定を通らないまま残る(2026-12-18 に取りこぼし 2 件)。
+	// 公式イベントか開催日が変わったときは、この記録の対戦で判定し直す。
+	if record.OfficialEventId != 0 &&
+		(ret.OfficialEventId != record.OfficialEventId || !isSameEventDate(ret.EventDate, record.EventDate)) {
+		u.evaluateEnvironmentBadge(ctx, record)
+	}
+
 	// 対戦日を動かすと週次ストリークの連続週数が変わりうる(週が埋まって伸びることも、
 	// 空いて途切れることもある)。Createで使う updateStreak は加算のみの差分更新で
 	// 減少を追えないため、削除時と同じく現存する記録からゼロで作り直す。
@@ -743,4 +777,38 @@ func (u *Record) Delete(
 	}
 
 	return nil
+}
+
+// evaluateEnvironmentBadge は、記録の対戦のうち最も早く作ったもので環境バッジを判定する。
+// 対戦の作成時と同じ判定(EvaluateOnMatchCreated)を使い、取得済みなら何もしない。
+// 記録の更新はもう保存済みなので、失敗しても更新の失敗にはしない(記録の作成と同じ方針)。
+func (u *Record) evaluateEnvironmentBadge(ctx context.Context, record *entity.Record) {
+	if u.environmentBadgeEval == nil || u.matchRepository == nil {
+		return
+	}
+
+	matches, err := u.matchRepository.FindByRecordId(ctx, record.ID)
+	if err != nil {
+		logError(ctx, err)
+		return
+	}
+
+	var first *entity.Match
+	for _, match := range matches {
+		if first == nil || match.CreatedAt.Before(first.CreatedAt) ||
+			(match.CreatedAt.Equal(first.CreatedAt) && match.ID < first.ID) {
+			first = match
+		}
+	}
+	if first == nil {
+		// 対戦がまだ無ければ、対戦の作成時に判定される
+		return
+	}
+
+	basisTime := RecordBasisTime(record.EventDate, record.CreatedAt)
+	if _, err := u.environmentBadgeEval.EvaluateOnMatchCreated(
+		ctx, record.UserId, first, record.OfficialEventId, basisTime,
+	); err != nil {
+		logError(ctx, err)
+	}
 }

@@ -108,6 +108,10 @@ func (u *EnvironmentBadgeEvaluation) NotifyAchieved(
 		notificationLinkUrlForBadge,
 	)
 	notification.IsRead = isRead
+	if isRead {
+		// 既読として作る通知は、既読の時刻も入れる(既読の印と時刻をそろえる)
+		notification.ReadAt = createdAt
+	}
 
 	if err := u.notificationRepo.Save(ctx, notification); err != nil {
 		logError(ctx, err)

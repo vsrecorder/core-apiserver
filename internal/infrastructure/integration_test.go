@@ -129,6 +129,47 @@ func TestIntegrationNotificationRepository(t *testing.T) {
 		require.ErrorIs(t, err, apperror.ErrRecordNotFound)
 	})
 
+	// 既読の印と既読の時刻は必ずそろう(2026-12-18 に、時刻の無い既読の通知が 128 件見つかった)
+	t.Run("正常系_既読の印と既読の時刻がいつもそろう", func(t *testing.T) {
+		readAtOf := func(id string) (bool, *time.Time) {
+			var row struct {
+				IsRead bool
+				ReadAt *time.Time
+			}
+			require.NoError(t, db.Raw(`SELECT is_read, read_at FROM notifications WHERE id = ?`, id).Scan(&row).Error)
+			return row.IsRead, row.ReadAt
+		}
+
+		// 既読として作り、時刻を渡さない → 作成日時が既読の時刻になる
+		id := "01HD7Y3K8D6FDHMHTZ2GT41TN3"
+		n := entity.NewNotification(id, createdAt, uid, "badge", "タイトル3", "本文3", "/badges")
+		n.IsRead = true
+		require.NoError(t, r.Save(context.Background(), n))
+		isRead, readAt := readAtOf(id)
+		require.True(t, isRead)
+		require.NotNil(t, readAt)
+		require.True(t, readAt.Equal(createdAt))
+
+		// 内容の上書きで未読に戻す → 時刻も消える
+		require.NoError(t, r.UpdateContent(context.Background(), id, createdAt, "タイトル3", "本文3", false))
+		isRead, readAt = readAtOf(id)
+		require.False(t, isRead)
+		require.Nil(t, readAt)
+
+		// 内容の上書きで既読にする → 作成日時(上書き後)が既読の時刻になる
+		newCreatedAt := createdAt.Add(-time.Hour)
+		require.NoError(t, r.UpdateContent(context.Background(), id, newCreatedAt, "タイトル3", "本文3", true))
+		isRead, readAt = readAtOf(id)
+		require.True(t, isRead)
+		require.NotNil(t, readAt)
+		require.True(t, readAt.Equal(newCreatedAt))
+
+		// すでに既読の時刻があれば、上書きしても変えない
+		require.NoError(t, r.UpdateContent(context.Background(), id, createdAt, "タイトル3", "本文3", true))
+		_, readAt = readAtOf(id)
+		require.True(t, readAt.Equal(newCreatedAt))
+	})
+
 }
 
 // 記録本体・タグ・バッジ・通知の書き込みが、ctx のトランザクションに実際に参加して

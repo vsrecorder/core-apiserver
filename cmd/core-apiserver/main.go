@@ -511,6 +511,7 @@ func main() {
 			infrastructure.NewOfficialEventEnvironment(db),
 			infrastructure.NewChampionshipSeries(db),
 			infrastructure.NewStandardRegulation(db),
+			usecase.WithRecordEnvironmentBadge(environmentBadgeEvaluation, infrastructure.NewMatch(db)),
 		),
 	).RegisterRoute(relativePath)
 

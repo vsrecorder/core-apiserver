@@ -51,7 +51,8 @@ func TestMcpBrowserRedirect(t *testing.T) {
 
 				require.Equal(t, http.StatusFound, w.Code, "%s %q", path, accept)
 				// ホスト名を付けない(本番と手元のどちらでも、開いたホストの画面へ送る)
-				require.Equal(t, "/users", w.Header().Get("Location"))
+				// 印(from=mcp)を付けて、着いた先で何が起きたかを説明できるようにする
+				require.Equal(t, "/users?from=mcp", w.Header().Get("Location"))
 				// 同じ URL がヘッダしだいで別のものを返すので、どこにも覚えさせない
 				require.Equal(t, "no-store", w.Header().Get("Cache-Control"))
 				require.Contains(t, w.Header().Get("Vary"), "Accept")

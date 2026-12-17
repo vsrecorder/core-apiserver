@@ -760,7 +760,7 @@ Python 版の公式 SDK からの接続は確かめていない(Muse が使う�
 **4. 接続先の URL をブラウザで開いた人を、画面へ送る**(`controller.browserRedirectMiddleware`)。
 
 - URL は AI エージェントの設定に貼るものだが、X などに書くと自動でリンクになる。押した人には `{"message":"unauthorized"}` だけが出ていた(バトラボの `/mcp` で同じことが起きて、人向けのページへ送るようにした)。
-- 「GET で、`Authorization` が無く、`Accept` に `text/event-stream` を含まない」要求だけを、302 で `/users`(トレーナー情報のページ。「AI エージェント連携」の欄がある)へ送る。ログインしていなければ、画面がログインへ送る。MCP のクライアントの GET(通知の待ち受け)は `Accept` に `text/event-stream` を含めるので、これまでどおり認証のあと 405。キーを付けた要求は、`Accept` が何であっても送らない。
+- 「GET で、`Authorization` が無く、`Accept` に `text/event-stream` を含まない」要求だけを、302 で `/users?from=mcp`(トレーナー情報のページ。「AI エージェント連携」の欄がある)へ送る。印の `from=mcp` は 2026-12-17 に足した。印が無いと、いつものページが開くだけで、着いた人には理由が分からない(本番で、キーを発行した人が Google アプリから URL を開き、そのまま別の画面へ移っていた)。印があれば、webapp の欄が「ブラウザでは使えない」と説明し、欄までスクロールして「つなぎ方」を開く。ログインしていなければ、画面がログインへ送る。MCP のクライアントの GET(通知の待ち受け)は `Accept` に `text/event-stream` を含めるので、これまでどおり認証のあと 405。キーを付けた要求は、`Accept` が何であっても送らない。
 - 人向けの公開ページ(バトラボの `/ai` に当たるもの)は作っていない。全員に開く前に、機能があることを誰にでも見せる形になるため。公開のあとで要るかどうかを決める。
 
 **5. 数値・真偽値の引数を、文字列で送ってきても受ける**(`controller.coerceMcpArgumentTypes`)。
@@ -777,7 +777,7 @@ Python 版の公式 SDK からの接続は確かめていない(Muse が使う�
 
 - `make test`・`make integration-test`(PostgreSQL 16)。MCP の統合テストは PostgreSQL 13.23 の使い捨てコンテナでも通る(本番は 13)。表記のゆれは実 DB で、探す語と保存された表記の両方を崩して確かめた。
 - 使い捨ての DB につないだサーバを作業機で動かし、Muse と同じ形(Python の urllib、ツール 1 回に `initialize` → 通知 → `tools/call` の 3 本)で呼んだ。保存された「リザードン ｅｘ」に「リザードンex」「りざーどんEX」で当たる。`limit: "1"`・`has_memo: "true"` が通り、`limit: "5件"`・知らない引数は断る。ログには 1 回 1 行が残り、引数の値はどこにも出ない。README の集計の手順は、このログで動かして確かめた。
-- キーなしで `Accept: text/html` の GET は 302 で `/users`(末尾に「/」を付けた URL も同じ)、`Accept: text/event-stream` の GET は 401、キーありの GET は 405 のまま。
+- キーなしで `Accept: text/html` の GET は 302 で `/users`(2026-12-17 から `/users?from=mcp`。末尾に「/」を付けた URL も同じ)、`Accept: text/event-stream` の GET は 401、キーありの GET は 405 のまま。
 - journald は作業機の Docker で、`docker logs` で読めることと、コンテナを消したあとも `journalctl -t` で読めることを確かめた。**本番の journald の設定(保存先と上限)は確かめていない。** 反映の前に、本番で `ls -d /var/log/journal`(あれば永続)と `journalctl --disk-usage` を見る。
 
 ## 本番へ出すときの手順

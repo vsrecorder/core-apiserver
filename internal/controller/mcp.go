@@ -79,7 +79,13 @@ const (
 	// mcpBrowserRedirectPath は、接続先の URL をブラウザで開いた人を送る先(トレーナー情報のページ)。
 	// 「AI エージェント連携」の欄(アクセスキーの発行とつなぎ方)がここにある。
 	// ホスト名を付けないのは、本番と手元(local.vsrecorder.mobi)のどちらでも同じホストへ送るため。
-	mcpBrowserRedirectPath = "/users"
+	//
+	// from=mcp は、URL をブラウザで開いて送られてきた印。webapp の欄はこれを見て、欄までスクロールし、
+	// 「ブラウザでは使えない」と説明して、つなぎ方を開く(webapp の utils/apiToken.ts の
+	// MCP_URL_OPENED_PARAM と揃える)。印が無かった頃は、いつものページが開くだけで、
+	// 着いた人には理由が分からなかった(2026-12-17)。ログインしていない人も、ログインのあと
+	// 印ごと戻る(webapp の utils/signInReturn.ts)。
+	mcpBrowserRedirectPath = "/users?from=mcp"
 
 	// mcpRequestTimeout は、MCP の要求1本の処理にかけてよい時間の上限。
 	//

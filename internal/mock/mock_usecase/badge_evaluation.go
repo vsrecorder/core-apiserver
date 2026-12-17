@@ -84,6 +84,20 @@ func (mr *MockBadgeEvaluationInterfaceMockRecorder) EvaluateOnMatchCreated(ctx, 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EvaluateOnMatchCreated", reflect.TypeOf((*MockBadgeEvaluationInterface)(nil).EvaluateOnMatchCreated), ctx, userId, match)
 }
 
+// EvaluateOnMatchDeleted mocks base method.
+func (m *MockBadgeEvaluationInterface) EvaluateOnMatchDeleted(ctx context.Context, userId string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "EvaluateOnMatchDeleted", ctx, userId)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// EvaluateOnMatchDeleted indicates an expected call of EvaluateOnMatchDeleted.
+func (mr *MockBadgeEvaluationInterfaceMockRecorder) EvaluateOnMatchDeleted(ctx, userId any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EvaluateOnMatchDeleted", reflect.TypeOf((*MockBadgeEvaluationInterface)(nil).EvaluateOnMatchDeleted), ctx, userId)
+}
+
 // EvaluateOnRecordCreated mocks base method.
 func (m *MockBadgeEvaluationInterface) EvaluateOnRecordCreated(ctx context.Context, userId string, record *entity.Record) ([]*entity.UserBadge, error) {
 	m.ctrl.T.Helper()

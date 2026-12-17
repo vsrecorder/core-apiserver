@@ -146,6 +146,21 @@ func (mr *MockBadgeStatsInterfaceMockRecorder) FindMatchDatesByUserId(ctx, userI
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindMatchDatesByUserId", reflect.TypeOf((*MockBadgeStatsInterface)(nil).FindMatchDatesByUserId), ctx, userId, fromDate, toDate)
 }
 
+// FindMatchedRecordDatesByUserId mocks base method.
+func (m *MockBadgeStatsInterface) FindMatchedRecordDatesByUserId(ctx context.Context, userId string) ([]time.Time, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindMatchedRecordDatesByUserId", ctx, userId)
+	ret0, _ := ret[0].([]time.Time)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindMatchedRecordDatesByUserId indicates an expected call of FindMatchedRecordDatesByUserId.
+func (mr *MockBadgeStatsInterfaceMockRecorder) FindMatchedRecordDatesByUserId(ctx, userId any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindMatchedRecordDatesByUserId", reflect.TypeOf((*MockBadgeStatsInterface)(nil).FindMatchedRecordDatesByUserId), ctx, userId)
+}
+
 // FindRecordDatesByUserId mocks base method.
 func (m *MockBadgeStatsInterface) FindRecordDatesByUserId(ctx context.Context, userId string, fromDate, toDate time.Time) ([]time.Time, error) {
 	m.ctrl.T.Helper()

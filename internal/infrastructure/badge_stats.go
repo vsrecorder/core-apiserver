@@ -145,12 +145,6 @@ func (i *BadgeStats) FindRecordDatesByUserId(
 	fromDate time.Time,
 	toDate time.Time,
 ) ([]time.Time, error) {
-	type recordDate struct {
-		EventDate time.Time
-		CreatedAt time.Time
-	}
-	var rows []recordDate
-
 	query := i.db.Table("records").
 		Select("event_date, created_at").
 		Where("user_id = ? AND deleted_at IS NULL", userId)
@@ -160,6 +154,32 @@ func (i *BadgeStats) FindRecordDatesByUserId(
 	if !toDate.IsZero() {
 		query = query.Where(recordBasisDateExpr+" < ?", toDate)
 	}
+
+	return scanRecordBasisDates(ctx, query)
+}
+
+func (i *BadgeStats) FindMatchedRecordDatesByUserId(
+	ctx context.Context,
+	userId string,
+) ([]time.Time, error) {
+	// 連続記録は「対戦結果を付けた記録」で数える。記録だけを先に作っておき(未来の大会の
+	// 記録など)、対戦結果が付く前に週が埋まって連続記録が伸びるのを防ぐため。
+	query := i.db.Table("records").
+		Select("event_date, created_at").
+		Where("user_id = ? AND deleted_at IS NULL", userId).
+		Where("EXISTS (SELECT 1 FROM matches WHERE matches.record_id = records.id AND matches.deleted_at IS NULL)")
+
+	return scanRecordBasisDates(ctx, query)
+}
+
+// scanRecordBasisDates は records の event_date・created_at を読み、記録の基準日
+// (event_date、無ければ created_at)の一覧にして返す。
+func scanRecordBasisDates(ctx context.Context, query *gorm.DB) ([]time.Time, error) {
+	type recordDate struct {
+		EventDate time.Time
+		CreatedAt time.Time
+	}
+	var rows []recordDate
 
 	if tx := query.Scan(&rows); tx.Error != nil {
 		logError(ctx, tx.Error)

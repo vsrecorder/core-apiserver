@@ -78,6 +78,13 @@ func (stubBadgeEvaluation) EvaluateOnRecordUpdated(
 	return nil
 }
 
+func (stubBadgeEvaluation) EvaluateOnMatchDeleted(
+	ctx context.Context,
+	userId string,
+) error {
+	return nil
+}
+
 // spyRecordUpdateBadgeEvaluation は Update 経由でストリークの再計算が呼ばれたかだけを
 // 記録するスタブ(stubBadgeEvaluationと同じ理由でgomockを使わない)。
 type spyRecordUpdateBadgeEvaluation struct {

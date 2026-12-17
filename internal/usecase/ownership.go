@@ -62,6 +62,38 @@ func verifyDeckCodeOwnership(
 	return nil
 }
 
+// verifyChangedDeckReferences は、更新で deck_id / deck_code_id を付け替えるときだけ、新しい参照先が
+// 本人のものかを確かめる(prevDeckId・prevDeckCodeId は更新前の値)。
+//
+// 画面は、デッキを変えない更新でも今の deck_id / deck_code_id をそのまま送ってくる。毎回確かめると、
+// 参照先が消えている記録・対戦(デッキやバージョンを削除したもの。どちらも論理削除で、FindById は
+// 見つからないと返す)は、メモや勝敗のような別の項目まで更新できなくなる(2026-12-17 に本番で、
+// 対戦の保存が 404 になり続け、利用者が対戦を消して作り直していた)。
+// 参照が変わらないなら、この更新で他人のデータが新しく付くことは無い。自由形式イベントの
+// 付け替え(Record.Update)と同じ考え方。
+func verifyChangedDeckReferences(
+	ctx context.Context,
+	deckRepository repository.DeckInterface,
+	deckCodeRepository repository.DeckCodeInterface,
+	uid string,
+	deckId string,
+	prevDeckId string,
+	deckCodeId string,
+	prevDeckCodeId string,
+) error {
+	if deckId != prevDeckId {
+		if err := verifyDeckOwnership(ctx, deckRepository, uid, deckId); err != nil {
+			return err
+		}
+	}
+
+	if deckCodeId != prevDeckCodeId {
+		return verifyDeckCodeOwnership(ctx, deckCodeRepository, uid, deckCodeId)
+	}
+
+	return nil
+}
+
 func verifyRecordOwnership(
 	ctx context.Context,
 	recordRepository repository.RecordInterface,

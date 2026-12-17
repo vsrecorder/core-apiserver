@@ -268,6 +268,44 @@ func TestRecordUsecase_RejectsOthersDeckReferences(t *testing.T) {
 		require.Nil(t, ret)
 	})
 
+	t.Run("異常系_更新で他人のバージョンへ付け替えるとErrRecordNotFoundで保存しない", func(t *testing.T) {
+		mockRepository := mock_repository.NewMockRecordInterface(gomock.NewController(t))
+		usecase := newUsecase(mockRepository, uid, other)
+
+		id, _ := generateId()
+		existing := entity.NewRecord(id, time.Now().Local(), 1, "", "", "", uid, deckId, "", testRecordEventDate, false, false, entity.RegulationIdStandard, "", "")
+		mockRepository.EXPECT().FindById(context.Background(), id).Return(existing, nil)
+
+		param := NewRecordParam(1, "", "", "", uid, deckId, deckCodeId, testRecordEventDate, false, false, entity.RegulationIdStandard, "", "")
+
+		ret, err := usecase.Update(context.Background(), id, param)
+
+		require.ErrorIs(t, err, apperror.ErrRecordNotFound)
+		require.Nil(t, ret)
+	})
+
+	t.Run("正常系_削除済みのデッキとバージョンを指したままの記録も更新できる", func(t *testing.T) {
+		mockRepository := mock_repository.NewMockRecordInterface(gomock.NewController(t))
+		usecase := NewRecord(
+			testLogger(), mockRepository,
+			stubDeckRepository{notFound: true}, stubDeckCodeRepository{notFound: true},
+			stubOwnedUnofficialEventRepository{}, stubTagRepository{}, stubBadgeEvaluation{}, stubDesignationEvaluation{},
+			&stubTonamelEventFetcher{}, &stubTonamelEventStore{}, stubTransactionManager{}, nil, nil, nil, nil,
+		)
+
+		id, _ := generateId()
+		existing := entity.NewRecord(id, time.Now().Local(), 1, "", "", "", uid, deckId, deckCodeId, testRecordEventDate, false, false, entity.RegulationIdStandard, "", "")
+		mockRepository.EXPECT().FindById(context.Background(), id).Return(existing, nil)
+		mockRepository.EXPECT().Save(context.Background(), gomock.Any()).Return(nil)
+
+		param := NewRecordParam(1, "", "", "", uid, deckId, deckCodeId, testRecordEventDate, false, false, entity.RegulationIdStandard, "", "変えたメモ")
+
+		ret, err := usecase.Update(context.Background(), id, param)
+
+		require.NoError(t, err)
+		require.Equal(t, deckCodeId, ret.DeckCodeId)
+	})
+
 	t.Run("正常系_本人のデッキとデッキコードの参照は保存される", func(t *testing.T) {
 		mockRepository := mock_repository.NewMockRecordInterface(gomock.NewController(t))
 		usecase := newUsecase(mockRepository, uid, uid)
@@ -520,5 +558,66 @@ func TestMatchUsecase_RejectsOthersReferences(t *testing.T) {
 
 		require.ErrorIs(t, err, apperror.ErrRecordNotFound)
 		require.Nil(t, ret)
+	})
+	// 2026-12-17 に本番で、対戦の保存が 404 になり続けていた(画面は今の deck_id / deck_code_id を送り直す)
+	t.Run("正常系_削除済みのデッキとバージョンを指したままの対戦も更新できる", func(t *testing.T) {
+		mockCtrl := gomock.NewController(t)
+		mockRepository := mock_repository.NewMockMatchInterface(mockCtrl)
+		mockRecordRepository := mock_repository.NewMockRecordInterface(mockCtrl)
+		usecase := NewMatch(
+			mockRepository, mockRecordRepository,
+			stubDeckRepository{notFound: true}, stubDeckCodeRepository{notFound: true},
+			stubTagRepository{}, stubBadgeEvaluation{}, stubDesignationEvaluation{}, stubEnvironmentBadgeEvaluation{}, stubTransactionManager{},
+		)
+
+		deckCodeId := "01JMKRNBW5TVN902YAE8GYZ3C1"
+		matchId, _ := generateId()
+		mockRepository.EXPECT().FindById(context.Background(), matchId).Return(&entity.Match{ID: matchId, UserId: uid, RecordId: recordId, DeckId: deckId, DeckCodeId: deckCodeId}, nil)
+		mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(&entity.Record{ID: recordId, UserId: uid}, nil)
+		mockRepository.EXPECT().Update(context.Background(), gomock.Any()).Return(nil)
+
+		param := newParam(deckId)
+		param.DeckCodeId = deckCodeId
+		ret, err := usecase.Update(context.Background(), matchId, param)
+
+		require.NoError(t, err)
+		require.Equal(t, deckId, ret.DeckId)
+		require.Equal(t, deckCodeId, ret.DeckCodeId)
+	})
+
+	t.Run("異常系_更新で他人のデッキやバージョンへ付け替えるとErrRecordNotFoundで保存しない", func(t *testing.T) {
+		for _, tt := range []struct {
+			name       string
+			deckOwner  string
+			codeOwner  string
+			deckCodeId string
+		}{
+			{"デッキ", other, uid, ""},
+			{"バージョン", uid, other, "01JMKRNBW5TVN902YAE8GYZ3C2"},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				mockCtrl := gomock.NewController(t)
+				mockRepository := mock_repository.NewMockMatchInterface(mockCtrl)
+				mockRecordRepository := mock_repository.NewMockRecordInterface(mockCtrl)
+				usecase := NewMatch(
+					mockRepository, mockRecordRepository,
+					stubDeckRepository{owner: tt.deckOwner}, stubDeckCodeRepository{owner: tt.codeOwner},
+					stubTagRepository{}, stubBadgeEvaluation{}, stubDesignationEvaluation{}, stubEnvironmentBadgeEvaluation{}, stubTransactionManager{},
+				)
+
+				matchId, _ := generateId()
+				// 更新前はデッキもバージョンも付いていない
+				mockRepository.EXPECT().FindById(context.Background(), matchId).Return(&entity.Match{ID: matchId, UserId: uid, RecordId: recordId}, nil)
+				mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(&entity.Record{ID: recordId, UserId: uid}, nil)
+				// Update は EXPECT しない(所有者検証で弾かれ、呼ばれない)
+
+				param := newParam(deckId)
+				param.DeckCodeId = tt.deckCodeId
+				ret, err := usecase.Update(context.Background(), matchId, param)
+
+				require.ErrorIs(t, err, apperror.ErrRecordNotFound)
+				require.Nil(t, ret)
+			})
+		}
 	})
 }

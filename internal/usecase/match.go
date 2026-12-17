@@ -633,6 +633,15 @@ func (u *Match) Update(
 		return nil, err
 	}
 
+	// 別の記録へ付け替えると、元の記録から対戦結果が外れ(最後の1件なら連続記録に数えられなく
+	// なる)、付け替え先の記録には対戦結果が付く。どちらも連続記録を作り直せば反映される。
+	// 更新はもう保存済みなので、作り直しの失敗は更新の失敗にしない。
+	if ret.RecordId != match.RecordId {
+		if err := u.badgeEvaluation.EvaluateOnMatchDeleted(ctx, param.UserId); err != nil {
+			logError(ctx, err)
+		}
+	}
+
 	return match, nil
 }
 
@@ -652,6 +661,12 @@ func (u *Match) Delete(
 	if err := u.repository.Delete(ctx, id); err != nil {
 		logError(ctx, err)
 		return err
+	}
+
+	// 記録の最後の対戦結果を消すと、その記録の週は連続記録に数えられなくなる。
+	// 削除はもう済んでいるので、作り直しの失敗は削除の失敗にしない。
+	if err := u.badgeEvaluation.EvaluateOnMatchDeleted(ctx, match.UserId); err != nil {
+		logError(ctx, err)
 	}
 
 	if tierErr == nil {

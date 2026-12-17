@@ -101,7 +101,7 @@ func TestBadgeEvaluation_RecomputeStreak(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		u, _, _, userStreakRepo, badgeStatsRepo, _, _ := newBadgeEvaluationTestUsecase(mockCtrl)
 
-		badgeStatsRepo.EXPECT().FindRecordDatesByUserId(gomock.Any(), "user-1", time.Time{}, time.Time{}).Return(dates, nil)
+		badgeStatsRepo.EXPECT().FindMatchedRecordDatesByUserId(gomock.Any(), "user-1").Return(dates, nil)
 
 		var saved *entity.UserStreak
 		userStreakRepo.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
@@ -217,18 +217,26 @@ func TestBadgeEvaluation_RecomputeStreak(t *testing.T) {
 	})
 }
 
-// expectStreakRecompute は、記録の作成時に走る「現存する記録からのストリーク作り直し」の
-// 書き込み・問い合わせを受け流す。作り直し自体は TestBadgeEvaluation_RecomputeStreak が
-// 確かめるので、ここではバッジ付与と通知作成の検証の邪魔にならないよう素通りさせる。
-func expectStreakRecompute(
+// expectNoStreakRecompute は、記録の作成では連続記録(user_streaks)を作り直さないことを
+// 確かめる。作ったばかりの記録には対戦結果が無く、連続記録に数えられないため
+// (対戦結果の作成時に作り直す)。gomock は期待の無い呼び出しで失敗するので、Times(0) で
+// 呼ばれないことを明示する。
+func expectNoStreakRecompute(
 	userStreakRepo *mock_repository.MockUserStreakInterface,
 	badgeStatsRepo *mock_repository.MockBadgeStatsInterface,
 ) {
-	// 全期間(fromDate/toDateがゼロ値)の取得は作り直し用。シーズン範囲の取得は
-	// バッジ判定用で各テストが自前の期待を持つため、ここでは引数で棲み分ける。
-	badgeStatsRepo.EXPECT().FindRecordDatesByUserId(
-		gomock.Any(), gomock.Any(), time.Time{}, time.Time{},
-	).Return(nil, nil).AnyTimes()
+	badgeStatsRepo.EXPECT().FindMatchedRecordDatesByUserId(gomock.Any(), gomock.Any()).Times(0)
+	userStreakRepo.EXPECT().Save(gomock.Any(), gomock.Any()).Times(0)
+}
+
+// expectStreakRecomputeOnMatch は、対戦結果の作成時に走る連続記録の作り直しを受け流す。
+// 作り直し自体は TestBadgeEvaluation_RecomputeStreak が確かめるので、ここではバッジ付与の
+// 検証の邪魔にならないよう素通りさせる。
+func expectStreakRecomputeOnMatch(
+	userStreakRepo *mock_repository.MockUserStreakInterface,
+	badgeStatsRepo *mock_repository.MockBadgeStatsInterface,
+) {
+	badgeStatsRepo.EXPECT().FindMatchedRecordDatesByUserId(gomock.Any(), gomock.Any()).Return(nil, nil).AnyTimes()
 	userStreakRepo.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 }
 
@@ -236,7 +244,7 @@ func TestBadgeEvaluation_EvaluateOnRecordCreated(t *testing.T) {
 	t.Run("正常系_閾値に到達したバッジのみ新規付与する", func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		u, badgeDefinitionRepo, userBadgeRepo, userStreakRepo, badgeStatsRepo, notificationRepo, championshipSeriesRepo := newBadgeEvaluationTestUsecase(mockCtrl)
-		expectStreakRecompute(userStreakRepo, badgeStatsRepo)
+		expectNoStreakRecompute(userStreakRepo, badgeStatsRepo)
 
 		now := time.Now()
 		definitions := []*entity.BadgeDefinition{
@@ -280,7 +288,7 @@ func TestBadgeEvaluation_EvaluateOnRecordCreated(t *testing.T) {
 	t.Run("正常系_既に獲得済みのバッジは再付与しない", func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		u, badgeDefinitionRepo, userBadgeRepo, userStreakRepo, badgeStatsRepo, _, championshipSeriesRepo := newBadgeEvaluationTestUsecase(mockCtrl)
-		expectStreakRecompute(userStreakRepo, badgeStatsRepo)
+		expectNoStreakRecompute(userStreakRepo, badgeStatsRepo)
 
 		now := time.Now()
 		definitions := []*entity.BadgeDefinition{
@@ -309,7 +317,7 @@ func TestBadgeEvaluation_EvaluateOnRecordCreated(t *testing.T) {
 	t.Run("正常系_backfill等で過去日のrecordを再生した場合でも、achieved_atはcreated_at(記録した日時)になりevent_dateにならない", func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		u, badgeDefinitionRepo, userBadgeRepo, userStreakRepo, badgeStatsRepo, notificationRepo, championshipSeriesRepo := newBadgeEvaluationTestUsecase(mockCtrl)
-		expectStreakRecompute(userStreakRepo, badgeStatsRepo)
+		expectNoStreakRecompute(userStreakRepo, badgeStatsRepo)
 
 		now := time.Now()
 		pastEventDate := time.Date(2020, 1, 15, 0, 0, 0, 0, time.Local)
@@ -341,7 +349,7 @@ func TestBadgeEvaluation_EvaluateOnRecordCreated(t *testing.T) {
 	t.Run("正常系_マイルストーン系(record_count)は今回の記録でシーズン内の閾値をまたいだ場合のみ通知する", func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		u, badgeDefinitionRepo, userBadgeRepo, userStreakRepo, badgeStatsRepo, notificationRepo, championshipSeriesRepo := newBadgeEvaluationTestUsecase(mockCtrl)
-		expectStreakRecompute(userStreakRepo, badgeStatsRepo)
+		expectNoStreakRecompute(userStreakRepo, badgeStatsRepo)
 
 		now := time.Now()
 		definitions := []*entity.BadgeDefinition{
@@ -386,7 +394,7 @@ func TestBadgeEvaluation_EvaluateOnRecordCreated(t *testing.T) {
 	t.Run("正常系_マイルストーン系(record_count)は閾値をまたいでいなければ通知しない", func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		u, badgeDefinitionRepo, userBadgeRepo, userStreakRepo, badgeStatsRepo, _, championshipSeriesRepo := newBadgeEvaluationTestUsecase(mockCtrl)
-		expectStreakRecompute(userStreakRepo, badgeStatsRepo)
+		expectNoStreakRecompute(userStreakRepo, badgeStatsRepo)
 
 		now := time.Now()
 		definitions := []*entity.BadgeDefinition{
@@ -414,7 +422,7 @@ func TestBadgeEvaluation_EvaluateOnRecordCreated(t *testing.T) {
 	t.Run("正常系_onboarding系とマイルストーン系が同時に達成した場合、onboarding系の通知が先(=通知一覧では下)になる", func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		u, badgeDefinitionRepo, userBadgeRepo, userStreakRepo, badgeStatsRepo, notificationRepo, championshipSeriesRepo := newBadgeEvaluationTestUsecase(mockCtrl)
-		expectStreakRecompute(userStreakRepo, badgeStatsRepo)
+		expectNoStreakRecompute(userStreakRepo, badgeStatsRepo)
 
 		// 2026-06-15は月曜日(TestMondayOfで確認済みの2026-06-29から7日単位で遡って算出)
 		thisWeekRecord := time.Date(2026, 6, 15, 10, 0, 0, 0, time.Local)
@@ -475,7 +483,7 @@ func TestBadgeEvaluation_EvaluateOnRecordCreated(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			mockCtrl := gomock.NewController(t)
 			u, badgeDefinitionRepo, userBadgeRepo, userStreakRepo, badgeStatsRepo, notificationRepo, championshipSeriesRepo := newBadgeEvaluationTestUsecase(mockCtrl)
-			expectStreakRecompute(userStreakRepo, badgeStatsRepo)
+			expectNoStreakRecompute(userStreakRepo, badgeStatsRepo)
 
 			recordedAt := time.Date(2026, 6, 15, 10, 0, 0, 0, time.Local)
 			definitions := []*entity.BadgeDefinition{
@@ -509,7 +517,8 @@ func TestBadgeEvaluation_EvaluateOnRecordCreated(t *testing.T) {
 func TestBadgeEvaluation_EvaluateOnMatchCreated(t *testing.T) {
 	t.Run("正常系_勝敗によらず初対戦バッジが付与される", func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
-		u, badgeDefinitionRepo, userBadgeRepo, _, badgeStatsRepo, notificationRepo, championshipSeriesRepo := newBadgeEvaluationTestUsecase(mockCtrl)
+		u, badgeDefinitionRepo, userBadgeRepo, userStreakRepo, badgeStatsRepo, notificationRepo, championshipSeriesRepo := newBadgeEvaluationTestUsecase(mockCtrl)
+		expectStreakRecomputeOnMatch(userStreakRepo, badgeStatsRepo)
 
 		now := time.Now()
 		definitions := []*entity.BadgeDefinition{
@@ -535,7 +544,8 @@ func TestBadgeEvaluation_EvaluateOnMatchCreated(t *testing.T) {
 
 	t.Run("正常系_既に獲得済みなら再付与しない", func(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
-		u, badgeDefinitionRepo, userBadgeRepo, _, badgeStatsRepo, _, championshipSeriesRepo := newBadgeEvaluationTestUsecase(mockCtrl)
+		u, badgeDefinitionRepo, userBadgeRepo, userStreakRepo, badgeStatsRepo, _, championshipSeriesRepo := newBadgeEvaluationTestUsecase(mockCtrl)
+		expectStreakRecomputeOnMatch(userStreakRepo, badgeStatsRepo)
 
 		now := time.Now()
 		definitions := []*entity.BadgeDefinition{
@@ -558,6 +568,97 @@ func TestBadgeEvaluation_EvaluateOnMatchCreated(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Empty(t, awarded)
+	})
+
+	t.Run("正常系_対戦結果の付いた記録から連続記録を作り直す", func(t *testing.T) {
+		mockCtrl := gomock.NewController(t)
+		u, badgeDefinitionRepo, userBadgeRepo, userStreakRepo, badgeStatsRepo, _, championshipSeriesRepo := newBadgeEvaluationTestUsecase(mockCtrl)
+
+		// 対戦結果の付いた記録が2週続いている想定(対戦結果の無い記録は取得の時点で除かれる)
+		dates := []time.Time{
+			time.Date(2026, 6, 1, 0, 0, 0, 0, time.Local),
+			time.Date(2026, 6, 8, 0, 0, 0, 0, time.Local),
+		}
+		badgeStatsRepo.EXPECT().FindMatchedRecordDatesByUserId(gomock.Any(), "user-1").Return(dates, nil)
+
+		var saved *entity.UserStreak
+		userStreakRepo.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(ctx context.Context, streak *entity.UserStreak) error {
+				saved = streak
+				return nil
+			},
+		)
+
+		now := time.Now()
+		badgeDefinitionRepo.EXPECT().FindAll(gomock.Any()).Return(nil, nil)
+		userBadgeRepo.EXPECT().FindByUserId(gomock.Any(), "user-1").Return(nil, nil)
+		badgeStatsRepo.EXPECT().CountMatchesByUserId(gomock.Any(), "user-1", gomock.Any(), gomock.Any()).Return(1, nil)
+		championshipSeriesRepo.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(nil, apperror.ErrRecordNotFound).AnyTimes()
+
+		match := entity.NewMatch("match-1", now, "record-1", "", "", "user-1", "", false, false, false, false, false, false, true, false, false, "", "", nil, nil)
+
+		_, err := u.EvaluateOnMatchCreated(context.Background(), "user-1", match)
+
+		require.NoError(t, err)
+		require.NotNil(t, saved)
+		require.Equal(t, "user-1", saved.UserId)
+		require.Equal(t, 2, saved.CurrentWeeks)
+		require.Equal(t, mondayOf(dates[1]), saved.LastRecordedWeek)
+	})
+
+	t.Run("正常系_連続記録の作り直しに失敗してもバッジは判定する", func(t *testing.T) {
+		mockCtrl := gomock.NewController(t)
+		u, badgeDefinitionRepo, userBadgeRepo, _, badgeStatsRepo, notificationRepo, championshipSeriesRepo := newBadgeEvaluationTestUsecase(mockCtrl)
+
+		badgeStatsRepo.EXPECT().FindMatchedRecordDatesByUserId(gomock.Any(), "user-1").Return(nil, errors.New("db down"))
+
+		now := time.Now()
+		definitions := []*entity.BadgeDefinition{
+			entity.NewBadgeDefinition("def-first-match", "first_match", "onboarding", "初対戦", "", "", BadgeCriteriaTypeMatchCount, 1, time.Time{}, time.Time{}, now, now),
+		}
+		badgeDefinitionRepo.EXPECT().FindAll(gomock.Any()).Return(definitions, nil)
+		userBadgeRepo.EXPECT().FindByUserId(gomock.Any(), "user-1").Return(nil, nil)
+		badgeStatsRepo.EXPECT().CountMatchesByUserId(gomock.Any(), "user-1", gomock.Any(), gomock.Any()).Return(1, nil)
+		userBadgeRepo.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(1)
+		notificationRepo.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(1)
+		championshipSeriesRepo.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(nil, apperror.ErrRecordNotFound)
+
+		match := entity.NewMatch("match-1", now, "record-1", "", "", "user-1", "", false, false, false, false, false, false, true, false, false, "", "", nil, nil)
+
+		awarded, err := u.EvaluateOnMatchCreated(context.Background(), "user-1", match)
+
+		require.NoError(t, err)
+		require.Len(t, awarded, 1)
+	})
+}
+
+func TestBadgeEvaluation_EvaluateOnMatchDeleted(t *testing.T) {
+	t.Run("正常系_残っている対戦結果の付いた記録から連続記録を作り直す", func(t *testing.T) {
+		mockCtrl := gomock.NewController(t)
+		u, _, _, userStreakRepo, badgeStatsRepo, _, _ := newBadgeEvaluationTestUsecase(mockCtrl)
+
+		// 最後の対戦結果を消した記録の週が抜け、1週だけ残った想定
+		remaining := []time.Time{time.Date(2026, 6, 1, 0, 0, 0, 0, time.Local)}
+		badgeStatsRepo.EXPECT().FindMatchedRecordDatesByUserId(gomock.Any(), "user-1").Return(remaining, nil)
+
+		userStreakRepo.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(ctx context.Context, streak *entity.UserStreak) error {
+				require.Equal(t, 1, streak.CurrentWeeks)
+				require.Equal(t, mondayOf(remaining[0]), streak.LastRecordedWeek)
+				return nil
+			},
+		)
+
+		require.NoError(t, u.EvaluateOnMatchDeleted(context.Background(), "user-1"))
+	})
+
+	t.Run("異常系_取得に失敗したら保存せずエラーを返す", func(t *testing.T) {
+		mockCtrl := gomock.NewController(t)
+		u, _, _, _, badgeStatsRepo, _, _ := newBadgeEvaluationTestUsecase(mockCtrl)
+
+		badgeStatsRepo.EXPECT().FindMatchedRecordDatesByUserId(gomock.Any(), "user-1").Return(nil, errors.New("db down"))
+
+		require.Error(t, u.EvaluateOnMatchDeleted(context.Background(), "user-1"))
 	})
 }
 
@@ -687,7 +788,7 @@ func TestBadgeEvaluation_EvaluateOnRecordDeleted(t *testing.T) {
 			time.Date(2026, 6, 1, 0, 0, 0, 0, time.Local),
 			time.Date(2026, 6, 8, 0, 0, 0, 0, time.Local),
 		}
-		badgeStatsRepo.EXPECT().FindRecordDatesByUserId(gomock.Any(), "user-1", time.Time{}, time.Time{}).Return(remaining, nil)
+		badgeStatsRepo.EXPECT().FindMatchedRecordDatesByUserId(gomock.Any(), "user-1").Return(remaining, nil)
 
 		userStreakRepo.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
 			func(ctx context.Context, streak *entity.UserStreak) error {
@@ -708,7 +809,7 @@ func TestBadgeEvaluation_EvaluateOnRecordDeleted(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		u, _, _, userStreakRepo, badgeStatsRepo, _, _ := newBadgeEvaluationTestUsecase(mockCtrl)
 
-		badgeStatsRepo.EXPECT().FindRecordDatesByUserId(gomock.Any(), "user-1", time.Time{}, time.Time{}).Return(nil, nil)
+		badgeStatsRepo.EXPECT().FindMatchedRecordDatesByUserId(gomock.Any(), "user-1").Return(nil, nil)
 
 		userStreakRepo.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
 			func(ctx context.Context, streak *entity.UserStreak) error {
@@ -733,12 +834,12 @@ func TestBadgeEvaluation_EvaluateOnRecordUpdated(t *testing.T) {
 		u, _, _, userStreakRepo, badgeStatsRepo, _, _ := newBadgeEvaluationTestUsecase(mockCtrl)
 
 		// 3週連続だった記録の対戦日を前にずらし、週が空いて1週連続に戻った想定。
-		// 加算のみの updateStreak では追えない「減る」変化を再計算で反映する。
+		// 「減る」変化もゼロからの作り直しで反映する。
 		remaining := []time.Time{
 			time.Date(2026, 4, 6, 0, 0, 0, 0, time.Local),
 			time.Date(2026, 6, 15, 0, 0, 0, 0, time.Local),
 		}
-		badgeStatsRepo.EXPECT().FindRecordDatesByUserId(gomock.Any(), "user-1", time.Time{}, time.Time{}).Return(remaining, nil)
+		badgeStatsRepo.EXPECT().FindMatchedRecordDatesByUserId(gomock.Any(), "user-1").Return(remaining, nil)
 
 		userStreakRepo.EXPECT().Save(gomock.Any(), gomock.Any()).DoAndReturn(
 			func(ctx context.Context, streak *entity.UserStreak) error {

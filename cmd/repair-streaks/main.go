@@ -1,9 +1,10 @@
 // repair-streaks は、何らかの理由で user_streaks が現存の records と食い違ってしまった
 // 場合に、全対象ユーザーの週次ストリーク状態を records から作り直すための復旧バッチ。
 //
-// 本ツールは EvaluateOnRecordDeleted と同じ「現存する records の日付からゼロから
-// 再計算し、行ごと上書きする」ロジック(usecase.ComputeStreakState)を、削除以外の
-// トリガーからも使えるようにしたものである。
+// 本ツールは EvaluateOnRecordDeleted と同じ「対戦結果が付いている現存の records の日付から
+// ゼロから再計算し、行ごと上書きする」ロジック(usecase.ComputeStreakState)を、削除以外の
+// トリガーからも使えるようにしたものである。数え方を変えたとき(対戦結果の無い記録を数えない
+// ようにした 2026-12-18 など)に、既存の user_streaks を新しい数え方へ揃えるのにも使う。
 //
 // 使い方:
 //
@@ -165,7 +166,7 @@ func repairUser(
 		before = nil
 	}
 
-	dates, err := badgeStatsRepo.FindRecordDatesByUserId(ctx, userId, time.Time{}, time.Time{})
+	dates, err := badgeStatsRepo.FindMatchedRecordDatesByUserId(ctx, userId)
 	if err != nil {
 		return false, err
 	}

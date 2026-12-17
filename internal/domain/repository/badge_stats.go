@@ -45,13 +45,22 @@ type BadgeStatsInterface interface {
 	) (int, error)
 
 	// FindRecordDatesByUserId は指定期間内の記録の日付(event_dateが無ければcreated_at)を
-	// 重複を許して返す。週次ストリーク(user_streaks)の期間内集計のため、週への丸め込みや連続数の
-	// 計算は呼び出し側(usecase層)で行う。
+	// 重複を許して返す。シーズン内の記録数マイルストーンの達成日を求めるために使い、対戦結果の
+	// 有無は問わない(CountRecordsByUserId と数え方を揃える)。連続記録には
+	// FindMatchedRecordDatesByUserId を使う。
 	FindRecordDatesByUserId(
 		ctx context.Context,
 		userId string,
 		fromDate time.Time,
 		toDate time.Time,
+	) ([]time.Time, error)
+
+	// FindMatchedRecordDatesByUserId は、対戦結果が1件以上残っている記録の日付(event_dateが
+	// 無ければcreated_at)を全期間分、重複を許して返す。連続記録(user_streaks)の作り直しに使う。
+	// 対戦結果の無い記録(先に作っておいた大会の記録など)は数えない。
+	FindMatchedRecordDatesByUserId(
+		ctx context.Context,
+		userId string,
 	) ([]time.Time, error)
 
 	// FindDeckDatesByUserId は指定期間内のデッキ登録日時(created_at)を昇順で返す。

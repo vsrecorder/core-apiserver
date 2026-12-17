@@ -69,6 +69,10 @@ func (s orderTrackingBadgeEvaluation) EvaluateOnRecordUpdated(ctx context.Contex
 	return nil
 }
 
+func (s orderTrackingBadgeEvaluation) EvaluateOnMatchDeleted(ctx context.Context, userId string) error {
+	return nil
+}
+
 // errMatchBadgeEvaluation は対戦結果作成時のバッジ評価が失敗するスタブ。
 type errMatchBadgeEvaluation struct {
 	stubBadgeEvaluation

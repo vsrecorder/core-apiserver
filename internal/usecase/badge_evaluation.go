@@ -58,8 +58,9 @@ const StreakMaxFreezeCount = 3
 const streakFreezeRegenWeeks = 2
 
 type BadgeEvaluationInterface interface {
-	// EvaluateOnRecordCreated は記録作成時にストリーク状態(user_streaks、StreakPanel用)を
-	// 更新し、オンボーディング系バッジを判定する。マイルストーン系バッジはシーズンごとに
+	// EvaluateOnRecordCreated は記録作成時にオンボーディング系バッジを判定する。
+	// ストリーク状態(user_streaks)は対戦結果が付いた記録だけで数えるため、ここでは更新せず
+	// EvaluateOnMatchCreated で更新する。マイルストーン系バッジはシーズンごとに
 	// 再獲得可能なため、書き込み時ではなく一覧取得時(usecase/badge.go)に
 	// 都度ライブ集計で判定する。
 	EvaluateOnRecordCreated(
@@ -68,7 +69,8 @@ type BadgeEvaluationInterface interface {
 		record *entity.Record,
 	) ([]*entity.UserBadge, error)
 
-	// EvaluateOnMatchCreated は対戦結果の作成時、対戦系バッジを判定する。
+	// EvaluateOnMatchCreated は対戦結果の作成時、ストリーク状態(user_streaks)を作り直し、
+	// 対戦系バッジを判定する。記録に初めて対戦結果が付くと、その記録の週が連続記録に数えられる。
 	EvaluateOnMatchCreated(
 		ctx context.Context,
 		userId string,
@@ -100,8 +102,7 @@ type BadgeEvaluationInterface interface {
 	) ([]*entity.UserBadge, error)
 
 	// EvaluateOnRecordDeleted は記録削除時、残っている記録の日付から
-	// ストリーク状態(user_streaks)を全期間分作り直す。updateStreak は加算のみの
-	// 差分更新のため、削除時にそのまま流用すると連続週数が減らずに残ってしまう。
+	// ストリーク状態(user_streaks)を全期間分作り直す。
 	EvaluateOnRecordDeleted(
 		ctx context.Context,
 		userId string,
@@ -109,9 +110,16 @@ type BadgeEvaluationInterface interface {
 
 	// EvaluateOnRecordUpdated は記録の対戦日(event_date)が変更されたとき、
 	// EvaluateOnRecordDeleted と同じく現存する記録からストリーク状態を作り直す。
-	// 日付の変更は連続週数を増やしも減らしもする(週が埋まる/空く)ため、加算のみの
-	// updateStreak ではなくゼロからの再計算を使う。
+	// 日付の変更は連続週数を増やしも減らしもする(週が埋まる/空く)ため、ゼロから作り直す。
 	EvaluateOnRecordUpdated(
+		ctx context.Context,
+		userId string,
+	) error
+
+	// EvaluateOnMatchDeleted は対戦結果が記録から外れたとき(削除・別の記録への付け替え)、
+	// ストリーク状態(user_streaks)を作り直す。記録の最後の対戦結果が外れると、その記録の週は
+	// 連続記録に数えられなくなる。
+	EvaluateOnMatchDeleted(
 		ctx context.Context,
 		userId string,
 	) error
@@ -602,16 +610,8 @@ func (u *BadgeEvaluation) EvaluateOnRecordCreated(
 	userId string,
 	record *entity.Record,
 ) ([]*entity.UserBadge, error) {
-	// user_streaks(StreakPanel用の全期間ストリーク)はここで更新する。
-	//
-	// 差分更新(直前の状態に1週分を足す)ではなく、削除・更新時と同じく現存する記録から
-	// 作り直す。過去の日付をあとから入力すると、既に記録済みの週より前の空き週が埋まって
-	// 連続週数が伸びるが、これは差分では追えないため(records は Save 済みなので、この
-	// 記録自身も再計算に含まれる)。
-	if err := u.recomputeStreak(ctx, userId); err != nil {
-		logError(ctx, err)
-		return nil, err
-	}
+	// user_streaks(StreakPanel用の全期間ストリーク)はここでは更新しない。作ったばかりの
+	// 記録には対戦結果が無く、連続記録に数えられないため(EvaluateOnMatchCreated で更新する)。
 
 	definitions, err := u.badgeDefinitionRepo.FindAll(ctx)
 	if err != nil {
@@ -665,14 +665,25 @@ func (u *BadgeEvaluation) EvaluateOnRecordUpdated(
 	return u.recomputeStreak(ctx, userId)
 }
 
-// recomputeStreak は現存する記録の日付から user_streaks を作り直す。記録の作成・削除・
-// 更新のいずれもこの1本を通し、状態の求め方をここに集約する(差分更新を併用すると、
-// 過去日付の後入力のように差分では追えない変化で食い違うため)。
+func (u *BadgeEvaluation) EvaluateOnMatchDeleted(
+	ctx context.Context,
+	userId string,
+) error {
+	return u.recomputeStreak(ctx, userId)
+}
+
+// recomputeStreak は、対戦結果が付いている現存の記録の日付から user_streaks を作り直す。
+// 対戦結果の作成・削除、記録の削除・対戦日の変更のいずれもこの1本を通し、状態の求め方を
+// ここに集約する(差分更新を併用すると、過去日付の後入力のように差分では追えない変化で
+// 食い違うため)。
+//
+// 対戦結果の無い記録を数えないのは、記録だけを先に作っておくと(未来の大会の記録など)、
+// 対戦していない週まで連続記録が伸びてしまうため。
 func (u *BadgeEvaluation) recomputeStreak(
 	ctx context.Context,
 	userId string,
 ) error {
-	dates, err := u.badgeStatsRepo.FindRecordDatesByUserId(ctx, userId, time.Time{}, time.Time{})
+	dates, err := u.badgeStatsRepo.FindMatchedRecordDatesByUserId(ctx, userId)
 	if err != nil {
 		logError(ctx, err)
 		return err
@@ -694,6 +705,12 @@ func (u *BadgeEvaluation) EvaluateOnMatchCreated(
 	userId string,
 	match *entity.Match,
 ) ([]*entity.UserBadge, error) {
+	// 対戦結果が付いた記録の週を連続記録に数える(recomputeStreak を参照)。失敗してもバッジの
+	// 判定は続ける(連続記録は次の対戦結果の作成・記録の更新で作り直される)。
+	if err := u.recomputeStreak(ctx, userId); err != nil {
+		logError(ctx, err)
+	}
+
 	definitions, err := u.badgeDefinitionRepo.FindAll(ctx)
 	if err != nil {
 		logError(ctx, err)

@@ -729,8 +729,7 @@ func (u *Record) Update(
 	}
 
 	// 対戦日を動かすと週次ストリークの連続週数が変わりうる(週が埋まって伸びることも、
-	// 空いて途切れることもある)。Createで使う updateStreak は加算のみの差分更新で
-	// 減少を追えないため、削除時と同じく現存する記録からゼロで作り直す。
+	// 空いて途切れることもある)ため、削除時と同じく現存する記録からゼロで作り直す。
 	// 対戦日が変わらない更新(メモやデッキの編集)では集計結果も変わらないため呼ばない。
 	// 削除時と同じ理由で、再計算の失敗は更新自体の失敗にしない(更新はもう保存済み)。
 	if !isSameEventDate(ret.EventDate, record.EventDate) {
@@ -767,7 +766,7 @@ func (u *Record) Delete(
 
 	// ストリークの再計算に失敗しても、記録の削除自体は完了しているので成功として返す。
 	// ここでエラーにすると、消えているのに「削除に失敗」と見えてしまう。ズレは次の
-	// 記録の作成・削除・更新での再計算か、repair-streaks で解消できる。
+	// 対戦結果の作成・削除や記録の削除・更新での再計算か、repair-streaks で解消できる。
 	if err := u.badgeEvaluation.EvaluateOnRecordDeleted(ctx, record.UserId); err != nil {
 		logError(ctx, err)
 	}

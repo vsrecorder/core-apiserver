@@ -521,8 +521,6 @@ func main() {
 		usecase.NewMatch(
 			infrastructure.NewMatch(db),
 			infrastructure.NewRecord(db, logger),
-			infrastructure.NewDeck(db),
-			infrastructure.NewDeckCode(db),
 			infrastructure.NewTag(db),
 			badgeEvaluation,
 			designationEvaluation,

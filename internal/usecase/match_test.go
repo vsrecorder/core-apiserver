@@ -137,8 +137,6 @@ func TestMatchUsecase_Create_NotificationCreationOrder(t *testing.T) {
 	usecase := NewMatch(
 		mockRepository,
 		mockRecordRepository,
-		stubDeckRepository{owner: matchTestUserId},
-		stubDeckCodeRepository{owner: matchTestUserId},
 		stubTagRepository{},
 		orderTrackingBadgeEvaluation{calls: &calls},
 		orderTrackingDesignationEvaluation{calls: &calls},
@@ -183,8 +181,6 @@ func TestMatchUsecase_Create_PassesOfficialEventIdToEnvironmentBadge(t *testing.
 	usecase := NewMatch(
 		mockRepository,
 		mockRecordRepository,
-		stubDeckRepository{owner: matchTestUserId},
-		stubDeckCodeRepository{owner: matchTestUserId},
 		stubTagRepository{},
 		stubBadgeEvaluation{},
 		stubDesignationEvaluation{},
@@ -223,7 +219,7 @@ func TestMatchUsecase(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	mockRepository := mock_repository.NewMockMatchInterface(mockCtrl)
 	mockRecordRepository := mock_repository.NewMockRecordInterface(mockCtrl)
-	usecase := NewMatch(mockRepository, mockRecordRepository, stubDeckRepository{owner: matchTestUserId}, stubDeckCodeRepository{owner: matchTestUserId}, stubTagRepository{}, stubBadgeEvaluation{}, stubDesignationEvaluation{}, stubEnvironmentBadgeEvaluation{}, stubTransactionManager{})
+	usecase := NewMatch(mockRepository, mockRecordRepository, stubTagRepository{}, stubBadgeEvaluation{}, stubDesignationEvaluation{}, stubEnvironmentBadgeEvaluation{}, stubTransactionManager{})
 
 	for scenario, fn := range map[string]func(
 		t *testing.T,
@@ -377,8 +373,6 @@ func TestMatchUsecase_Create_SucceedsEvenIfBadgeEvaluationFails(t *testing.T) {
 	usecase := NewMatch(
 		mockRepository,
 		mockRecordRepository,
-		stubDeckRepository{owner: matchTestUserId},
-		stubDeckCodeRepository{owner: matchTestUserId},
 		stubTagRepository{},
 		errMatchBadgeEvaluation{},
 		stubDesignationEvaluation{},
@@ -469,7 +463,8 @@ func test_MatchUsecase_Create(t *testing.T, mockRepository *mock_repository.Mock
 		mockRepository.EXPECT().LockAndCountByRecordId(context.Background(), gomock.Any()).Return(0, nil)
 
 		mockRepository.EXPECT().Create(context.Background(), gomock.Any()).Return(nil)
-		mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(&entity.Record{ID: recordId, UserId: userId}, nil)
+		// 対戦のデッキは記録から取る
+		mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(&entity.Record{ID: recordId, UserId: userId, DeckId: deckId}, nil)
 
 		ret, err := usecase.Create(context.Background(), matchParam)
 
@@ -584,7 +579,8 @@ func test_MatchUsecase_Create(t *testing.T, mockRepository *mock_repository.Mock
 		mockRepository.EXPECT().LockAndCountByRecordId(context.Background(), gomock.Any()).Return(0, nil)
 
 		mockRepository.EXPECT().Create(context.Background(), gomock.Any()).Return(nil)
-		mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(&entity.Record{ID: recordId, UserId: userId}, nil)
+		// 対戦のデッキは記録から取る
+		mockRecordRepository.EXPECT().FindById(context.Background(), recordId).Return(&entity.Record{ID: recordId, UserId: userId, DeckId: deckId}, nil)
 
 		ret, err := usecase.Create(context.Background(), matchParam)
 

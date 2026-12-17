@@ -164,10 +164,7 @@ const MaxMatchesPerRecord = 100
 type Match struct {
 	repository       repository.MatchInterface
 	recordRepository repository.RecordInterface
-	// deckRepository / deckCodeRepository は、対戦結果に紐づける deck_id / deck_code_id が
-	// 本人のものかを保存前に確かめるために使う(ownership.go)。
-	deckRepository        repository.DeckInterface
-	deckCodeRepository    repository.DeckCodeInterface
+	// 対戦のデッキとバージョンは親の記録から取るので、デッキのリポジトリは持たない(useRecordDeck)
 	tag                   repository.TagInterface
 	badgeEvaluation       BadgeEvaluationInterface
 	designationEvaluation DesignationEvaluationInterface
@@ -180,24 +177,28 @@ type Match struct {
 func NewMatch(
 	repository repository.MatchInterface,
 	recordRepository repository.RecordInterface,
-	deckRepository repository.DeckInterface,
-	deckCodeRepository repository.DeckCodeInterface,
 	tag repository.TagInterface,
 	badgeEvaluation BadgeEvaluationInterface,
 	designationEvaluation DesignationEvaluationInterface,
 	environmentBadgeEval EnvironmentBadgeEvaluationInterface,
 	transactionManager repository.TransactionManager,
 ) MatchInterface {
-	return &Match{repository, recordRepository, deckRepository, deckCodeRepository, tag, badgeEvaluation, designationEvaluation, environmentBadgeEval, transactionManager}
+	return &Match{repository, recordRepository, tag, badgeEvaluation, designationEvaluation, environmentBadgeEval, transactionManager}
 }
 
-// verifyDeckReferences は対戦結果に紐づける deck_id / deck_code_id が本人のものかを確かめる。
-func (u *Match) verifyDeckReferences(ctx context.Context, param *MatchParam) error {
-	if err := verifyDeckOwnership(ctx, u.deckRepository, param.UserId, param.DeckId); err != nil {
-		return err
-	}
-
-	return verifyDeckCodeOwnership(ctx, u.deckCodeRepository, param.UserId, param.DeckCodeId)
+/*
+ * useRecordDeck は、対戦のデッキとバージョンを、親の記録のものに置き換える。
+ *
+ * 対戦はデッキを自分の列にも持つが、画面に対戦ごとにデッキを選ぶ欄は無く、作るときに記録の値を
+ * 写すだけだった(webapp の CreateMatchModal)。クライアントが送った値を使うと、記録とずれたままの
+ * 値(編集の画面は今の対戦の値を送り直す)や、削除済みのバージョンが残り続ける(2026-12-17 に本番で
+ * 1,907 件がずれ、44 件は削除済みを指して編集の保存が 404 になっていた)。
+ * 記録の値は記録の保存のときに持ち主を確かめてあるので、ここで確かめ直す必要は無い。
+ * 記録のデッキを変えたときに対戦をそろえるのは、infrastructure の Record.Save。
+ */
+func useRecordDeck(param *MatchParam, record *entity.Record) {
+	param.DeckId = record.DeckId
+	param.DeckCodeId = record.DeckCodeId
 }
 
 // syncMatchTags は対戦結果について、userId が付与できる有効なタグ(自分のタグ or
@@ -331,10 +332,8 @@ func (u *Match) Create(
 		return nil, apperror.ErrRecordNotFound
 	}
 
-	if err := u.verifyDeckReferences(ctx, param); err != nil {
-		logError(ctx, err)
-		return nil, err
-	}
+	// 対戦のデッキとバージョンは記録から取る(useRecordDeck を参照)
+	useRecordDeck(param, record)
 
 	matchId, err := generateId()
 	if err != nil {
@@ -498,19 +497,18 @@ func (u *Match) Update(
 	}
 
 	// 更新で record_id を他人の記録へ付け替えられないよう、作成時と同じ検証を行う。
-	if err := verifyRecordOwnership(ctx, u.recordRepository, param.UserId, param.RecordId); err != nil {
+	// 他人の記録は「存在しない」として扱う(ownership.go と同じ方針)。
+	record, err := u.recordRepository.FindById(ctx, param.RecordId)
+	if err != nil {
 		logError(ctx, err)
 		return nil, err
+	}
+	if record.UserId != param.UserId {
+		return nil, apperror.ErrRecordNotFound
 	}
 
-	// デッキとバージョンは、付け替えるときだけ確かめる(verifyChangedDeckReferences を参照)。
-	if err := verifyChangedDeckReferences(
-		ctx, u.deckRepository, u.deckCodeRepository, param.UserId,
-		param.DeckId, ret.DeckId, param.DeckCodeId, ret.DeckCodeId,
-	); err != nil {
-		logError(ctx, err)
-		return nil, err
-	}
+	// 対戦のデッキとバージョンは記録から取る(useRecordDeck を参照)
+	useRecordDeck(param, record)
 
 	var games []*entity.Game
 

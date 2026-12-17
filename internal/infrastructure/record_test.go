@@ -344,6 +344,11 @@ func test_RecordInfrastructure_Save(t *testing.T) {
 		"01HD7Y3K8D6FDHMHTZ2GT41TN2",
 	).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
+	// 記録の対戦のデッキとバージョンを、記録と同じにそろえる(中身は統合テスト
+	// TestIntegrationRecordSaveSyncsMatchDecks で確かめる)
+	mock.ExpectExec(`UPDATE matches\s+SET deck_id = records.deck_id, deck_code_id = records.deck_code_id`).
+		WithArgs("01HD7Y3K8D6FDHMHTZ2GT41TN2").
+		WillReturnResult(sqlmock.NewResult(0, 0))
 
 	record := &entity.Record{
 		ID:              "01HD7Y3K8D6FDHMHTZ2GT41TN2",

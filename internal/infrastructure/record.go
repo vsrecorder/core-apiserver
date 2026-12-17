@@ -468,7 +468,29 @@ func (i *Record) Save(
 
 	// 記録本体とタグの付与を1つのトランザクションにまとめられるよう、
 	// ctx にトランザクションがあればそれを使う(usecase.Record.Create/Update)。
-	if tx := dbFromContext(ctx, i.db).Save(model); tx.Error != nil {
+	db := dbFromContext(ctx, i.db)
+	if tx := db.Save(model); tx.Error != nil {
+		logError(ctx, tx.Error)
+		return tx.Error
+	}
+
+	// 記録の対戦のデッキとバージョンを、記録と同じにそろえる(同じトランザクションの中で)。
+	//
+	// 対戦は deck_id / deck_code_id を自分の列にも持つ(作ったときに記録から写す)。記録のデッキや
+	// バージョンをあとで変えても対戦の列は古いままで、2026-12-17 の本番では対戦 17,044 件のうち
+	// 1,907 件が記録と食い違っていた。食い違ったまま古いバージョンを削除すると(削除の判定は記録しか
+	// 見ない)、その対戦は削除済みのバージョンを指して残る。
+	// 集計はどれも記録の側を使う(deck_usage_stat.go などのコメント)ので、そろえても成績は変わらない。
+	// updated_at は動かさない(対戦そのものを編集したわけではない)。
+	if tx := db.Exec(`
+		UPDATE matches
+		SET deck_id = records.deck_id, deck_code_id = records.deck_code_id
+		FROM records
+		WHERE records.id = ?
+		  AND matches.record_id = records.id
+		  AND matches.deleted_at IS NULL
+		  AND (matches.deck_id IS DISTINCT FROM records.deck_id OR matches.deck_code_id IS DISTINCT FROM records.deck_code_id)
+	`, model.ID); tx.Error != nil {
 		logError(ctx, tx.Error)
 		return tx.Error
 	}

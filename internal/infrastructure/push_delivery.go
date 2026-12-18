@@ -26,7 +26,8 @@ func NewPushDelivery(
 //
 // status='sent' を成功として数え、失敗のうち最も多いステータスコードも返す。
 // platform は push_subscriptions 側にしか無いので join する。
-// status='holdout' は実験のためにあえて送らなかった行で、配達を試みていないので数えない。
+// status='holdout' は実験(2026-10-23 の1回だけ。今は作らない)のためにあえて送らなかった行で、
+// 配達を試みていないので数えない。
 // 数えると保留群の比率ぶん成功率が下がり、配信路が壊れていなくても警告が飛ぶ。
 func (i *PushDelivery) AggregateHealthByPlatformSince(
 	ctx context.Context,

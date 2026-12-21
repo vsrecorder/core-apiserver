@@ -339,6 +339,8 @@ CREATE TABLE records (
     -- deck_id/deck_code_idが未設定→設定ありに変わった日時。称号判定のasOf集計
     -- (CountRecordsAsOfByUserId)で「デッキ後付け登録」を正しく判定するために使う。
     deck_registered_at        TIMESTAMP DEFAULT NULL,
+    -- 公式イベント以外の記録では NULL。0 は外部キーに反するので入れられない。
+    -- 参照されている公式イベントは消せない(ON DELETE は既定の NO ACTION のまま)。
     official_event_id         INT DEFAULT NULL,
     tonamel_event_id          VARCHAR(8) DEFAULT NULL,
     friend_id                 VARCHAR(32) DEFAULT NULL,
@@ -357,6 +359,7 @@ CREATE TABLE records (
     regulation_id             SMALLINT NOT NULL DEFAULT 1,
     tcg_meister_url           TEXT,
     memo                      TEXT,
+    FOREIGN KEY (official_event_id) REFERENCES official_events (id),
     FOREIGN KEY (regulation_id) REFERENCES regulations (id)
 );
 

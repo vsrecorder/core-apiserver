@@ -119,7 +119,7 @@ func TestIntegrationMcpQueriesCarryDeadline(t *testing.T) {
 	// 記録(シティリーグ、デッキつき)と対戦(相手デッキの表記・スプライト・ゲームつき)
 	require.NoError(t, db.Create(&model.Record{
 		ID: "rec-dl1", CreatedAt: now, UpdatedAt: now, UserId: uid, EventDate: eventDate, RegulationId: entity.RegulationIdStandard,
-		OfficialEventId: 9301, DeckId: "deck-dl1", DeckCodeId: "dc-dl1",
+		OfficialEventId: model.NullableOfficialEventId(9301), DeckId: "deck-dl1", DeckCodeId: "dc-dl1",
 	}).Error)
 	require.NoError(t, db.Exec(
 		`INSERT INTO matches (id, created_at, updated_at, record_id, user_id, deck_id, deck_code_id, bo3_flg, qualifying_round_flg, final_tournament_flg,

@@ -46,11 +46,11 @@ func TestIntegrationMcpStatFilters(t *testing.T) {
 	exec(`INSERT INTO records (id, created_at, updated_at, deleted_at, user_id, event_date, official_event_id, tonamel_event_id, unofficial_event_id, deck_id, ignore_stats_flg) VALUES
 		('rec-sf1',    now(), now(), NULL,  ?, '2026-10-10', 9401, '',         '',      'deck-sf1', false),
 		('rec-sf2',    now(), now(), NULL,  ?, '2026-11-03', 9402, '',         '',      'deck-sf1', false),
-		('rec-sf3',    now(), now(), NULL,  ?, '2026-11-30', 0,    'tn000001', '',      'deck-sf2', false),
-		('rec-sf4',    now(), now(), NULL,  ?, '2026-12-06', 0,    '',         'ue-sf1', NULL,      false),
+		('rec-sf3',    now(), now(), NULL,  ?, '2026-11-30', NULL, 'tn000001', '',      'deck-sf2', false),
+		('rec-sf4',    now(), now(), NULL,  ?, '2026-12-06', NULL, '',         'ue-sf1', NULL,      false),
 		('rec-sf5',    now(), now(), NULL,  ?, '2026-12-07', NULL, NULL,       NULL,    'deck-sf1', false),
 		('rec-sf-ign', now(), now(), NULL,  ?, '2026-11-10', 9401, '',         '',      'deck-sf1', true),
-		('rec-sf-nod', now(), now(), NULL,  ?, NULL,         0,    '',         '',      'deck-sf1', false),
+		('rec-sf-nod', now(), now(), NULL,  ?, NULL,         NULL, '',         '',      'deck-sf1', false),
 		('rec-sf-del', now(), now(), now(), ?, '2026-11-11', 9401, '',         '',      'deck-sf1', false),
 		('rec-sf-oth', now(), now(), NULL,  ?, '2026-11-05', 9401, '',         '',      '',         false)`,
 		uid, uid, uid, uid, uid, uid, uid, uid, other)
@@ -438,7 +438,7 @@ func TestIntegrationMcpStatFilters(t *testing.T) {
 	// ほかの検証の件数を変えないよう、表記のゆれを確かめるための記録と対戦は、最後に足す。
 	t.Run("対戦を表記のゆれがあっても探せる", func(t *testing.T) {
 		exec(`INSERT INTO records (id, created_at, updated_at, deleted_at, user_id, event_date, official_event_id, tonamel_event_id, unofficial_event_id, deck_id, ignore_stats_flg) VALUES
-			('rec-sf-fold', now(), now(), NULL, ?, '2026-01-05', 0, '', '', 'deck-sf1', false)`, uid)
+			('rec-sf-fold', now(), now(), NULL, ?, '2026-01-05', NULL, '', '', 'deck-sf1', false)`, uid)
 		// mat-sff1 は空白と全角の英字、mat-sff2 はひらがなと全角の空白と全角の記号で保存されている
 		exec(`INSERT INTO matches (id, created_at, updated_at, record_id, user_id, bo3_flg, qualifying_round_flg, final_tournament_flg,
 		                           default_victory_flg, victory_flg, draw_flg, opponents_deck_info, memo, position) VALUES

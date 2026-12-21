@@ -312,14 +312,14 @@ func backfillUser(
 			// 親recordが見つからない(削除済み等)場合は対象外。通常発生しない。
 			continue
 		}
-		if record.OfficialEventId == 0 {
+		if record.OfficialEventIdOrZero() == 0 {
 			// 環境バッジは公式イベントに紐づく記録のみを対象とする。
 			continue
 		}
 		bases = append(bases, matchBasis{
 			matchId:         m.ID,
 			recordId:        m.RecordId,
-			officialEventId: record.OfficialEventId,
+			officialEventId: record.OfficialEventIdOrZero(),
 			basisTime:       usecase.RecordBasisTime(record.EventDate, record.CreatedAt),
 			matchCreatedAt:  m.CreatedAt,
 		})

@@ -648,6 +648,51 @@ func test_RecordController_Create(t *testing.T) {
 		require.Equal(t, uid, res.UserId)
 	})
 
+	t.Run("異常系_存在しない公式イベントなら400を返す", func(t *testing.T) {
+		r := gin.Default()
+
+		uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+		secretKey, err := testutil.GenerateJWTSecret()
+		require.NoError(t, err)
+		t.Setenv("VSRECORDER_JWT_SECRET", secretKey)
+
+		c, _, mockUsecase := setup4TestRecordController(t, r)
+
+		mockUsecase.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil, apperror.ErrInvalidReference)
+
+		officialEventId := uint(10000)
+		privateFlg := false
+
+		data := dto.RecordCreateRequest{
+			RecordRequest: dto.RecordRequest{
+				EventDate:       testControllerEventDate,
+				OfficialEventId: officialEventId,
+				TonamelEventId:  "",
+				FriendId:        "",
+				DeckId:          "",
+				PrivateFlg:      privateFlg,
+				TCGMeisterURL:   "",
+				Memo:            "",
+			},
+		}
+
+		dataBytes, err := json.Marshal(data)
+		require.NoError(t, err)
+
+		w := httptest.NewRecorder()
+
+		req, err := http.NewRequest("POST", RecordsPath, strings.NewReader(string(dataBytes)))
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		var res dto.RecordCreateResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+
+		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
 	t.Run("異常系_ユースケースのエラーで500を返す", func(t *testing.T) {
 		r := gin.Default()
 
@@ -825,6 +870,74 @@ func test_RecordController_Update(t *testing.T) {
 		require.Equal(t, officialEventId, res.OfficialEventId)
 		require.Equal(t, privateFlg, res.PrivateFlg)
 		require.Equal(t, uid, res.UserId)
+	})
+
+	t.Run("異常系_存在しない公式イベントなら400を返す", func(t *testing.T) {
+		r := gin.Default()
+
+		uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+		secretKey, err := testutil.GenerateJWTSecret()
+		require.NoError(t, err)
+		t.Setenv("VSRECORDER_JWT_SECRET", secretKey)
+
+		c, mockRepository, mockUsecase := setup4TestRecordController(t, r)
+
+		id, err := generateId()
+		require.NoError(t, err)
+
+		officialEventId := uint(10000)
+		privateFlg := false
+
+		// RecordUpdateAuthorizationMiddlewareが本人確認のために参照する
+		mockRepository.EXPECT().FindById(gomock.Any(), id).Return(&entity.Record{ID: id, UserId: uid}, nil)
+
+		param := usecase.NewRecordParam(
+			officialEventId,
+			"",
+			"",
+			"",
+			uid,
+			"",
+			"",
+			testControllerEventDate,
+			privateFlg,
+			false,
+			uint(0),
+			"",
+			"",
+		)
+
+		mockUsecase.EXPECT().Update(gomock.Any(), id, param).Return(nil, apperror.ErrInvalidReference)
+
+		data := dto.RecordCreateRequest{
+			RecordRequest: dto.RecordRequest{
+				EventDate:       testControllerEventDate,
+				OfficialEventId: officialEventId,
+				TonamelEventId:  "",
+				FriendId:        "",
+				DeckId:          "",
+				DeckCodeId:      "",
+				PrivateFlg:      privateFlg,
+				TCGMeisterURL:   "",
+				Memo:            "",
+			},
+		}
+
+		dataBytes, err := json.Marshal(data)
+		require.NoError(t, err)
+
+		w := httptest.NewRecorder()
+
+		req, err := http.NewRequest("PUT", RecordsPath+"/"+id, strings.NewReader(string(dataBytes)))
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		var res dto.RecordCreateResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+
+		require.Equal(t, http.StatusBadRequest, w.Code)
 	})
 
 	t.Run("異常系_ユースケースのエラーで500を返す", func(t *testing.T) {

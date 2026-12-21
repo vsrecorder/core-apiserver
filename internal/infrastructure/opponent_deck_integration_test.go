@@ -214,12 +214,12 @@ func TestIntegrationOpponentDeckMatches(t *testing.T) {
 		record.CreatedAt, record.UpdatedAt = now, now
 		require.NoError(t, db.Create(record).Error)
 	}
-	createRecord(&model.Record{ID: "rec-official", UserId: userA, OfficialEventId: 700001, DeckId: "deck-a", EventDate: dateOf(28)})
+	createRecord(&model.Record{ID: "rec-official", UserId: userA, OfficialEventId: model.NullableOfficialEventId(700001), DeckId: "deck-a", EventDate: dateOf(28)})
 	createRecord(&model.Record{ID: "rec-tonamel", UserId: userA, TonamelEventId: "AbCd1", EventDate: dateOf(25)})
 	// 大会名を取得していない Tonamel の記録は、種類だけ分かってタイトルは空
 	createRecord(&model.Record{ID: "rec-tonamel-unknown", UserId: userA, TonamelEventId: "ZzZz9", EventDate: dateOf(22)})
 	createRecord(&model.Record{ID: "rec-unofficial", UserId: userA, UnofficialEventId: "unofficial-1", EventDate: dateOf(20)})
-	createRecord(&model.Record{ID: "rec-b", UserId: userB, OfficialEventId: 700001, EventDate: dateOf(28)})
+	createRecord(&model.Record{ID: "rec-b", UserId: userB, OfficialEventId: model.NullableOfficialEventId(700001), EventDate: dateOf(28)})
 
 	createMatch := func(match *model.Match, sprite1 string) {
 		t.Helper()

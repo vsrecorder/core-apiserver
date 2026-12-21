@@ -49,17 +49,17 @@ func TestIntegrationDeckFindSelectable(t *testing.T) {
 	// ru-leg は本人の記録に他人のデッキ(du-7)が付いたもの(2026-09-17 より前は API を直接呼べば付けられた)、
 	// ru-gone はデッキの行が無いもの。どちらも候補に出さない
 	exec(`INSERT INTO records (id, created_at, updated_at, deleted_at, user_id, official_event_id, tonamel_event_id, unofficial_event_id, deck_id) VALUES
-		('ru-1',   now(), now(), NULL,  ?, 0, '', '', 'du-1'),
-		('ru-1b',  now(), now(), NULL,  ?, 0, '', '', 'du-1'),
-		('ru-2',   now(), now(), NULL,  ?, 0, '', '', 'du-2'),
-		('ru-3',   now(), now(), NULL,  ?, 0, '', '', 'du-3'),
-		('ru-4',   now(), now(), NULL,  ?, 0, '', '', 'du-4'),
-		('ru-5',   now(), now(), now(), ?, 0, '', '', 'du-5'),
-		('ru-nil', now(), now(), NULL,  ?, 0, '', '', NULL),
-		('ru-emp', now(), now(), NULL,  ?, 0, '', '', ''),
-		('ru-oth', now(), now(), NULL,  ?, 0, '', '', 'du-7'),
-		('ru-leg', now(), now(), NULL,  ?, 0, '', '', 'du-7'),
-		('ru-gone', now(), now(), NULL, ?, 0, '', '', 'du-x')`,
+		('ru-1',   now(), now(), NULL,  ?, NULL, '', '', 'du-1'),
+		('ru-1b',  now(), now(), NULL,  ?, NULL, '', '', 'du-1'),
+		('ru-2',   now(), now(), NULL,  ?, NULL, '', '', 'du-2'),
+		('ru-3',   now(), now(), NULL,  ?, NULL, '', '', 'du-3'),
+		('ru-4',   now(), now(), NULL,  ?, NULL, '', '', 'du-4'),
+		('ru-5',   now(), now(), now(), ?, NULL, '', '', 'du-5'),
+		('ru-nil', now(), now(), NULL,  ?, NULL, '', '', NULL),
+		('ru-emp', now(), now(), NULL,  ?, NULL, '', '', ''),
+		('ru-oth', now(), now(), NULL,  ?, NULL, '', '', 'du-7'),
+		('ru-leg', now(), now(), NULL,  ?, NULL, '', '', 'du-7'),
+		('ru-gone', now(), now(), NULL, ?, NULL, '', '', 'du-x')`,
 		uid, uid, uid, uid, uid, uid, uid, uid, other, uid, uid)
 	exec(`INSERT INTO matches (id, created_at, updated_at, record_id, user_id, bo3_flg, qualifying_round_flg, final_tournament_flg, victory_flg)
 		VALUES ('mu-1', now(), now(), 'ru-1', ?, false, false, false, true)`, uid)

@@ -7,11 +7,14 @@ import (
 )
 
 type Record struct {
-	ID              string `gorm:"primaryKey"`
-	CreatedAt       time.Time
-	UpdatedAt       time.Time
-	DeletedAt       gorm.DeletedAt `gorm:"index"`
-	OfficialEventId uint
+	ID        string `gorm:"primaryKey"`
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	DeletedAt gorm.DeletedAt `gorm:"index"`
+	// 公式イベント以外の記録では nil(NULL)。official_events へのFK制約付きのため、
+	// 「無し」を 0 で書くと保存できない。値の変換は NullableOfficialEventId と
+	// OfficialEventIdOrZero を通す(エンティティ側は従来どおり 0 が「無し」)。
+	OfficialEventId *uint
 	TonamelEventId  string
 	FriendId        string
 	UserId          string
@@ -55,7 +58,7 @@ func NewRecord(
 	return &Record{
 		ID:                id,
 		CreatedAt:         createdAt,
-		OfficialEventId:   officialEventId,
+		OfficialEventId:   NullableOfficialEventId(officialEventId),
 		TonamelEventId:    tonamelEventId,
 		FriendId:          friendId,
 		UserId:            userId,
@@ -69,4 +72,22 @@ func NewRecord(
 		EventDate:         eventDate,
 		UnofficialEventId: unofficialEventId,
 	}
+}
+
+// NullableOfficialEventId は「公式イベント無し」の 0 を NULL(nil)へ直す。
+func NullableOfficialEventId(id uint) *uint {
+	if id == 0 {
+		return nil
+	}
+
+	return &id
+}
+
+// OfficialEventIdOrZero は公式イベントのIDを返す。公式イベント以外の記録(NULL)では 0 を返す。
+func (r *Record) OfficialEventIdOrZero() uint {
+	if r.OfficialEventId == nil {
+		return 0
+	}
+
+	return *r.OfficialEventId
 }

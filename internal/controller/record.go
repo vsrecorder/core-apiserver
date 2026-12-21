@@ -167,6 +167,11 @@ func (c *Record) Create(ctx *gin.Context) {
 			apierror.ErrNotFound.JSON(ctx, err)
 			return
 		}
+		// official_event_id の指す公式イベントが無い(FK制約で断られた)。
+		if errors.Is(err, apperror.ErrInvalidReference) {
+			apierror.ErrBadRequest.JSON(ctx, err)
+			return
+		}
 		apierror.ErrInternalServerError.JSON(ctx, err)
 		return
 	}
@@ -209,6 +214,11 @@ func (c *Record) Update(ctx *gin.Context) {
 		// deck_id / deck_code_id が存在しない、または他人のもの(usecase は区別しない)。
 		if errors.Is(err, apperror.ErrRecordNotFound) {
 			apierror.ErrNotFound.JSON(ctx, err)
+			return
+		}
+		// official_event_id の指す公式イベントが無い(FK制約で断られた)。
+		if errors.Is(err, apperror.ErrInvalidReference) {
+			apierror.ErrBadRequest.JSON(ctx, err)
 			return
 		}
 		apierror.ErrInternalServerError.JSON(ctx, err)

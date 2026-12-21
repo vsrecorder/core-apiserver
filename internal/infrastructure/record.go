@@ -34,7 +34,7 @@ func newRecordEntity(m *model.Record) *entity.Record {
 	ret := entity.NewRecord(
 		m.ID,
 		m.CreatedAt,
-		m.OfficialEventId,
+		m.OfficialEventIdOrZero(),
 		m.TonamelEventId,
 		m.FriendId,
 		m.UnofficialEventId,
@@ -471,7 +471,8 @@ func (i *Record) Save(
 	db := dbFromContext(ctx, i.db)
 	if tx := db.Save(model); tx.Error != nil {
 		logError(ctx, tx.Error)
-		return tx.Error
+		// official_events に無いイベントを指す記録は、FK制約(23503)で保存できない。
+		return wrapForeignKeyViolation(tx.Error)
 	}
 
 	// 記録の対戦のデッキとバージョンを、記録と同じにそろえる(同じトランザクションの中で)。

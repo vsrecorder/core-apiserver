@@ -53,6 +53,19 @@ func setupIntegrationDB(t *testing.T, truncateTables ...string) *gorm.DB {
 	return db
 }
 
+// insertOfficialEvents は記録から参照させる公式イベントを入れる。
+// records.official_event_id は official_events への外部キーなので、記録より先に行が要る。
+// 中身を見ないテスト用で、既にある行はそのまま残す。
+func insertOfficialEvents(t *testing.T, db *gorm.DB, ids ...uint) {
+	t.Helper()
+
+	for _, id := range ids {
+		require.NoError(t, db.Exec(
+			`INSERT INTO official_events (id, title, address, date) VALUES (?, 'テスト大会', '東京都', '2026-08-14') ON CONFLICT (id) DO NOTHING`, id,
+		).Error)
+	}
+}
+
 func TestIntegrationUserRepository(t *testing.T) {
 	db := setupIntegrationDB(t, "users")
 	r := NewUser(db)
@@ -186,6 +199,9 @@ func TestIntegrationWriteJoinsTransaction(t *testing.T) {
 	uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
 	now := time.Now().Local().Truncate(time.Microsecond)
 	errIntentional := errors.New("intentional")
+
+	// 記録が指す公式イベント
+	insertOfficialEvents(t, db, 1)
 
 	t.Run("正常系_記録の保存はロールバックの対象になる", func(t *testing.T) {
 		record := entity.NewRecord("rec-tx-1", now, 1, "", "", "", uid, "", "", now, false, false, entity.RegulationIdStandard, "", "")
@@ -1128,7 +1144,7 @@ func TestIntegrationMcpMatchRepository(t *testing.T) {
 	// 本人の記録。並びは「対戦した日の新しい順、同じ日は記録の ID の新しい順、日付の無いものは最後」なので
 	// 記録の順は x2, x1, x3, x7, x8, x6, x4。
 	x1 := record("rec-x1", uid, day(12, 5))
-	x1.OfficialEventId, x1.DeckId, x1.DeckCodeId = 9101, "deck-x1", "dc-x1"
+	x1.OfficialEventId, x1.DeckId, x1.DeckCodeId = model.NullableOfficialEventId(9101), "deck-x1", "dc-x1"
 	create(x1)
 	x2 := record("rec-x2", uid, day(12, 5)) // x1 と同じ日。成績の集計から外している
 	x2.IgnoreStatsFlg = true
@@ -1602,10 +1618,10 @@ func TestIntegrationMcpRecordRepository(t *testing.T) {
 	// 本人の記録。並びは「対戦した日の新しい順、同じ日は ID の新しい順、日付の無いものは最後」なので
 	// 期待する順は m02, m01, m03, m04, m05, m06, m10, m11, m12, m08, m07。
 	m01 := record("rec-m01", uid, day(12, 5))
-	m01.OfficialEventId, m01.DeckId, m01.DeckCodeId, m01.Memo = 9001, "deck-m1", "dc-m1", "先攻を取れた"
+	m01.OfficialEventId, m01.DeckId, m01.DeckCodeId, m01.Memo = model.NullableOfficialEventId(9001), "deck-m1", "dc-m1", "先攻を取れた"
 	create(m01)
 	m02 := record("rec-m02", uid, day(12, 5)) // m01 と同じ日
-	m02.OfficialEventId = 9002
+	m02.OfficialEventId = model.NullableOfficialEventId(9002)
 	create(m02)
 	m03 := record("rec-m03", uid, day(12, 3))
 	m03.TonamelEventId = "tnm01"
@@ -2809,7 +2825,7 @@ func TestIntegrationOfficialEventTypeCounts(t *testing.T) {
 
 		require.NoError(t, db.Create(&model.Record{
 			ID: recordId, CreatedAt: now, UpdatedAt: now, UserId: uid, DeckId: deckId,
-			OfficialEventId: officialEventId, EventDate: eventDate, IgnoreStatsFlg: ignoreStats,
+			OfficialEventId: model.NullableOfficialEventId(officialEventId), EventDate: eventDate, IgnoreStatsFlg: ignoreStats,
 			RegulationId: entity.RegulationIdStandard,
 		}).Error)
 	}
@@ -4181,7 +4197,7 @@ func TestIntegrationOfficialEventEnvironment(t *testing.T) {
 
 			require.NoError(t, db.Create(&model.Record{
 				ID: recordId, CreatedAt: now, UpdatedAt: now, UserId: uid,
-				OfficialEventId: officialEventId, EventDate: eventDate,
+				OfficialEventId: model.NullableOfficialEventId(officialEventId), EventDate: eventDate,
 				RegulationId: entity.RegulationIdStandard,
 			}).Error)
 			require.NoError(t, db.Create(&model.Match{

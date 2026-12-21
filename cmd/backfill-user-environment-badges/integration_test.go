@@ -54,6 +54,10 @@ func TestIntegrationClassifyBadgeChangeAfterRoundTrip(t *testing.T) {
 	db.Exec("DELETE FROM user_environment_badges WHERE user_id = ?", userId)
 	db.Exec("DELETE FROM records WHERE id = ?", recordId)
 
+	// 記録が指す公式イベント(records.official_event_id は外部キー)。
+	require.NoError(t, db.Exec(
+		`INSERT INTO official_events (id, title, address, date) VALUES (1, 'テスト大会', '東京都', '2026-08-14') ON CONFLICT (id) DO NOTHING`,
+	).Error)
 	require.NoError(t, db.Exec(
 		`INSERT INTO records (id, created_at, updated_at, user_id, official_event_id, event_date)
 		 VALUES (?, '2026-08-14 10:11:12', '2026-08-14 10:11:12', ?, 1, '2026-08-14')`,
@@ -125,6 +129,10 @@ func TestIntegrationBackfillCreatesNotificationForNewBadge(t *testing.T) {
 	// m6(2026-07-31〜09-15)の公式イベントで対戦した利用者。環境バッジはまだ無い。
 	require.NoError(t, db.Exec(
 		`INSERT INTO users (id, created_at, updated_at) VALUES (?, '2026-08-01 09:00:00', '2026-08-01 09:00:00')`, userId,
+	).Error)
+	// 記録が指す公式イベント(records.official_event_id は外部キー)。
+	require.NoError(t, db.Exec(
+		`INSERT INTO official_events (id, title, address, date) VALUES (1, 'テスト大会', '東京都', '2026-08-14') ON CONFLICT (id) DO NOTHING`,
 	).Error)
 	require.NoError(t, db.Exec(
 		`INSERT INTO records (id, created_at, updated_at, user_id, official_event_id, event_date)

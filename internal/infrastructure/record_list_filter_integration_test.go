@@ -60,9 +60,9 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 	exec(`INSERT INTO records (id, created_at, updated_at, deleted_at, user_id, event_date, official_event_id, tonamel_event_id, unofficial_event_id, deck_id) VALUES
 		('rec-f1',    '2026-10-10 20:00', now(), NULL,  ?, '2026-10-10', 9502, '',         '',      'deck-a'),
 		('rec-f2',    '2026-11-22 20:00', now(), NULL,  ?, '2026-11-22', 9501, '',         '',      'deck-b'),
-		('rec-f3',    '2026-11-30 20:00', now(), NULL,  ?, '2026-11-30', 0,    'tnf00001', '',      'deck-b'),
-		('rec-f4',    '2026-12-06 20:00', now(), NULL,  ?, '2026-12-06', 0,    '',         'ue-f1', NULL),
-		('rec-f5',    '2026-12-07 20:00', now(), NULL,  ?, NULL,         0,    '',         '',      'deck-a'),
+		('rec-f3',    '2026-11-30 20:00', now(), NULL,  ?, '2026-11-30', NULL, 'tnf00001', '',      'deck-b'),
+		('rec-f4',    '2026-12-06 20:00', now(), NULL,  ?, '2026-12-06', NULL, '',         'ue-f1', NULL),
+		('rec-f5',    '2026-12-07 20:00', now(), NULL,  ?, NULL,         NULL, '',         '',      'deck-a'),
 		('rec-f-del', '2026-11-23 20:00', now(), now(), ?, '2026-11-23', 9501, '',         '',      'deck-a'),
 		('rec-f-oth', '2026-11-22 21:00', now(), NULL,  ?, '2026-11-22', 9501, '',         '',      'deck-a')`,
 		uid, uid, uid, uid, uid, uid, other)
@@ -291,8 +291,8 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 			('ue-f-oth', now(), now(), NULL,  ?, 'ヨソの大会', '2026-12-08'),
 			('ue-f-del', now(), now(), now(), ?, 'ケシタ大会', '2026-12-09')`, other, uid)
 		exec(`INSERT INTO records (id, created_at, updated_at, user_id, event_date, official_event_id, tonamel_event_id, unofficial_event_id, deck_id) VALUES
-			('rec-f6', '2026-12-08 20:00', now(), ?, '2026-12-08', 0, '', 'ue-f-oth', NULL),
-			('rec-f7', '2026-12-09 20:00', now(), ?, '2026-12-09', 0, '', 'ue-f-del', NULL)`, uid, uid)
+			('rec-f6', '2026-12-08 20:00', now(), ?, '2026-12-08', NULL, '', 'ue-f-oth', NULL),
+			('rec-f7', '2026-12-09 20:00', now(), ?, '2026-12-09', NULL, '', 'ue-f-del', NULL)`, uid, uid)
 		// 自分の記録(rec-f2)に付いた他人の対戦、自分の対戦(mat-f1)に付いた他人のゲームと削除済みのゲーム
 		exec(`INSERT INTO matches (id, created_at, updated_at, record_id, user_id, bo3_flg, qualifying_round_flg, final_tournament_flg,
 		                           victory_flg, opponents_deck_info, memo) VALUES

@@ -112,7 +112,7 @@ func (i *Calendar) findRecords(
 		record := entity.NewRecord(
 			m.ID,
 			m.CreatedAt,
-			m.OfficialEventId,
+			m.OfficialEventIdOrZero(),
 			m.TonamelEventId,
 			m.FriendId,
 			m.UnofficialEventId,

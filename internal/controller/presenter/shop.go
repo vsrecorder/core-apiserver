@@ -1,6 +1,8 @@
 package presenter
 
 import (
+	"time"
+
 	"github.com/vsrecorder/core-apiserver/internal/controller/dto"
 	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 )
@@ -33,5 +35,26 @@ func NewShopGetResponse(
 		Keyword: keyword,
 		Count:   len(ret),
 		Shops:   ret,
+	}
+}
+
+func NewShopOfficialEventGetResponse(
+	startDate time.Time,
+	endDate time.Time,
+	shop *entity.Shop,
+	officialEvents []*entity.OfficialEvent,
+) *dto.ShopOfficialEventGetResponse {
+	events := []*dto.OfficialEventResponse{}
+
+	for _, officialEvent := range officialEvents {
+		events = append(events, newOfficialEventResponse(officialEvent))
+	}
+
+	return &dto.ShopOfficialEventGetResponse{
+		StartDate:      startDate,
+		EndDate:        endDate,
+		Shop:           newShopResponse(shop),
+		Count:          len(events),
+		OfficialEvents: events,
 	}
 }

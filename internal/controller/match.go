@@ -23,6 +23,8 @@ const (
 	MatchesPath = "/matches"
 	// MatchesSummaryPath は複数の記録の対戦集計をまとめて返すエンドポイント。
 	MatchesSummaryPath = "/summary"
+	// MatchesNextTriesPath は自分の対戦メモの「次に試すこと：」の行を返すエンドポイント。
+	MatchesNextTriesPath = "/next_tries"
 )
 
 type Match struct {
@@ -51,6 +53,13 @@ func (c *Match) RegisterRoute(relativePath string) {
 			authentication.RequiredAuthenticationMiddleware(),
 			validation.MatchGetSummariesMiddleware(),
 			c.GetSummaries,
+		)
+		// 自分の対戦だけを返す。認可はリポジトリが uid で絞り込む(summary と同じ)。
+		r.GET(
+			MatchesNextTriesPath,
+			authentication.RequiredAuthenticationMiddleware(),
+			validation.MatchGetNextTriesMiddleware(),
+			c.GetNextTries,
 		)
 		r.GET(
 			"/:id",
@@ -168,6 +177,22 @@ func (c *Match) GetSummaries(ctx *gin.Context) {
 	res := presenter.NewMatchGetSummariesResponse(summaries)
 
 	ctx.JSON(http.StatusOK, res)
+}
+
+// GetNextTries は、記録を始めるとき・大会の合間に見せる「次に試すこと」を返す。
+func (c *Match) GetNextTries(ctx *gin.Context) {
+	uid := helper.GetUID(ctx)
+	query := helper.GetMatchGetNextTriesQuery(ctx)
+
+	nextTries, err := c.usecase.FindNextTries(
+		ctx.Request.Context(), uid, query.DeckId, query.ExcludeRecordId, query.Limit,
+	)
+	if err != nil {
+		apierror.ErrInternalServerError.JSON(ctx, err)
+		return
+	}
+
+	ctx.JSON(http.StatusOK, presenter.NewMatchGetNextTriesResponse(nextTries))
 }
 
 func (c *Match) GetByUserId(ctx *gin.Context) {

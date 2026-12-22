@@ -268,3 +268,31 @@ func NewMatchGetSummariesResponse(
 		Summaries: summariesResponse,
 	}
 }
+
+func NewMatchGetNextTriesResponse(
+	nextTries []*entity.MatchNextTry,
+) *dto.MatchGetNextTriesResponse {
+	res := []*dto.MatchNextTryResponse{}
+
+	for _, nextTry := range nextTries {
+		sprites := []*dto.PokemonSpriteResponse{}
+		for _, sprite := range nextTry.PokemonSprites {
+			sprites = append(sprites, &dto.PokemonSpriteResponse{ID: sprite.ID, Position: sprite.Position})
+		}
+
+		res = append(res, &dto.MatchNextTryResponse{
+			MatchId:  nextTry.MatchId,
+			RecordId: nextTry.RecordId,
+			DeckId:   nextTry.DeckId,
+			// DATE は UTC 0時で返るので、そのまま暦日として書く(時間帯を変えると日がずれる)
+			EventDate:         nextTry.EventDate.Format("2006-01-02"),
+			OpponentsDeckInfo: nextTry.OpponentsDeckInfo,
+			VictoryFlg:        nextTry.VictoryFlg,
+			DrawFlg:           nextTry.DrawFlg,
+			PokemonSprites:    sprites,
+			Text:              nextTry.Text,
+		})
+	}
+
+	return &dto.MatchGetNextTriesResponse{NextTries: res}
+}

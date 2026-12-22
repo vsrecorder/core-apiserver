@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 )
@@ -31,6 +32,19 @@ type MatchInterface interface {
 		userId string,
 		recordIds []string,
 	) ([]*entity.MatchSummary, error)
+
+	// FindNextTriesByUserId は、userId の対戦のうち、メモに「次に試すこと：」の行がある対戦を
+	// 記録の開催日の新しい順に最大 limit 件返す(行の中身が空の対戦は数えない)。
+	// 開催日が since より前の記録、削除した記録・対戦は含めない。
+	// deckId を渡せばその記録のデッキで、excludeRecordId を渡せばその記録を除いて絞る(空なら絞らない)。
+	FindNextTriesByUserId(
+		ctx context.Context,
+		userId string,
+		deckId string,
+		excludeRecordId string,
+		since time.Time,
+		limit int,
+	) ([]*entity.MatchNextTry, error)
 
 	// LockAndCountByRecordId は、recordId の記録への対戦結果の追加を直列化するロックを取り
 	// (トランザクションの終わりまで)、その記録の未削除の対戦結果の数を返す。

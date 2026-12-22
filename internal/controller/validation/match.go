@@ -1,6 +1,11 @@
 package validation
 
 import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
 	"github.com/gin-gonic/gin"
 
 	"github.com/vsrecorder/core-apiserver/internal/controller/apierror"
@@ -146,5 +151,45 @@ func MatchGetSummariesMiddleware() gin.HandlerFunc {
 		}
 
 		helper.SetRecordIds(ctx, recordIds)
+	}
+}
+
+const (
+	// matchNextTriesDefaultLimit / matchNextTriesMaxLimit は GET /matches/next_tries の件数の既定と上限。
+	matchNextTriesDefaultLimit = 3
+	matchNextTriesMaxLimit     = 10
+)
+
+// MatchGetNextTriesMiddleware は GET /matches/next_tries の deck_id・exclude_record_id・limit を検証する。
+// ID は渡すなら ULID の長さ(26文字)、limit は 1〜10(未指定は 3)。
+func MatchGetNextTriesMiddleware() gin.HandlerFunc {
+	return func(ctx *gin.Context) {
+		deckId := strings.TrimSpace(ctx.Query("deck_id"))
+		if deckId != "" && len(deckId) != ulidLength {
+			apierror.ErrBadRequest.JSON(ctx, errors.New("deck_id が正しくありません"))
+			return
+		}
+
+		excludeRecordId := strings.TrimSpace(ctx.Query("exclude_record_id"))
+		if excludeRecordId != "" && len(excludeRecordId) != ulidLength {
+			apierror.ErrBadRequest.JSON(ctx, errors.New("exclude_record_id が正しくありません"))
+			return
+		}
+
+		limit := matchNextTriesDefaultLimit
+		if raw := strings.TrimSpace(ctx.Query("limit")); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 || n > matchNextTriesMaxLimit {
+				apierror.ErrBadRequest.JSON(ctx, fmt.Errorf("limit は 1〜%d で指定してください", matchNextTriesMaxLimit))
+				return
+			}
+			limit = n
+		}
+
+		helper.SetMatchGetNextTriesQuery(ctx, dto.MatchGetNextTriesQuery{
+			DeckId:          deckId,
+			ExcludeRecordId: excludeRecordId,
+			Limit:           limit,
+		})
 	}
 }

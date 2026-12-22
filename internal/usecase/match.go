@@ -121,6 +121,16 @@ type MatchInterface interface {
 		limit int,
 	) ([]*entity.Match, error)
 
+	// FindNextTries は、userId の対戦メモの「次に試すこと：」の行を、開催日の新しい順に最大 limit 件返す。
+	// 開催日が MatchNextTryDays 日より前の記録は含めない。deckId・excludeRecordId は空なら絞らない。
+	FindNextTries(
+		ctx context.Context,
+		userId string,
+		deckId string,
+		excludeRecordId string,
+		limit int,
+	) ([]*entity.MatchNextTry, error)
+
 	// FindSummariesByRecordIds は recordIds のうち userId が所有する記録について、
 	// 対戦の集計を返す。他人の記録・存在しない記録は結果から除外される。
 	FindSummariesByRecordIds(

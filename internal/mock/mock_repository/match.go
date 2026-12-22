@@ -12,6 +12,7 @@ package mock_repository
 import (
 	context "context"
 	reflect "reflect"
+	time "time"
 
 	entity "github.com/vsrecorder/core-apiserver/internal/domain/entity"
 	gomock "go.uber.org/mock/gomock"
@@ -112,6 +113,21 @@ func (m *MockMatchInterface) FindByUserId(ctx context.Context, userId string, li
 func (mr *MockMatchInterfaceMockRecorder) FindByUserId(ctx, userId, limit any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByUserId", reflect.TypeOf((*MockMatchInterface)(nil).FindByUserId), ctx, userId, limit)
+}
+
+// FindNextTriesByUserId mocks base method.
+func (m *MockMatchInterface) FindNextTriesByUserId(ctx context.Context, userId, deckId, excludeRecordId string, since time.Time, limit int) ([]*entity.MatchNextTry, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindNextTriesByUserId", ctx, userId, deckId, excludeRecordId, since, limit)
+	ret0, _ := ret[0].([]*entity.MatchNextTry)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindNextTriesByUserId indicates an expected call of FindNextTriesByUserId.
+func (mr *MockMatchInterfaceMockRecorder) FindNextTriesByUserId(ctx, userId, deckId, excludeRecordId, since, limit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindNextTriesByUserId", reflect.TypeOf((*MockMatchInterface)(nil).FindNextTriesByUserId), ctx, userId, deckId, excludeRecordId, since, limit)
 }
 
 // FindSummariesByRecordIds mocks base method.

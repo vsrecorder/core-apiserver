@@ -24,9 +24,11 @@ type OpponentDeckMatchResultResponse struct {
 // matches_truncated は、条件に合う対戦が上限(entity.OpponentDeckUsageStatMaxMatches)を超えていて、
 // 新しいほうから上限の数だけで集計したときだけ true を返す(total_matches も上限の数になる)。
 type OpponentDeckUsageStatResponse struct {
-	UserId               string                           `json:"user_id"`
-	Week                 string                           `json:"week,omitempty"`
-	YearMonth            string                           `json:"year_month,omitempty"`
+	UserId    string `json:"user_id"`
+	Week      string `json:"week,omitempty"`
+	YearMonth string `json:"year_month,omitempty"`
+	// 暦年(YYYY)で絞ったときだけ入る
+	Year                 string                           `json:"year,omitempty"`
 	EnvironmentId        string                           `json:"environment_id,omitempty"`
 	Season               string                           `json:"season,omitempty"`
 	StandardRegulationId string                           `json:"standard_regulation_id,omitempty"`

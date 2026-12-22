@@ -43,7 +43,7 @@ func TestOpponentDeckUsageStatController_GetByUserId(t *testing.T) {
 
 		deckId := "01HD7Y3K8D6FDHMHTZ2GT41TN2"
 
-		mockUsecase.EXPECT().GetOpponentDeckUsageStat(gomock.Any(), uid, "", "2026-07", "", "", "", uint(0), deckId, false).
+		mockUsecase.EXPECT().GetOpponentDeckUsageStat(gomock.Any(), uid, "", "2026-07", "", "", "", "", uint(0), deckId, false).
 			Return(&entity.OpponentDeckUsageStat{}, nil)
 
 		w := httptest.NewRecorder()
@@ -54,11 +54,38 @@ func TestOpponentDeckUsageStatController_GetByUserId(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code)
 	})
 
+	// 暦年(year)はクエリで受け取り、そのまま usecase に渡して応答にも載せる
+	t.Run("正常系_yearを渡すとその年でユースケースを呼ぶ", func(t *testing.T) {
+		c, mockUsecase, secretKey := setup4TestOpponentDeckUsageStatController(t)
+
+		mockUsecase.EXPECT().GetOpponentDeckUsageStat(gomock.Any(), uid, "", "", "2026", "", "", "", uint(0), "", false).
+			Return(&entity.OpponentDeckUsageStat{}, nil)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest("GET", UsersPath+"/"+uid+OpponentDeckUsageStatsPath+"?year=2026", nil)
+		setJWTAuthHeader(t, req, uid, secretKey)
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Contains(t, w.Body.String(), `"year":"2026"`)
+	})
+
+	t.Run("異常系_yearの形式が不正なら400を返す", func(t *testing.T) {
+		c, _, secretKey := setup4TestOpponentDeckUsageStatController(t)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest("GET", UsersPath+"/"+uid+OpponentDeckUsageStatsPath+"?year=26", nil)
+		setJWTAuthHeader(t, req, uid, secretKey)
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
 	// 不戦勝/不戦敗の除外はクエリで受け取り、そのまま usecase に渡す(既定は含める)
 	t.Run("正常系_exclude_default_matchesを渡すと除外指定でユースケースを呼ぶ", func(t *testing.T) {
 		c, mockUsecase, secretKey := setup4TestOpponentDeckUsageStatController(t)
 
-		mockUsecase.EXPECT().GetOpponentDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", uint(0), "", true).
+		mockUsecase.EXPECT().GetOpponentDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", "", uint(0), "", true).
 			Return(&entity.OpponentDeckUsageStat{}, nil)
 
 		w := httptest.NewRecorder()
@@ -85,7 +112,7 @@ func TestOpponentDeckUsageStatController_GetByUserId(t *testing.T) {
 	t.Run("正常系_対戦が多くて打ち切ったときだけmatches_truncatedを返す", func(t *testing.T) {
 		for truncated, want := range map[bool]bool{true: true, false: false} {
 			c, mockUsecase, secretKey := setup4TestOpponentDeckUsageStatController(t)
-			mockUsecase.EXPECT().GetOpponentDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", uint(0), "", false).
+			mockUsecase.EXPECT().GetOpponentDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", "", uint(0), "", false).
 				Return(&entity.OpponentDeckUsageStat{UserId: uid, TotalMatches: 3, Truncated: truncated}, nil)
 
 			w := httptest.NewRecorder()
@@ -124,7 +151,7 @@ func TestOpponentDeckUsageStatController_GetByUserId(t *testing.T) {
 
 		for query, want := range map[string]bool{"": false, "?with_match_results=false": false, "?with_match_results=true": true} {
 			c, mockUsecase, secretKey := setup4TestOpponentDeckUsageStatController(t)
-			mockUsecase.EXPECT().GetOpponentDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", uint(0), "", false).
+			mockUsecase.EXPECT().GetOpponentDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", "", uint(0), "", false).
 				Return(stat, nil)
 
 			w := httptest.NewRecorder()
@@ -176,7 +203,7 @@ func TestOpponentDeckUsageStatController_GetByUserId(t *testing.T) {
 	t.Run("異常系_ユースケースのエラーで500を返す", func(t *testing.T) {
 		c, mockUsecase, secretKey := setup4TestOpponentDeckUsageStatController(t)
 
-		mockUsecase.EXPECT().GetOpponentDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", uint(0), "", false).
+		mockUsecase.EXPECT().GetOpponentDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", "", uint(0), "", false).
 			Return(nil, errors.New(""))
 
 		w := httptest.NewRecorder()

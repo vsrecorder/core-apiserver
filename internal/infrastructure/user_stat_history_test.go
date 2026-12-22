@@ -228,3 +228,62 @@ func TestUserStatHistoryInfrastructure_FindUserStatTrend(t *testing.T) {
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
 }
+
+func TestUserStatHistoryInfrastructure_FindUserStatMatchResults(t *testing.T) {
+	uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+	fromDate := time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local)
+	toDate := time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local)
+
+	columns := []string{"event_date", "victory_flg", "draw_flg"}
+
+	t.Run("正常系_対戦した順に1件ずつ返す", func(t *testing.T) {
+		db, mock := setupSqlmockDB(t)
+		r := NewUserStatHistory(db)
+
+		// 集計から外した記録・対戦を含めず、対戦した順(開催日 → 記録を作った順 → 記録の中の順)に並べる
+		mock.ExpectQuery(`SELECT TO_CHAR\(records\.event_date, 'YYYY-MM-DD'\) AS event_date.*records\.ignore_stats_flg = false.*matches\.ignore_stats_flg = false.*ORDER BY records\.event_date ASC, records\.created_at ASC, records\.id ASC, matches\.position ASC, matches\.created_at ASC, matches\.id ASC`).
+			WithArgs(uid, fromDate, toDate).
+			WillReturnRows(sqlmock.NewRows(columns).
+				AddRow("2026-07-19", true, false).
+				AddRow("2026-07-19", false, true).
+				AddRow("2026-07-20", false, false),
+			)
+
+		ret, err := r.FindUserStatMatchResults(context.Background(), uid, fromDate, toDate, false)
+
+		require.NoError(t, err)
+		require.Equal(t, []*entity.UserStatMatchResult{
+			{EventDate: "2026-07-19", Victory: true},
+			{EventDate: "2026-07-19", Draw: true},
+			{EventDate: "2026-07-20"},
+		}, ret)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("正常系_不戦勝と不戦敗を除外するとクエリに条件が付く", func(t *testing.T) {
+		db, mock := setupSqlmockDB(t)
+		r := NewUserStatHistory(db)
+
+		mock.ExpectQuery(`SELECT TO_CHAR\(records\.event_date, 'YYYY-MM-DD'\) AS event_date.*matches\.default_victory_flg = false AND matches\.default_defeat_flg = false`).
+			WithArgs(uid, fromDate, toDate).
+			WillReturnRows(sqlmock.NewRows(columns))
+
+		ret, err := r.FindUserStatMatchResults(context.Background(), uid, fromDate, toDate, true)
+
+		require.NoError(t, err)
+		require.Empty(t, ret)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("異常系_クエリのエラーをそのまま返す", func(t *testing.T) {
+		db, mock := setupSqlmockDB(t)
+		r := NewUserStatHistory(db)
+
+		mock.ExpectQuery(`SELECT TO_CHAR\(records\.event_date, 'YYYY-MM-DD'\) AS event_date`).
+			WillReturnError(sql.ErrConnDone)
+
+		_, err := r.FindUserStatMatchResults(context.Background(), uid, fromDate, toDate, false)
+
+		require.Error(t, err)
+	})
+}

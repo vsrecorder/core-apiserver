@@ -53,7 +53,7 @@ func TestUserStatUsecase_GetUserStat(t *testing.T) {
 
 		mockUserStatRepo.EXPECT().FindUserStat(context.Background(), userId, statPeriodOf(fromDate, toDate), uint(0), false).Return(stat, nil)
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "", "2026-06", "", "", "", 0, false)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "2026-06", "", "", "", "", 0, false)
 
 		require.NoError(t, err)
 		require.Equal(t, stat, ret)
@@ -68,7 +68,7 @@ func TestUserStatUsecase_GetUserStat(t *testing.T) {
 
 		mockUserStatRepo.EXPECT().FindUserStat(context.Background(), userId, statPeriodOf(fromDate, toDate), uint(0), false).Return(stat, nil)
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "2026-08-19", "", "", "", "", 0, false)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "2026-08-19", "", "", "", "", "", 0, false)
 
 		require.NoError(t, err)
 		require.Equal(t, stat, ret)
@@ -82,16 +82,67 @@ func TestUserStatUsecase_GetUserStat(t *testing.T) {
 
 		mockUserStatRepo.EXPECT().FindUserStat(context.Background(), userId, statPeriodOf(fromDate, toDate), uint(0), false).Return(stat, nil)
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "2026-08-17", "2026-06", "", "", "", 0, false)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "2026-08-17", "2026-06", "", "", "", "", 0, false)
 
 		require.NoError(t, err)
 		require.Equal(t, stat, ret)
 	})
 
+	t.Run("正常系_year指定時はその年(1月1日〜翌年1月1日)の期間で集計する", func(t *testing.T) {
+		mockUserStatRepo, _, _, _, usecase := setup4UserStatUsecase(t)
+
+		fromDate := time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local)
+		toDate := time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local)
+
+		mockUserStatRepo.EXPECT().FindUserStat(context.Background(), userId, statPeriodOf(fromDate, toDate), uint(0), true).Return(stat, nil)
+
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "2026", "", "", "", 0, true)
+
+		require.NoError(t, err)
+		require.Equal(t, stat, ret)
+	})
+
+	t.Run("正常系_year_monthとyearの両方が指定されたらyear_monthを優先する", func(t *testing.T) {
+		mockUserStatRepo, _, _, _, usecase := setup4UserStatUsecase(t)
+
+		fromDate := time.Date(2026, 6, 1, 0, 0, 0, 0, time.Local)
+		toDate := time.Date(2026, 7, 1, 0, 0, 0, 0, time.Local)
+
+		mockUserStatRepo.EXPECT().FindUserStat(context.Background(), userId, statPeriodOf(fromDate, toDate), uint(0), false).Return(stat, nil)
+
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "2026-06", "2025", "", "", "", 0, false)
+
+		require.NoError(t, err)
+		require.Equal(t, stat, ret)
+	})
+
+	t.Run("正常系_yearとseasonの両方が指定されたらyearを優先する(シーズンは引かない)", func(t *testing.T) {
+		mockUserStatRepo, _, _, _, usecase := setup4UserStatUsecase(t)
+
+		fromDate := time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local)
+		toDate := time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local)
+
+		mockUserStatRepo.EXPECT().FindUserStat(context.Background(), userId, statPeriodOf(fromDate, toDate), uint(0), false).Return(stat, nil)
+
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "2026", "", "2027", "", 0, false)
+
+		require.NoError(t, err)
+		require.Equal(t, stat, ret)
+	})
+
+	t.Run("異常系_yearの形式が不正ならエラーを返す", func(t *testing.T) {
+		_, _, _, _, usecase := setup4UserStatUsecase(t)
+
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "26", "", "", "", 0, false)
+
+		require.Error(t, err)
+		require.Nil(t, ret)
+	})
+
 	t.Run("異常系_weekの形式が不正ならエラーを返す", func(t *testing.T) {
 		_, _, _, _, usecase := setup4UserStatUsecase(t)
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "2026/08/17", "", "", "", "", 0, false)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "2026/08/17", "", "", "", "", "", 0, false)
 
 		require.Error(t, err)
 		require.Nil(t, ret)
@@ -108,7 +159,7 @@ func TestUserStatUsecase_GetUserStat(t *testing.T) {
 
 		mockUserStatRepo.EXPECT().FindUserStat(context.Background(), userId, statPeriodOf(fromDate, toDate), uint(0), false).Return(stat, nil)
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "", "", "", 0, false)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "", "", "", "", 0, false)
 
 		require.NoError(t, err)
 		require.Equal(t, stat, ret)
@@ -131,7 +182,7 @@ func TestUserStatUsecase_GetUserStat(t *testing.T) {
 
 		mockUserStatRepo.EXPECT().FindUserStat(context.Background(), userId, statPeriodOf(fromDate, toDate), uint(0), false).Return(stat, nil)
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "", "2026", "", 0, false)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "", "", "2026", "", 0, false)
 
 		require.NoError(t, err)
 		require.Equal(t, stat, ret)
@@ -163,7 +214,7 @@ func TestUserStatUsecase_GetUserStat(t *testing.T) {
 			false,
 		).Return(stat, nil)
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "sv11", "", "", 0, false)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "", "sv11", "", "", 0, false)
 
 		require.NoError(t, err)
 		require.Equal(t, stat, ret)
@@ -203,7 +254,7 @@ func TestUserStatUsecase_GetUserStat(t *testing.T) {
 			false,
 		).Return(stat, nil)
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "", "2026-06", "sv11", "", "", 0, false)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "2026-06", "", "sv11", "", "", 0, false)
 
 		require.NoError(t, err)
 		require.Equal(t, stat, ret)
@@ -225,7 +276,7 @@ func TestUserStatUsecase_GetUserStat(t *testing.T) {
 
 		mockUserStatRepo.EXPECT().FindUserStat(context.Background(), userId, statPeriodOf(fromDate, toDate), uint(0), false).Return(stat, nil)
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "", "", "regulation-g", 0, false)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "", "", "", "regulation-g", 0, false)
 
 		require.NoError(t, err)
 		require.Equal(t, stat, ret)
@@ -234,7 +285,7 @@ func TestUserStatUsecase_GetUserStat(t *testing.T) {
 	t.Run("異常系_year_monthの形式が不正ならエラーを返す", func(t *testing.T) {
 		_, _, _, _, usecase := setup4UserStatUsecase(t)
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "", "202606", "", "", "", 0, false)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "202606", "", "", "", "", 0, false)
 
 		require.Error(t, err)
 		require.Nil(t, ret)
@@ -245,7 +296,7 @@ func TestUserStatUsecase_GetUserStat(t *testing.T) {
 
 		mockEnvironmentRepo.EXPECT().FindById(context.Background(), "sv11").Return(nil, errors.New(""))
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "sv11", "", "", 0, false)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "", "sv11", "", "", 0, false)
 
 		require.Error(t, err)
 		require.Nil(t, ret)
@@ -256,7 +307,7 @@ func TestUserStatUsecase_GetUserStat(t *testing.T) {
 
 		mockRegulationRepo.EXPECT().FindById(context.Background(), "regulation-g").Return(nil, errors.New(""))
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "", "", "regulation-g", 0, false)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "", "", "", "regulation-g", 0, false)
 
 		require.Error(t, err)
 		require.Nil(t, ret)
@@ -267,7 +318,7 @@ func TestUserStatUsecase_GetUserStat(t *testing.T) {
 
 		mockSeriesRepo.EXPECT().FindById(context.Background(), "series_2026").Return(nil, errors.New(""))
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "", "2026", "", 0, false)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "", "", "", "2026", "", 0, false)
 
 		require.Error(t, err)
 		require.Nil(t, ret)
@@ -278,7 +329,7 @@ func TestUserStatUsecase_GetUserStat(t *testing.T) {
 
 		mockUserStatRepo.EXPECT().FindUserStat(context.Background(), userId, gomock.Any(), uint(0), false).Return(nil, errors.New(""))
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "", "2026-06", "", "", "", 0, false)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "2026-06", "", "", "", "", 0, false)
 
 		require.Error(t, err)
 		require.Nil(t, ret)
@@ -317,7 +368,7 @@ func TestUserStatUsecase_OfficialEventTypes(t *testing.T) {
 		// 不戦の除外は対戦の集計にだけ効くので、内訳には渡らない
 		mockUserStatRepo.EXPECT().FindOfficialEventTypeCounts(context.Background(), userId, statPeriodOf(fromDate, toDate), uint(1)).Return(types, nil)
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "", "2026-06", "", "", "", 1, true)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "2026-06", "", "", "", "", 1, true)
 
 		require.NoError(t, err)
 		require.Equal(t, 4, ret.OfficialEventCount)
@@ -330,7 +381,7 @@ func TestUserStatUsecase_OfficialEventTypes(t *testing.T) {
 		mockUserStatRepo.EXPECT().FindUserStat(gomock.Any(), userId, gomock.Any(), uint(0), false).Return(&entity.UserStat{OfficialEventCount: 1}, nil)
 		mockUserStatRepo.EXPECT().FindOfficialEventTypeCounts(gomock.Any(), userId, gomock.Any(), uint(0)).Return(nil, errors.New(""))
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "", "2026-06", "", "", "", 0, false)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "2026-06", "", "", "", "", 0, false)
 
 		require.Error(t, err)
 		require.Nil(t, ret)
@@ -342,7 +393,7 @@ func TestUserStatUsecase_OfficialEventTypes(t *testing.T) {
 		// FindOfficialEventTypeCounts の EXPECT が無いので、呼ばれれば失敗する
 		mockUserStatRepo.EXPECT().FindUserStat(gomock.Any(), userId, gomock.Any(), uint(0), false).Return(&entity.UserStat{TonamelEventCount: 2}, nil)
 
-		ret, err := usecase.GetUserStat(context.Background(), userId, "", "2026-06", "", "", "", 0, false)
+		ret, err := usecase.GetUserStat(context.Background(), userId, "", "2026-06", "", "", "", "", 0, false)
 
 		require.NoError(t, err)
 		require.NotNil(t, ret.OfficialEventTypes)

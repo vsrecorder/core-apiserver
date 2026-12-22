@@ -47,6 +47,7 @@ func (c *OpponentDeckUsageStat) GetByUserId(ctx *gin.Context) {
 	uid := helper.GetId(ctx)
 	week := helper.GetWeek(ctx)
 	yearMonth := helper.GetYearMonth(ctx)
+	year := helper.GetYear(ctx)
 	environmentId := helper.GetEnvironmentId(ctx)
 	season := helper.GetSeason(ctx)
 	standardRegulationId := helper.GetStandardRegulationId(ctx)
@@ -55,7 +56,7 @@ func (c *OpponentDeckUsageStat) GetByUserId(ctx *gin.Context) {
 	excludeDefaultMatches := helper.GetExcludeDefaultMatches(ctx)
 	withMatchResults := helper.GetWithMatchResults(ctx)
 
-	stat, err := c.usecase.GetOpponentDeckUsageStat(ctx.Request.Context(), uid, week, yearMonth, environmentId, season, standardRegulationId, regulationId, deckId, excludeDefaultMatches)
+	stat, err := c.usecase.GetOpponentDeckUsageStat(ctx.Request.Context(), uid, week, yearMonth, year, environmentId, season, standardRegulationId, regulationId, deckId, excludeDefaultMatches)
 	if err != nil {
 		if errors.Is(err, apperror.ErrRecordNotFound) {
 			apierror.ErrNotFound.JSON(ctx, err)
@@ -66,7 +67,7 @@ func (c *OpponentDeckUsageStat) GetByUserId(ctx *gin.Context) {
 		return
 	}
 
-	res := presenter.NewOpponentDeckUsageStatResponse(stat, week, yearMonth, environmentId, season, standardRegulationId, regulationId, deckId, withMatchResults)
+	res := presenter.NewOpponentDeckUsageStatResponse(stat, week, yearMonth, year, environmentId, season, standardRegulationId, regulationId, deckId, withMatchResults)
 
 	ctx.JSON(http.StatusOK, res)
 }

@@ -58,6 +58,7 @@ func (c *DeckUsageStat) GetByUserId(ctx *gin.Context) {
 	uid := helper.GetId(ctx)
 	week := helper.GetWeek(ctx)
 	yearMonth := helper.GetYearMonth(ctx)
+	year := helper.GetYear(ctx)
 	environmentId := helper.GetEnvironmentId(ctx)
 	season := helper.GetSeason(ctx)
 	standardRegulationId := helper.GetStandardRegulationId(ctx)
@@ -73,7 +74,7 @@ func (c *DeckUsageStat) GetByUserId(ctx *gin.Context) {
 		getDeckUsageStat = c.usecase.GetDeckUsageStatBySprites
 	}
 
-	stat, err := getDeckUsageStat(ctx.Request.Context(), uid, week, yearMonth, environmentId, season, standardRegulationId, regulationId, allTime, excludeDefaultMatches)
+	stat, err := getDeckUsageStat(ctx.Request.Context(), uid, week, yearMonth, year, environmentId, season, standardRegulationId, regulationId, allTime, excludeDefaultMatches)
 	if err != nil {
 		if errors.Is(err, apperror.ErrRecordNotFound) {
 			apierror.ErrNotFound.JSON(ctx, err)
@@ -84,7 +85,7 @@ func (c *DeckUsageStat) GetByUserId(ctx *gin.Context) {
 		return
 	}
 
-	res := presenter.NewDeckUsageStatResponse(stat, week, yearMonth, environmentId, season, standardRegulationId, regulationId)
+	res := presenter.NewDeckUsageStatResponse(stat, week, yearMonth, year, environmentId, season, standardRegulationId, regulationId)
 
 	ctx.JSON(http.StatusOK, res)
 }

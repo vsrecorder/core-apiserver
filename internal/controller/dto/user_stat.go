@@ -1,9 +1,11 @@
 package dto
 
 type UserStatResponse struct {
-	UserId               string `json:"user_id"`
-	Week                 string `json:"week,omitempty"`
-	YearMonth            string `json:"year_month,omitempty"`
+	UserId    string `json:"user_id"`
+	Week      string `json:"week,omitempty"`
+	YearMonth string `json:"year_month,omitempty"`
+	// 暦年(YYYY)で絞ったときだけ入る
+	Year                 string `json:"year,omitempty"`
 	EnvironmentId        string `json:"environment_id,omitempty"`
 	Season               string `json:"season,omitempty"`
 	StandardRegulationId string `json:"standard_regulation_id,omitempty"`

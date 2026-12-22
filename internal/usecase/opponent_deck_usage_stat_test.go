@@ -52,7 +52,25 @@ func test_OpponentDeckUsageStatUsecase_GetOpponentDeckUsageStat(t *testing.T, mo
 			FindOpponentDeckUsageStat(context.Background(), userId, statPeriodOf(fromDate, toDate), "", uint(0), false).
 			Return(stat, nil)
 
-		ret, err := usecase.GetOpponentDeckUsageStat(context.Background(), userId, "2026-08-19", "", "", "", "", 0, "", false)
+		ret, err := usecase.GetOpponentDeckUsageStat(context.Background(), userId, "2026-08-19", "", "", "", "", "", 0, "", false)
+
+		require.NoError(t, err)
+		require.Equal(t, stat, ret)
+	})
+
+	t.Run("正常系_year指定時はその年(1月1日〜翌年1月1日)の期間で集計する", func(t *testing.T) {
+		userId := "user-year"
+
+		stat := entity.NewOpponentDeckUsageStat(userId, 3, []*entity.OpponentDeckUsage{})
+
+		fromDate := time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local)
+		toDate := time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local)
+
+		mockRepository.EXPECT().
+			FindOpponentDeckUsageStat(context.Background(), userId, statPeriodOf(fromDate, toDate), "", uint(0), true).
+			Return(stat, nil)
+
+		ret, err := usecase.GetOpponentDeckUsageStat(context.Background(), userId, "", "", "2026", "", "", "", 0, "", true)
 
 		require.NoError(t, err)
 		require.Equal(t, stat, ret)
@@ -72,7 +90,7 @@ func test_OpponentDeckUsageStatUsecase_GetOpponentDeckUsageStat(t *testing.T, mo
 			FindOpponentDeckUsageStat(context.Background(), userId, gomock.Any(), deckId, uint(0), false).
 			Return(stat, nil)
 
-		ret, err := usecase.GetOpponentDeckUsageStat(context.Background(), userId, "", yearMonth, environmentId, season, standardRegulationId, 0, deckId, false)
+		ret, err := usecase.GetOpponentDeckUsageStat(context.Background(), userId, "", yearMonth, "", environmentId, season, standardRegulationId, 0, deckId, false)
 
 		require.NoError(t, err)
 		require.Equal(t, stat, ret)
@@ -92,7 +110,7 @@ func test_OpponentDeckUsageStatUsecase_GetOpponentDeckUsageStat(t *testing.T, mo
 			FindOpponentDeckUsageStat(context.Background(), userId, gomock.Any(), deckId, uint(0), false).
 			Return(stat, nil)
 
-		ret, err := usecase.GetOpponentDeckUsageStat(context.Background(), userId, "", yearMonth, environmentId, season, standardRegulationId, 0, deckId, false)
+		ret, err := usecase.GetOpponentDeckUsageStat(context.Background(), userId, "", yearMonth, "", environmentId, season, standardRegulationId, 0, deckId, false)
 
 		require.NoError(t, err)
 		require.Equal(t, stat, ret)
@@ -115,7 +133,7 @@ func test_OpponentDeckUsageStatUsecase_GetOpponentDeckUsageStat(t *testing.T, mo
 			FindOpponentDeckUsageStat(context.Background(), userId, repository.StatPeriod{}, deckId, uint(0), false).
 			Return(stat, nil)
 
-		ret, err := usecase.GetOpponentDeckUsageStat(context.Background(), userId, "", yearMonth, environmentId, season, standardRegulationId, 0, deckId, false)
+		ret, err := usecase.GetOpponentDeckUsageStat(context.Background(), userId, "", yearMonth, "", environmentId, season, standardRegulationId, 0, deckId, false)
 
 		require.NoError(t, err)
 		require.Equal(t, stat, ret)

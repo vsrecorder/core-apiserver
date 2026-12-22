@@ -167,3 +167,54 @@ func (i *UserStatHistory) FindUserStatTrend(
 
 	return buckets, nil
 }
+
+type userStatMatchResultRow struct {
+	// DATE をそのまま time.Time で受けると UTC の 0 時になり日本時間の暦日とずれるので、文字列で受ける
+	EventDate  string
+	VictoryFlg bool
+	DrawFlg    bool
+}
+
+func (i *UserStatHistory) FindUserStatMatchResults(
+	ctx context.Context,
+	userId string,
+	fromDate time.Time,
+	toDate time.Time,
+	excludeDefaultMatches bool,
+) ([]*entity.UserStatMatchResult, error) {
+	var rows []userStatMatchResultRow
+
+	query := dbWithDeadline(ctx, i.db).Table("matches").
+		Select(
+			"TO_CHAR(records.event_date, 'YYYY-MM-DD') AS event_date, "+
+				"matches.victory_flg AS victory_flg, "+
+				"matches.draw_flg AS draw_flg",
+		).
+		Joins("JOIN records ON records.id = matches.record_id AND records.deleted_at IS NULL AND records.ignore_stats_flg = false").
+		Where("matches.user_id = ? AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false", userId).
+		Where("records.event_date >= ? AND records.event_date < ?", fromDate, toDate)
+
+	// 不戦勝/不戦敗は対戦が行われていないので、指定されたときは並びから外す(連勝に数えず、連勝も切らない)
+	query = applyExcludeDefaultMatches(query, excludeDefaultMatches)
+
+	// 対戦した順。同じ日の記録は作った順、記録の中は画面と同じ position の順。
+	// 最後の id は、ほかがすべて同じときにも並びを一意にするため(呼ぶたびに連勝の数が変わらないように)
+	tx := query.
+		Order("records.event_date ASC, records.created_at ASC, records.id ASC, matches.position ASC, matches.created_at ASC, matches.id ASC").
+		Scan(&rows)
+	if tx.Error != nil {
+		logError(ctx, tx.Error)
+		return nil, tx.Error
+	}
+
+	results := make([]*entity.UserStatMatchResult, 0, len(rows))
+	for _, row := range rows {
+		results = append(results, &entity.UserStatMatchResult{
+			EventDate: row.EventDate,
+			Victory:   row.VictoryFlg,
+			Draw:      row.DrawFlg,
+		})
+	}
+
+	return results, nil
+}

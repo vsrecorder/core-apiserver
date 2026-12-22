@@ -50,7 +50,7 @@ func TestUserStatController(t *testing.T) {
 
 			stat := entity.NewUserStat(uid, 5, 2, 1, 1, 10, 6, 4, 0.6)
 
-			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "2026-07", "sv11", "", "", uint(0), false).Return(stat, nil)
+			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "2026-07", "", "sv11", "", "", uint(0), false).Return(stat, nil)
 
 			w := httptest.NewRecorder()
 			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath+"?year_month=2026-07&environment_id=sv11", nil)
@@ -65,7 +65,7 @@ func TestUserStatController(t *testing.T) {
 
 			stat := entity.NewUserStat(uid, 5, 2, 1, 1, 8, 5, 3, 0.625)
 
-			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "2026-07", "", "", "", uint(0), true).Return(stat, nil)
+			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "2026-07", "", "", "", "", uint(0), true).Return(stat, nil)
 
 			w := httptest.NewRecorder()
 			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath+"?year_month=2026-07&exclude_default_matches=true", nil)
@@ -83,7 +83,7 @@ func TestUserStatController(t *testing.T) {
 
 			stat := entity.NewUserStat(uid, 5, 2, 1, 1, 10, 6, 4, 0.6)
 
-			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "2026-07", "", "", "", uint(0), false).Return(stat, nil)
+			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "2026-07", "", "", "", "", uint(0), false).Return(stat, nil)
 
 			w := httptest.NewRecorder()
 			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath+"?year_month=2026-07&exclude_default_matches=false", nil)
@@ -103,7 +103,7 @@ func TestUserStatController(t *testing.T) {
 				{TypeId: 2, Title: "シティリーグ シーズン1", Count: 1},
 			}
 
-			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "2026-07", "", "", "", uint(0), false).Return(stat, nil)
+			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "2026-07", "", "", "", "", uint(0), false).Return(stat, nil)
 
 			w := httptest.NewRecorder()
 			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath+"?year_month=2026-07", nil)
@@ -121,7 +121,7 @@ func TestUserStatController(t *testing.T) {
 
 			stat := entity.NewUserStat(uid, 0, 0, 0, 0, 0, 0, 0, 0)
 
-			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "2026-07", "", "", "", uint(0), false).Return(stat, nil)
+			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "2026-07", "", "", "", "", uint(0), false).Return(stat, nil)
 
 			w := httptest.NewRecorder()
 			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath+"?year_month=2026-07", nil)
@@ -143,6 +143,35 @@ func TestUserStatController(t *testing.T) {
 			require.Equal(t, http.StatusBadRequest, w.Code)
 		})
 
+		t.Run("正常系_yearをユースケースへ渡し応答にも載せる", func(t *testing.T) {
+			c, mockUsecase, _, secretKey := setup4TestUserStatController(t)
+
+			stat := entity.NewUserStat(uid, 5, 2, 1, 1, 10, 6, 4, 0.6)
+
+			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "", "2026", "", "", "", uint(0), true).Return(stat, nil)
+
+			w := httptest.NewRecorder()
+			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath+"?year=2026&exclude_default_matches=true", nil)
+			setJWTAuthHeader(t, req, uid, secretKey)
+			c.router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Contains(t, w.Body.String(), `"year":"2026"`)
+		})
+
+		t.Run("異常系_yearの形式が不正なら400を返す", func(t *testing.T) {
+			c, _, _, secretKey := setup4TestUserStatController(t)
+
+			for _, year := range []string{"abc", "26", "2026-01", "0000"} {
+				w := httptest.NewRecorder()
+				req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath+"?year="+year, nil)
+				setJWTAuthHeader(t, req, uid, secretKey)
+				c.router.ServeHTTP(w, req)
+
+				require.Equal(t, http.StatusBadRequest, w.Code, year)
+			}
+		})
+
 		t.Run("異常系_year_monthの形式が不正なら400を返す", func(t *testing.T) {
 			c, _, _, secretKey := setup4TestUserStatController(t)
 
@@ -157,7 +186,7 @@ func TestUserStatController(t *testing.T) {
 		t.Run("異常系_該当なしはErrRecordNotFoundから404を返す", func(t *testing.T) {
 			c, mockUsecase, _, secretKey := setup4TestUserStatController(t)
 
-			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "", "", "", "", uint(0), false).Return(nil, apperror.ErrRecordNotFound)
+			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "", "", "", "", "", uint(0), false).Return(nil, apperror.ErrRecordNotFound)
 
 			w := httptest.NewRecorder()
 			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath, nil)
@@ -170,7 +199,7 @@ func TestUserStatController(t *testing.T) {
 		t.Run("異常系_ユースケースのエラーで500を返す", func(t *testing.T) {
 			c, mockUsecase, _, secretKey := setup4TestUserStatController(t)
 
-			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "", "", "", "", uint(0), false).Return(nil, errors.New(""))
+			mockUsecase.EXPECT().GetUserStat(gomock.Any(), uid, "", "", "", "", "", "", uint(0), false).Return(nil, errors.New(""))
 
 			w := httptest.NewRecorder()
 			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath, nil)
@@ -187,7 +216,7 @@ func TestUserStatController(t *testing.T) {
 
 			history := []*entity.UserStatMonthly{entity.NewUserStatMonthly("2026-06", 4, 3, 1, 0.75)}
 
-			mockHistoryUsecase.EXPECT().GetUserStatHistory(gomock.Any(), uid, "6months", "", "", uint(0), false).Return(history, nil)
+			mockHistoryUsecase.EXPECT().GetUserStatHistory(gomock.Any(), uid, "6months", "", "", "", uint(0), false).Return(history, nil)
 
 			w := httptest.NewRecorder()
 			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath+"/history?period=6months", nil)
@@ -202,7 +231,7 @@ func TestUserStatController(t *testing.T) {
 
 			history := []*entity.UserStatMonthly{entity.NewUserStatMonthly("2026-06", 3, 2, 1, 0.6666666666666666)}
 
-			mockHistoryUsecase.EXPECT().GetUserStatHistory(gomock.Any(), uid, "6months", "", "", uint(0), true).Return(history, nil)
+			mockHistoryUsecase.EXPECT().GetUserStatHistory(gomock.Any(), uid, "6months", "", "", "", uint(0), true).Return(history, nil)
 
 			w := httptest.NewRecorder()
 			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath+"/history?period=6months&exclude_default_matches=true", nil)
@@ -224,6 +253,33 @@ func TestUserStatController(t *testing.T) {
 			require.Equal(t, http.StatusBadRequest, w.Code)
 		})
 
+		t.Run("正常系_period=yearとyearをユースケースへ渡す", func(t *testing.T) {
+			c, _, mockHistoryUsecase, secretKey := setup4TestUserStatController(t)
+
+			history := []*entity.UserStatMonthly{entity.NewUserStatMonthly("2026-06", 4, 3, 1, 0.75)}
+
+			mockHistoryUsecase.EXPECT().GetUserStatHistory(gomock.Any(), uid, "year", "", "2026", "", uint(0), true).Return(history, nil)
+
+			w := httptest.NewRecorder()
+			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath+"/history?period=year&year=2026&exclude_default_matches=true", nil)
+			setJWTAuthHeader(t, req, uid, secretKey)
+			c.router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Contains(t, w.Body.String(), `"year":"2026"`)
+		})
+
+		t.Run("異常系_yearの形式が不正なら400を返す", func(t *testing.T) {
+			c, _, _, secretKey := setup4TestUserStatController(t)
+
+			w := httptest.NewRecorder()
+			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath+"/history?period=year&year=26", nil)
+			setJWTAuthHeader(t, req, uid, secretKey)
+			c.router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusBadRequest, w.Code)
+		})
+
 		t.Run("異常系_未定義のperiodなら400を返す", func(t *testing.T) {
 			c, _, _, secretKey := setup4TestUserStatController(t)
 
@@ -238,7 +294,7 @@ func TestUserStatController(t *testing.T) {
 		t.Run("異常系_ユースケースのエラーで500を返す", func(t *testing.T) {
 			c, _, mockHistoryUsecase, secretKey := setup4TestUserStatController(t)
 
-			mockHistoryUsecase.EXPECT().GetUserStatHistory(gomock.Any(), uid, "3months", "", "", uint(0), false).Return(nil, errors.New(""))
+			mockHistoryUsecase.EXPECT().GetUserStatHistory(gomock.Any(), uid, "3months", "", "", "", uint(0), false).Return(nil, errors.New(""))
 
 			w := httptest.NewRecorder()
 			req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath+"/history", nil)
@@ -295,6 +351,99 @@ func TestUserStatController_GetHistoryByUserId_Authorization(t *testing.T) {
 		w := httptest.NewRecorder()
 		req, _ := http.NewRequest("GET", UsersPath+"/"+uid+UserStatsPath+"/history", nil)
 		setJWTAuthHeader(t, req, "KBp7roRDZobZg1t0OPzFR1kvLeO2", secretKey)
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusForbidden, w.Code)
+	})
+}
+
+func TestUserStatController_GetHighlightsByUserId(t *testing.T) {
+	uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+	path := UsersPath + "/" + uid + UserStatsPath + "/highlights"
+
+	t.Run("正常系_yearをユースケースへ渡して最長の連勝といちばん対戦した日を返す", func(t *testing.T) {
+		c, _, mockHistoryUsecase, secretKey := setup4TestUserStatController(t)
+
+		highlights := &entity.UserStatHighlights{
+			LongestWinStreak: &entity.UserStatWinStreak{Count: 8, FromDate: "2026-09-01", ToDate: "2026-09-20"},
+			BusiestDay:       &entity.UserStatBusiestDay{Date: "2026-07-19", TotalMatches: 12, Wins: 8, Losses: 4},
+		}
+		mockHistoryUsecase.EXPECT().GetUserStatHighlights(gomock.Any(), uid, "2026", true).Return(highlights, nil)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest("GET", path+"?year=2026&exclude_default_matches=true", nil)
+		setJWTAuthHeader(t, req, uid, secretKey)
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		require.JSONEq(t, `{
+			"user_id": "`+uid+`",
+			"year": "2026",
+			"exclude_default_matches": true,
+			"longest_win_streak": {"count": 8, "from_date": "2026-09-01", "to_date": "2026-09-20"},
+			"busiest_day": {"date": "2026-07-19", "total_matches": 12, "wins": 8, "losses": 4}
+		}`, w.Body.String())
+	})
+
+	t.Run("正常系_対戦が無ければどちらもnullで返す", func(t *testing.T) {
+		c, _, mockHistoryUsecase, secretKey := setup4TestUserStatController(t)
+
+		mockHistoryUsecase.EXPECT().GetUserStatHighlights(gomock.Any(), uid, "", false).Return(&entity.UserStatHighlights{}, nil)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest("GET", path, nil)
+		setJWTAuthHeader(t, req, uid, secretKey)
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		require.JSONEq(t, `{
+			"user_id": "`+uid+`",
+			"exclude_default_matches": false,
+			"longest_win_streak": null,
+			"busiest_day": null
+		}`, w.Body.String())
+	})
+
+	t.Run("異常系_yearの形式が不正なら400を返す", func(t *testing.T) {
+		c, _, _, secretKey := setup4TestUserStatController(t)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest("GET", path+"?year=26", nil)
+		setJWTAuthHeader(t, req, uid, secretKey)
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("異常系_ユースケースのエラーで500を返す", func(t *testing.T) {
+		c, _, mockHistoryUsecase, secretKey := setup4TestUserStatController(t)
+
+		mockHistoryUsecase.EXPECT().GetUserStatHighlights(gomock.Any(), uid, "2026", false).Return(nil, errors.New(""))
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest("GET", path+"?year=2026", nil)
+		setJWTAuthHeader(t, req, uid, secretKey)
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusInternalServerError, w.Code)
+	})
+
+	t.Run("異常系_未認証なら401を返す", func(t *testing.T) {
+		c, _, _, _ := setup4TestUserStatController(t)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest("GET", path, nil)
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("異常系_他人のハイライトは403で見せない", func(t *testing.T) {
+		c, _, _, secretKey := setup4TestUserStatController(t)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest("GET", path, nil)
+		setJWTAuthHeader(t, req, "another-user", secretKey)
 		c.router.ServeHTTP(w, req)
 
 		require.Equal(t, http.StatusForbidden, w.Code)

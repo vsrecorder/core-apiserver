@@ -41,17 +41,32 @@ func (m *MockUserStatHistoryInterface) EXPECT() *MockUserStatHistoryInterfaceMoc
 	return m.recorder
 }
 
-// GetUserStatHistory mocks base method.
-func (m *MockUserStatHistoryInterface) GetUserStatHistory(ctx context.Context, userId, period, season, deckId string, regulationId uint, excludeDefaultMatches bool) ([]*entity.UserStatMonthly, error) {
+// GetUserStatHighlights mocks base method.
+func (m *MockUserStatHistoryInterface) GetUserStatHighlights(ctx context.Context, userId, year string, excludeDefaultMatches bool) (*entity.UserStatHighlights, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetUserStatHistory", ctx, userId, period, season, deckId, regulationId, excludeDefaultMatches)
+	ret := m.ctrl.Call(m, "GetUserStatHighlights", ctx, userId, year, excludeDefaultMatches)
+	ret0, _ := ret[0].(*entity.UserStatHighlights)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetUserStatHighlights indicates an expected call of GetUserStatHighlights.
+func (mr *MockUserStatHistoryInterfaceMockRecorder) GetUserStatHighlights(ctx, userId, year, excludeDefaultMatches any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUserStatHighlights", reflect.TypeOf((*MockUserStatHistoryInterface)(nil).GetUserStatHighlights), ctx, userId, year, excludeDefaultMatches)
+}
+
+// GetUserStatHistory mocks base method.
+func (m *MockUserStatHistoryInterface) GetUserStatHistory(ctx context.Context, userId, period, season, year, deckId string, regulationId uint, excludeDefaultMatches bool) ([]*entity.UserStatMonthly, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetUserStatHistory", ctx, userId, period, season, year, deckId, regulationId, excludeDefaultMatches)
 	ret0, _ := ret[0].([]*entity.UserStatMonthly)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // GetUserStatHistory indicates an expected call of GetUserStatHistory.
-func (mr *MockUserStatHistoryInterfaceMockRecorder) GetUserStatHistory(ctx, userId, period, season, deckId, regulationId, excludeDefaultMatches any) *gomock.Call {
+func (mr *MockUserStatHistoryInterfaceMockRecorder) GetUserStatHistory(ctx, userId, period, season, year, deckId, regulationId, excludeDefaultMatches any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUserStatHistory", reflect.TypeOf((*MockUserStatHistoryInterface)(nil).GetUserStatHistory), ctx, userId, period, season, deckId, regulationId, excludeDefaultMatches)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUserStatHistory", reflect.TypeOf((*MockUserStatHistoryInterface)(nil).GetUserStatHistory), ctx, userId, period, season, year, deckId, regulationId, excludeDefaultMatches)
 }

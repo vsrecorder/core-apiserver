@@ -286,6 +286,17 @@ func GetYearMonth(ctx *gin.Context) string {
 	return yearMonth
 }
 
+func SetYear(ctx *gin.Context, value string) {
+	ctx.Set("year", value)
+}
+
+func GetYear(ctx *gin.Context) string {
+	value, _ := ctx.Get("year")
+	year, _ := value.(string)
+
+	return year
+}
+
 func SetEnvironmentId(ctx *gin.Context, value string) {
 	ctx.Set("environment_id", value)
 }

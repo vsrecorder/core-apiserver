@@ -12,9 +12,11 @@ type OpponentDeckUsageStatInterface interface {
 	GetOpponentDeckUsageStat(
 		ctx context.Context,
 		userId string,
-		// week は週(月曜始まり)内の任意日 YYYY-MM-DD。指定時は year_month / season より優先する
+		// week は週(月曜始まり)内の任意日 YYYY-MM-DD。指定時は year_month / year / season より優先する
 		week string,
 		yearMonth string,
+		// year は暦年 YYYY(1月1日〜12月31日)。year_month の次、season より先に見る
+		year string,
 		environmentId string,
 		season string,
 		standardRegulationId string,
@@ -54,6 +56,7 @@ func (u *OpponentDeckUsageStat) GetOpponentDeckUsageStat(
 	userId string,
 	week string,
 	yearMonth string,
+	year string,
 	environmentId string,
 	season string,
 	standardRegulationId string,
@@ -78,6 +81,13 @@ func (u *OpponentDeckUsageStat) GetOpponentDeckUsageStat(
 		}
 		fromDate = time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.Local)
 		toDate = fromDate.AddDate(0, 1, 0)
+	} else if year != "" {
+		var err error
+		fromDate, toDate, err = yearRange(year, timeNow().Local())
+		if err != nil {
+			logError(ctx, err)
+			return nil, err
+		}
 	} else if season != "" {
 		var err error
 		fromDate, toDate, err = seasonRange(ctx, u.championshipSeriesRepo, season, timeNow().Local())

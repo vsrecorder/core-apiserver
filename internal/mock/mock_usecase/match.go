@@ -116,6 +116,21 @@ func (mr *MockMatchInterfaceMockRecorder) FindByUserId(ctx, userId, limit any) *
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByUserId", reflect.TypeOf((*MockMatchInterface)(nil).FindByUserId), ctx, userId, limit)
 }
 
+// FindNextTries mocks base method.
+func (m *MockMatchInterface) FindNextTries(ctx context.Context, userId, deckId, excludeRecordId string, limit int) ([]*entity.MatchNextTry, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindNextTries", ctx, userId, deckId, excludeRecordId, limit)
+	ret0, _ := ret[0].([]*entity.MatchNextTry)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindNextTries indicates an expected call of FindNextTries.
+func (mr *MockMatchInterfaceMockRecorder) FindNextTries(ctx, userId, deckId, excludeRecordId, limit any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindNextTries", reflect.TypeOf((*MockMatchInterface)(nil).FindNextTries), ctx, userId, deckId, excludeRecordId, limit)
+}
+
 // FindSummariesByRecordIds mocks base method.
 func (m *MockMatchInterface) FindSummariesByRecordIds(ctx context.Context, userId string, recordIds []string) ([]*entity.MatchSummary, error) {
 	m.ctrl.T.Helper()

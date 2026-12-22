@@ -486,6 +486,18 @@ func GetTagUpdateRequest(ctx *gin.Context) dto.TagUpdateRequest {
 	return ret
 }
 
+// SetMatchGetNextTriesQuery / GetMatchGetNextTriesQuery は GET /matches/next_tries の絞り込み。
+func SetMatchGetNextTriesQuery(ctx *gin.Context, value dto.MatchGetNextTriesQuery) {
+	ctx.Set("match_get_next_tries_query", value)
+}
+
+func GetMatchGetNextTriesQuery(ctx *gin.Context) dto.MatchGetNextTriesQuery {
+	value, _ := ctx.Get("match_get_next_tries_query")
+	query, _ := value.(dto.MatchGetNextTriesQuery)
+
+	return query
+}
+
 // SetRecordIds / GetRecordIds は GET /matches/summary の集計対象の記録ID。
 func SetRecordIds(ctx *gin.Context, value []string) {
 	ctx.Set("record_ids", value)

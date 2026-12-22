@@ -102,6 +102,36 @@ type MatchSummaryResponse struct {
 	LastMatchAt *time.Time `json:"last_match_at"`
 }
 
+// MatchGetNextTriesQuery は GET /matches/next_tries の絞り込み(検証済み)。
+type MatchGetNextTriesQuery struct {
+	// DeckId はこのデッキの記録だけに絞る(空なら絞らない)
+	DeckId string
+	// ExcludeRecordId はこの記録を除く(記録中の大会のメモを、その大会の画面に出さないため)
+	ExcludeRecordId string
+	Limit           int
+}
+
+// MatchNextTryResponse は対戦メモの「次に試すこと：」の行1件と、それを書いた対戦の情報。
+type MatchNextTryResponse struct {
+	MatchId  string `json:"match_id"`
+	RecordId string `json:"record_id"`
+	DeckId   string `json:"deck_id"`
+	// EventDate は記録の開催日(YYYY-MM-DD)
+	EventDate         string `json:"event_date"`
+	OpponentsDeckInfo string `json:"opponents_deck_info"`
+	VictoryFlg        bool   `json:"victory_flg"`
+	DrawFlg           bool   `json:"draw_flg"`
+	// PokemonSprites は相手のデッキのスプライト(付けていなければ空配列)。対戦の応答と同じ形
+	PokemonSprites []*PokemonSpriteResponse `json:"pokemon_sprites"`
+	// Text は行の頭(「次に試すこと：」)を除いた中身
+	Text string `json:"text"`
+}
+
+// MatchGetNextTriesResponse は GET /matches/next_tries の応答。
+type MatchGetNextTriesResponse struct {
+	NextTries []*MatchNextTryResponse `json:"next_tries"`
+}
+
 // MatchGetSummariesResponse は GET /matches/summary の応答。
 // 後から件数や打ち切りの情報を足せるよう、配列を直に返さずオブジェクトで包む。
 type MatchGetSummariesResponse struct {

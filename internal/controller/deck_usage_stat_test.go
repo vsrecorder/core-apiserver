@@ -41,7 +41,7 @@ func TestDeckUsageStatController_GetByUserId(t *testing.T) {
 	t.Run("正常系_本人なら集計条件を渡してデッキ使用統計を返す", func(t *testing.T) {
 		c, mockUsecase, secretKey := setup4TestDeckUsageStatController(t)
 
-		mockUsecase.EXPECT().GetDeckUsageStat(gomock.Any(), uid, "", "2026-07", "", "", "", uint(0), true, false).
+		mockUsecase.EXPECT().GetDeckUsageStat(gomock.Any(), uid, "", "2026-07", "", "", "", "", uint(0), true, false).
 			Return(&entity.DeckUsageStat{}, nil)
 
 		w := httptest.NewRecorder()
@@ -57,7 +57,7 @@ func TestDeckUsageStatController_GetByUserId(t *testing.T) {
 	t.Run("正常系_split_by_spritesを渡すとスプライトごとに分ける集計を呼ぶ", func(t *testing.T) {
 		c, mockUsecase, secretKey := setup4TestDeckUsageStatController(t)
 
-		mockUsecase.EXPECT().GetDeckUsageStatBySprites(gomock.Any(), uid, "", "2026-07", "", "", "", uint(0), false, true).
+		mockUsecase.EXPECT().GetDeckUsageStatBySprites(gomock.Any(), uid, "", "2026-07", "", "", "", "", uint(0), false, true).
 			Return(&entity.DeckUsageStat{}, nil)
 
 		w := httptest.NewRecorder()
@@ -71,7 +71,7 @@ func TestDeckUsageStatController_GetByUserId(t *testing.T) {
 	t.Run("正常系_split_by_spritesがtrue以外なら1デッキ1行の集計を呼ぶ", func(t *testing.T) {
 		c, mockUsecase, secretKey := setup4TestDeckUsageStatController(t)
 
-		mockUsecase.EXPECT().GetDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", uint(0), true, false).
+		mockUsecase.EXPECT().GetDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", "", uint(0), true, false).
 			Return(&entity.DeckUsageStat{}, nil)
 
 		w := httptest.NewRecorder()
@@ -82,11 +82,38 @@ func TestDeckUsageStatController_GetByUserId(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code)
 	})
 
+	// 暦年(year)はクエリで受け取り、そのまま usecase に渡して応答にも載せる
+	t.Run("正常系_yearを渡すとその年でユースケースを呼ぶ", func(t *testing.T) {
+		c, mockUsecase, secretKey := setup4TestDeckUsageStatController(t)
+
+		mockUsecase.EXPECT().GetDeckUsageStat(gomock.Any(), uid, "", "", "2026", "", "", "", uint(0), false, false).
+			Return(&entity.DeckUsageStat{}, nil)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest("GET", UsersPath+"/"+uid+DeckUsageStatsPath+"?year=2026", nil)
+		setJWTAuthHeader(t, req, uid, secretKey)
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Contains(t, w.Body.String(), `"year":"2026"`)
+	})
+
+	t.Run("異常系_yearの形式が不正なら400を返す", func(t *testing.T) {
+		c, _, secretKey := setup4TestDeckUsageStatController(t)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest("GET", UsersPath+"/"+uid+DeckUsageStatsPath+"?year=26", nil)
+		setJWTAuthHeader(t, req, uid, secretKey)
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
 	// 不戦勝/不戦敗の除外はクエリで受け取り、そのまま usecase に渡す(既定は含める)
 	t.Run("正常系_exclude_default_matchesを渡すと除外指定でユースケースを呼ぶ", func(t *testing.T) {
 		c, mockUsecase, secretKey := setup4TestDeckUsageStatController(t)
 
-		mockUsecase.EXPECT().GetDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", uint(0), true, true).
+		mockUsecase.EXPECT().GetDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", "", uint(0), true, true).
 			Return(&entity.DeckUsageStat{}, nil)
 
 		w := httptest.NewRecorder()
@@ -132,7 +159,7 @@ func TestDeckUsageStatController_GetByUserId(t *testing.T) {
 	t.Run("異常系_該当なしはErrRecordNotFoundから404を返す", func(t *testing.T) {
 		c, mockUsecase, secretKey := setup4TestDeckUsageStatController(t)
 
-		mockUsecase.EXPECT().GetDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", uint(0), false, false).
+		mockUsecase.EXPECT().GetDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", "", uint(0), false, false).
 			Return(nil, apperror.ErrRecordNotFound)
 
 		w := httptest.NewRecorder()
@@ -146,7 +173,7 @@ func TestDeckUsageStatController_GetByUserId(t *testing.T) {
 	t.Run("異常系_ユースケースのエラーで500を返す", func(t *testing.T) {
 		c, mockUsecase, secretKey := setup4TestDeckUsageStatController(t)
 
-		mockUsecase.EXPECT().GetDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", uint(0), false, false).
+		mockUsecase.EXPECT().GetDeckUsageStat(gomock.Any(), uid, "", "", "", "", "", "", uint(0), false, false).
 			Return(nil, errors.New(""))
 
 		w := httptest.NewRecorder()

@@ -86,6 +86,11 @@ func GetQueryYearMonth(ctx *gin.Context) string {
 	return ctx.Query("year_month")
 }
 
+// GetQueryYear は暦年(1月1日〜12月31日)での絞り込み。シーズン(season)とは別の区切り。
+func GetQueryYear(ctx *gin.Context) string {
+	return ctx.Query("year")
+}
+
 func GetQueryEnvironmentId(ctx *gin.Context) string {
 	return ctx.Query("environment_id")
 }

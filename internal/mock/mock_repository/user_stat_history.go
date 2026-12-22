@@ -58,6 +58,21 @@ func (mr *MockUserStatHistoryInterfaceMockRecorder) FindUserStatHistory(ctx, use
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindUserStatHistory", reflect.TypeOf((*MockUserStatHistoryInterface)(nil).FindUserStatHistory), ctx, userId, fromDate, toDate, deckId, regulationId, excludeDefaultMatches)
 }
 
+// FindUserStatMatchResults mocks base method.
+func (m *MockUserStatHistoryInterface) FindUserStatMatchResults(ctx context.Context, userId string, fromDate, toDate time.Time, excludeDefaultMatches bool) ([]*entity.UserStatMatchResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindUserStatMatchResults", ctx, userId, fromDate, toDate, excludeDefaultMatches)
+	ret0, _ := ret[0].([]*entity.UserStatMatchResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindUserStatMatchResults indicates an expected call of FindUserStatMatchResults.
+func (mr *MockUserStatHistoryInterfaceMockRecorder) FindUserStatMatchResults(ctx, userId, fromDate, toDate, excludeDefaultMatches any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindUserStatMatchResults", reflect.TypeOf((*MockUserStatHistoryInterface)(nil).FindUserStatMatchResults), ctx, userId, fromDate, toDate, excludeDefaultMatches)
+}
+
 // FindUserStatTrend mocks base method.
 func (m *MockUserStatHistoryInterface) FindUserStatTrend(ctx context.Context, userId, unit string, period repository.StatPeriod, deckId string, excludeDefaultMatches bool) ([]*entity.StatTrendBucket, error) {
 	m.ctrl.T.Helper()

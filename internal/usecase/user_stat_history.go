@@ -14,11 +14,23 @@ type UserStatHistoryInterface interface {
 		userId string,
 		period string,
 		season string,
+		// year は period が "year" のときの暦年 YYYY。空文字なら今年
+		year string,
 		deckId string,
 		regulationId uint,
 		// excludeDefaultMatches が true なら不戦勝/不戦敗を集計から外す
 		excludeDefaultMatches bool,
 	) ([]*entity.UserStatMonthly, error)
+
+	// GetUserStatHighlights は、暦年 year(YYYY。空文字なら今年)の「いちばん」
+	// (最長の連勝・いちばん対戦した日)を返す。年のバトルレポートが使う。
+	GetUserStatHighlights(
+		ctx context.Context,
+		userId string,
+		year string,
+		// excludeDefaultMatches が true なら不戦勝/不戦敗を数えない(連勝にも入れず、連勝も切らない)
+		excludeDefaultMatches bool,
+	) (*entity.UserStatHighlights, error)
 }
 
 type UserStatHistory struct {
@@ -38,6 +50,7 @@ func (u *UserStatHistory) GetUserStatHistory(
 	userId string,
 	period string,
 	season string,
+	year string,
 	deckId string,
 	regulationId uint,
 	excludeDefaultMatches bool,
@@ -56,6 +69,13 @@ func (u *UserStatHistory) GetUserStatHistory(
 	case "6months":
 		fromDate = thisMonth.AddDate(0, -5, 0)
 		toDate = nextMonth
+	case "year":
+		// 暦年(1月〜12月)。年のバトルレポートの「月ごとの対戦数」が使う
+		fromDate, toDate, err = yearRange(year, now)
+		if err != nil {
+			logError(ctx, err)
+			return nil, err
+		}
 	default: // "season"
 		fromDate, toDate, err = seasonRange(ctx, u.championshipSeriesRepo, season, now)
 		if err != nil {
@@ -65,4 +85,24 @@ func (u *UserStatHistory) GetUserStatHistory(
 	}
 
 	return u.repo.FindUserStatHistory(ctx, userId, fromDate, toDate, deckId, regulationId, excludeDefaultMatches)
+}
+
+func (u *UserStatHistory) GetUserStatHighlights(
+	ctx context.Context,
+	userId string,
+	year string,
+	excludeDefaultMatches bool,
+) (*entity.UserStatHighlights, error) {
+	fromDate, toDate, err := yearRange(year, time.Now().Local())
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
+	results, err := u.repo.FindUserStatMatchResults(ctx, userId, fromDate, toDate, excludeDefaultMatches)
+	if err != nil {
+		return nil, err
+	}
+
+	return entity.NewUserStatHighlights(results), nil
 }

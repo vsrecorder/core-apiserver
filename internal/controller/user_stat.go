@@ -50,19 +50,28 @@ func (c *UserStat) RegisterRoute(relativePath string) {
 		validation.UserStatHistoryGetMiddleware(),
 		c.GetHistoryByUserId,
 	)
+	// 暦年の「いちばん」(最長の連勝・いちばん対戦した日)。年のバトルレポートが使う
+	r.GET(
+		"/:id"+UserStatsPath+"/highlights",
+		authentication.RequiredAuthenticationMiddleware(),
+		authorization.UserStatAuthorizationMiddleware(),
+		validation.UserStatHighlightsGetMiddleware(),
+		c.GetHighlightsByUserId,
+	)
 }
 
 func (c *UserStat) GetByUserId(ctx *gin.Context) {
 	uid := helper.GetId(ctx)
 	week := helper.GetWeek(ctx)
 	yearMonth := helper.GetYearMonth(ctx)
+	year := helper.GetYear(ctx)
 	environmentId := helper.GetEnvironmentId(ctx)
 	season := helper.GetSeason(ctx)
 	standardRegulationId := helper.GetStandardRegulationId(ctx)
 	regulationId := helper.GetRegulationId(ctx)
 	excludeDefaultMatches := helper.GetExcludeDefaultMatches(ctx)
 
-	stats, err := c.usecase.GetUserStat(ctx.Request.Context(), uid, week, yearMonth, environmentId, season, standardRegulationId, regulationId, excludeDefaultMatches)
+	stats, err := c.usecase.GetUserStat(ctx.Request.Context(), uid, week, yearMonth, year, environmentId, season, standardRegulationId, regulationId, excludeDefaultMatches)
 	if err != nil {
 		if errors.Is(err, apperror.ErrRecordNotFound) {
 			apierror.ErrNotFound.JSON(ctx, err)
@@ -73,7 +82,7 @@ func (c *UserStat) GetByUserId(ctx *gin.Context) {
 		return
 	}
 
-	res := presenter.NewUserStatResponse(stats, week, yearMonth, environmentId, season, standardRegulationId, regulationId, excludeDefaultMatches)
+	res := presenter.NewUserStatResponse(stats, week, yearMonth, year, environmentId, season, standardRegulationId, regulationId, excludeDefaultMatches)
 
 	ctx.JSON(http.StatusOK, res)
 }
@@ -82,17 +91,32 @@ func (c *UserStat) GetHistoryByUserId(ctx *gin.Context) {
 	uid := helper.GetId(ctx)
 	period := helper.GetPeriod(ctx)
 	season := helper.GetSeason(ctx)
+	year := helper.GetYear(ctx)
 	deckId := helper.GetDeckId(ctx)
 	regulationId := helper.GetRegulationId(ctx)
 	excludeDefaultMatches := helper.GetExcludeDefaultMatches(ctx)
 
-	history, err := c.historyUsecase.GetUserStatHistory(ctx.Request.Context(), uid, period, season, deckId, regulationId, excludeDefaultMatches)
+	history, err := c.historyUsecase.GetUserStatHistory(ctx.Request.Context(), uid, period, season, year, deckId, regulationId, excludeDefaultMatches)
 	if err != nil {
 		apierror.ErrInternalServerError.JSON(ctx, err)
 		return
 	}
 
-	res := presenter.NewUserStatHistoryResponse(uid, period, season, deckId, regulationId, excludeDefaultMatches, history)
+	res := presenter.NewUserStatHistoryResponse(uid, period, season, year, deckId, regulationId, excludeDefaultMatches, history)
 
 	ctx.JSON(http.StatusOK, res)
+}
+
+func (c *UserStat) GetHighlightsByUserId(ctx *gin.Context) {
+	uid := helper.GetId(ctx)
+	year := helper.GetYear(ctx)
+	excludeDefaultMatches := helper.GetExcludeDefaultMatches(ctx)
+
+	highlights, err := c.historyUsecase.GetUserStatHighlights(ctx.Request.Context(), uid, year, excludeDefaultMatches)
+	if err != nil {
+		apierror.ErrInternalServerError.JSON(ctx, err)
+		return
+	}
+
+	ctx.JSON(http.StatusOK, presenter.NewUserStatHighlightsResponse(uid, year, excludeDefaultMatches, highlights))
 }

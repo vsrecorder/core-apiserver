@@ -33,6 +33,7 @@ func TestDeckUsageStatUsecase(t *testing.T) {
 	){
 		"AllTime_期間条件を一切付けずにrepositoryへ委譲する":          test_DeckUsageStatUsecase_AllTime,
 		"Week_週指定時はその週の期間でrepositoryへ委譲する":            test_DeckUsageStatUsecase_Week,
+		"Year_年指定時はその年の期間でrepositoryへ委譲する":            test_DeckUsageStatUsecase_Year,
 		"ExcludeDefaultMatches_不戦の除外指定をrepositoryへ渡す": test_DeckUsageStatUsecase_ExcludeDefaultMatches,
 	} {
 		t.Run(scenario, func(t *testing.T) {
@@ -52,7 +53,7 @@ func test_DeckUsageStatUsecase_AllTime(t *testing.T, mockRepository *mock_reposi
 
 	// year_month/season/regulation_idを指定していても all_time=true の場合は無視され、
 	// 期間条件なしでrepositoryが呼ばれる。
-	got, err := usecase.GetDeckUsageStat(context.Background(), userId, "", "2026-06", "", "spring", "", 0, true, false)
+	got, err := usecase.GetDeckUsageStat(context.Background(), userId, "", "2026-06", "", "", "spring", "", 0, true, false)
 
 	require.NoError(t, err)
 	require.Equal(t, want, got)
@@ -72,7 +73,7 @@ func test_DeckUsageStatUsecase_Week(t *testing.T, mockRepository *mock_repositor
 		Return(want, nil)
 
 	// year_month も同時に指定しているが week が優先される
-	got, err := usecase.GetDeckUsageStat(context.Background(), userId, "2026-08-23", "2026-06", "", "", "", 0, false, false)
+	got, err := usecase.GetDeckUsageStat(context.Background(), userId, "2026-08-23", "2026-06", "", "", "", "", 0, false, false)
 
 	require.NoError(t, err)
 	require.Equal(t, want, got)
@@ -88,7 +89,25 @@ func test_DeckUsageStatUsecase_ExcludeDefaultMatches(t *testing.T, mockRepositor
 		FindDeckUsageStat(gomock.Any(), userId, repository.StatPeriod{}, uint(0), true).
 		Return(want, nil)
 
-	got, err := usecase.GetDeckUsageStat(context.Background(), userId, "", "", "", "", "", 0, true, true)
+	got, err := usecase.GetDeckUsageStat(context.Background(), userId, "", "", "", "", "", "", 0, true, true)
+
+	require.NoError(t, err)
+	require.Equal(t, want, got)
+}
+
+func test_DeckUsageStatUsecase_Year(t *testing.T, mockRepository *mock_repository.MockDeckUsageStatInterface, usecase DeckUsageStatInterface) {
+	userId := "user-year"
+
+	want := entity.NewDeckUsageStat(userId, 0, []*entity.DeckUsage{})
+
+	fromDate := time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local)
+	toDate := time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local)
+
+	mockRepository.EXPECT().
+		FindDeckUsageStat(gomock.Any(), userId, statPeriodOf(fromDate, toDate), uint(0), true).
+		Return(want, nil)
+
+	got, err := usecase.GetDeckUsageStat(context.Background(), userId, "", "", "2026", "", "", "", 0, false, true)
 
 	require.NoError(t, err)
 	require.Equal(t, want, got)

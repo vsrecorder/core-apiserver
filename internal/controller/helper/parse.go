@@ -435,6 +435,29 @@ func ParseQueryYearMonth(ctx *gin.Context) (string, error) {
 	return query, nil
 }
 
+// ParseQueryYear は year(暦年。1月1日〜12月31日)を YYYY として読む。未指定は空文字。
+//
+// season も YYYY だが、あちらはチャンピオンシップシリーズ(秋始まり)の識別子で、暦年ではない。
+func ParseQueryYear(ctx *gin.Context) (string, error) {
+	query := GetQueryYear(ctx)
+
+	if query == "" {
+		return "", nil
+	}
+
+	// 形式 YYYY のバリデーション。Go は 0000 年も読めるが、PostgreSQL の DATE は 0 年を持たず、
+	// 比べる段で 500 になるので、ここで弾く
+	t, err := time.Parse("2006", query)
+	if err != nil {
+		return "", err
+	}
+	if t.Year() < 1 {
+		return "", errors.New("year is out of range")
+	}
+
+	return query, nil
+}
+
 func ParseQuerySeason(ctx *gin.Context) (string, error) {
 	query := GetQuerySeason(ctx)
 

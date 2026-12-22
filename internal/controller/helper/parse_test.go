@@ -508,6 +508,29 @@ func TestParseQueryYearMonth(t *testing.T) {
 	})
 }
 
+func TestParseQueryYear(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系_未指定なら空文字を返す", func(t *testing.T) {
+		year, err := ParseQueryYear(newTestContext(t, ""))
+		require.NoError(t, err)
+		require.Equal(t, "", year)
+	})
+
+	t.Run("正常系_YYYY形式の値はそのまま返す", func(t *testing.T) {
+		year, err := ParseQueryYear(newTestContext(t, "year=2026"))
+		require.NoError(t, err)
+		require.Equal(t, "2026", year)
+	})
+
+	t.Run("異常系_形式が不正ならエラーを返す", func(t *testing.T) {
+		for _, query := range []string{"year=abc", "year=26", "year=2026-01", "year=0000"} {
+			_, err := ParseQueryYear(newTestContext(t, query))
+			require.Error(t, err, query)
+		}
+	})
+}
+
 func TestParseQuerySeason(t *testing.T) {
 	t.Parallel()
 

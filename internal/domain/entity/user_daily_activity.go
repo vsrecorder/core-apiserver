@@ -122,6 +122,21 @@ const (
 	// UserDailyActivityCategoryNextBattleCard はその日、Myジムを登録している始めたばかりの人に
 	// ホームの「次の対戦」カードが表示されたシグナル。
 	UserDailyActivityCategoryNextBattleCard = "next_battle_card"
+
+	// 以下2つは、勝ち越せなかった記録の詳細画面に出す「次に向けて」のカード
+	// (SECOND_WEEK_PLAN.md §6.5 案8)の効果を測る。
+	//
+	// 1週目に2〜5戦して勝ち越せなかった人は、10人とも翌週に記録していなかった。負けを
+	// 「次に試すこと」へつなげるカードを出し、見た人のうちどれだけが中の入口を押したかで
+	// 続けるかを決める。対象は週10回ほどで、翌週の記録率では判定できないため。
+
+	// UserDailyActivityCategoryNextStepCard はその日、「次に向けて」のカードが表示されたシグナル。
+	UserDailyActivityCategoryNextStepCard = "next_step_card"
+
+	// UserDailyActivityCategoryNextStepAction はその日、上のカードの中の入口
+	// (負けた相手の入賞デッキ・入賞デッキとの比較・次に試すことを書く)のどれかを押したシグナル。
+	// どれを押したかは GA(next_step_card_action)で分ける。
+	UserDailyActivityCategoryNextStepAction = "next_step_action"
 )
 
 // UserDailyActivityCategories は既知の計測カテゴリの集合。
@@ -146,6 +161,9 @@ var UserDailyActivityCategories = map[string]struct{}{
 	UserDailyActivityCategoryNextGymPrompt:   {},
 	UserDailyActivityCategoryNextGymRegister: {},
 	UserDailyActivityCategoryNextBattleCard:  {},
+
+	UserDailyActivityCategoryNextStepCard:   {},
+	UserDailyActivityCategoryNextStepAction: {},
 }
 
 // IsKnownUserDailyActivityCategory は既知のカテゴリかどうかを返す。

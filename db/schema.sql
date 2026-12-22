@@ -963,7 +963,7 @@ CREATE TABLE user_streaks (
 CREATE TABLE user_daily_activities (
     user_id      VARCHAR(32) NOT NULL,
     date         DATE        NOT NULL,           -- JST基準の日付 (アプリを開いた日)
-    category     VARCHAR(32) NOT NULL,           -- 'visit' / 'review' / ... / 'next_gym_prompt' など。一覧は entity.UserDailyActivityCategories
+    category     VARCHAR(32) NOT NULL,           -- 'visit' / 'review' / ... / 'next_step_card' など。一覧は entity.UserDailyActivityCategories
     signal_count INT         NOT NULL DEFAULT 1, -- その日そのカテゴリで受け取ったシグナル数
     updated_at   TIMESTAMP   NOT NULL,           -- 最終シグナル時刻(JST)。通知→来訪の遅延測定に使う
     PRIMARY KEY (user_id, date, category)

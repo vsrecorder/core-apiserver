@@ -26,6 +26,8 @@ const (
 	PushCampaignMonthlyReport = "monthly_report"
 	// PushCampaignEnvironmentReport は終わった環境のバトルレポート(新しい環境の初日 12:00)。
 	PushCampaignEnvironmentReport = "environment_report"
+	// PushCampaignYearlyReport は年のバトルレポート(その年の12月に、日を決めて1回)。
+	PushCampaignYearlyReport = "yearly_report"
 )
 
 const (
@@ -40,7 +42,7 @@ const (
 
 // pushCampaignsCountedForCap は週あたり上限に数えるキャンペーン。
 // 月曜の weekly_report(先週記録した人への配当)と env_news(記録ゼロの週の代替)は数えない。
-// 月初の monthly_report・環境の切り替わりの environment_report も同じく配当なので数えない。
+// 月初の monthly_report・環境の切り替わりの environment_report・年末の yearly_report も同じく配当なので数えない。
 // これにより1人あたり最大でも 月(レポート or 環境ニュース)・金(週末)・日(nudge) の3通に収まる。
 // 反応の無い人への間引き(isPushUnresponsive)は env_news と weekend_reminder が各自で行う。
 var pushCampaignsCountedForCap = []string{PushCampaignWeekendReminder, PushCampaignStreakNudge}

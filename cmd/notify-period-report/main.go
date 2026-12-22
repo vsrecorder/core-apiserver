@@ -10,6 +10,10 @@
 // アプリ内通知を作り、push 購読者には push も送る。0戦の人には何も送らない。
 // 月初と環境の切り替わりが同じ日に重なれば、両方を送る。
 //
+// 年のバトルレポート(/users/report/years/{YYYY})は、-year を付けて手で流したときだけ送る。
+// 年のレポートはその年の12月から開けるが、いつ知らせるかは運用で決めるため、日付からは判定しない
+// (その年に1戦以上記録した人へ「2026年のバトルレポートができました」)。
+//
 // 毎日起動し、その日が月初でも環境の切り替わりでもなければ何もせずに終わる。
 // 判定は実行日(-date)だけで決まるため、取りこぼした日の分は -date か -month / -environment-id を
 // 指定して手で流す。同じ月・同じ環境の通知は二重に作らないので、再実行しても安全。
@@ -31,6 +35,7 @@
 //	# 対象を直接指定する(-date の判定は使わない)
 //	go run ./cmd/notify-period-report -month=2026-10
 //	go run ./cmd/notify-period-report -environment-id=m6a
+//	go run ./cmd/notify-period-report -year=2026
 //
 //	# 特定ユーザーのみ対象にする(検証用)
 //	go run ./cmd/notify-period-report -month=2026-10 -user-id=xxxxx -dry-run=false
@@ -66,12 +71,13 @@ const (
 const (
 	dateLayout      = "2006-01-02"
 	yearMonthLayout = "2006-01"
+	yearLayout      = "2006"
 )
 
-// target は1回の実行で送る通知1種類ぶん(ある月、またはある環境)。
+// target は1回の実行で送る通知1種類ぶん(ある月、ある環境、またはある年)。
 type target struct {
-	kind string // "month" / "environment"
-	key  string // YYYY-MM / 環境ID
+	kind string // "month" / "environment" / "year"
+	key  string // YYYY-MM / 環境ID / YYYY
 	from time.Time
 	to   time.Time
 }
@@ -88,6 +94,7 @@ func main() {
 	dateFlag := flag.String("date", "", "実行日(YYYY-MM-DD)。この日が月初・環境の初日かで対象を決める。未指定なら今日")
 	monthFlag := flag.String("month", "", "対象月(YYYY-MM)を直接指定する。指定すると -date の判定は使わない")
 	environmentFlag := flag.String("environment-id", "", "対象環境のIDを直接指定する。指定すると -date の判定は使わない")
+	yearFlag := flag.String("year", "", "対象の年(YYYY)を直接指定する。年のバトルレポートはこの指定があるときだけ送る。指定すると -date の判定は使わない")
 	notifySlack := flag.Bool("notify-slack", false, "true の場合、失敗した利用者がいたら SLACK_WEBHOOK_URL へ通知する")
 	flag.Parse()
 
@@ -125,10 +132,10 @@ func main() {
 	ctx := context.Background()
 	environmentRepo := infrastructure.NewEnvironment(db)
 
-	targets, err := resolveTargets(ctx, environmentRepo, *dateFlag, *monthFlag, *environmentFlag, time.Now())
+	targets, err := resolveTargets(ctx, environmentRepo, *dateFlag, *monthFlag, *environmentFlag, *yearFlag, time.Now())
 	if err != nil {
 		slog.Error("failed to resolve targets", logging.Err(err))
-		os.Exit(batchreport.Abort(appName, "対象(月・環境)を決められませんでした", notifyFailure))
+		os.Exit(batchreport.Abort(appName, "対象(月・環境・年)を決められませんでした", notifyFailure))
 	}
 	if len(targets) == 0 {
 		slog.Info("nothing to send: not the first day of a month or an environment", slog.String("date", *dateFlag))
@@ -159,7 +166,7 @@ func main() {
 		officialEventEnvironmentRepo,
 	)
 
-	// 対象(月・環境)をまたいで数える
+	// 対象(月・環境・年)をまたいで数える
 	result := batchreport.Result{AppName: appName}
 	for _, t := range targets {
 		var userIds []string
@@ -189,9 +196,12 @@ func main() {
 		failed := 0
 		for _, userId := range userIds {
 			var ok bool
-			if t.kind == "month" {
+			switch t.kind {
+			case "month":
 				ok, err = notifier.NotifyMonthly(ctx, userId, t.key, *dryRun)
-			} else {
+			case "year":
+				ok, err = notifier.NotifyYearly(ctx, userId, t.key, *dryRun)
+			default:
 				ok, err = notifier.NotifyEnvironment(ctx, userId, t.key, *dryRun)
 			}
 			if err != nil {
@@ -222,8 +232,8 @@ type environmentFinder interface {
 	FindById(ctx context.Context, id string) (*entity.Environment, error)
 }
 
-// resolveTargets はこの実行で送る月・環境を決める。
-//   - -month / -environment-id の指定があればそれだけを返す
+// resolveTargets はこの実行で送る月・環境・年を決める。
+//   - -month / -environment-id / -year の指定があればそれだけを返す(年はこの指定でしか対象にならない)
 //   - 無ければ実行日(-date、未指定なら now)で判定する。1日なら先月、前日に終わった(to_date が
 //     前日の)環境があればその環境
 func resolveTargets(
@@ -232,9 +242,10 @@ func resolveTargets(
 	date string,
 	month string,
 	environmentId string,
+	year string,
 	now time.Time,
 ) ([]target, error) {
-	if month != "" || environmentId != "" {
+	if month != "" || environmentId != "" || year != "" {
 		var targets []target
 		if month != "" {
 			t, err := time.ParseInLocation(yearMonthLayout, month, time.Local)
@@ -249,6 +260,13 @@ func resolveTargets(
 				return nil, fmt.Errorf("environment %q: %w", environmentId, err)
 			}
 			targets = append(targets, environmentTarget(env))
+		}
+		if year != "" {
+			t, err := time.ParseInLocation(yearLayout, year, time.Local)
+			if err != nil {
+				return nil, fmt.Errorf("invalid -year %q: %w", year, err)
+			}
+			targets = append(targets, yearTarget(t))
 		}
 		return targets, nil
 	}
@@ -286,6 +304,11 @@ func resolveTargets(
 func monthTarget(t time.Time) target {
 	from := time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.Local)
 	return target{kind: "month", key: from.Format(yearMonthLayout), from: from, to: from.AddDate(0, 1, 0)}
+}
+
+func yearTarget(t time.Time) target {
+	from := time.Date(t.Year(), time.January, 1, 0, 0, 0, 0, time.Local)
+	return target{kind: "year", key: from.Format(yearLayout), from: from, to: from.AddDate(1, 0, 0)}
 }
 
 func environmentTarget(env *entity.Environment) target {

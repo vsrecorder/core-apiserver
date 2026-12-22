@@ -206,6 +206,93 @@ func TestPeriodReportNotifier_NotifyMonthly(t *testing.T) {
 	})
 }
 
+func TestPeriodReportNotifier_NotifyYearly(t *testing.T) {
+	// 期間は API の year=2026 と同じ(1月1日0時〜翌年1月1日0時)
+	period := statPeriodOf(
+		time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local),
+		time.Date(2027, 1, 1, 0, 0, 0, 0, time.Local),
+	)
+	wantLink := "/users/report/years/2026"
+
+	t.Run("正常系_1戦以上あれば年のレポートへ誘導する通知を作りpushを送る", func(t *testing.T) {
+		m, u := setup4PeriodReportNotifier(t)
+
+		stat := entity.NewUserStat("user-1", 40, 12, 3, 9, 215, 131, 82, 0.609)
+		m.userStat.EXPECT().FindUserStat(gomock.Any(), "user-1", period, uint(0), true).Return(stat, nil)
+		m.notification.EXPECT().ExistsByUserIdAndCategoryAndLinkUrl(gomock.Any(), "user-1", NotificationCategoryYearlyReport, wantLink).Return(false, nil)
+		m.deckUsageStat.EXPECT().FindDeckUsageStat(gomock.Any(), "user-1", period, uint(0), true).Return(
+			entity.NewDeckUsageStat("user-1", 2, []*entity.DeckUsage{
+				{DeckId: "deck-1", Name: "ドラパルトex", Count: 60},
+				{DeckId: "deck-2", Name: "メガルカリオex", Count: 120},
+			}), nil)
+		saved := captureSave(m)
+
+		sent, err := u.NotifyYearly(context.Background(), "user-1", "2026", false)
+
+		require.NoError(t, err)
+		require.True(t, sent)
+		require.NotNil(t, *saved)
+		require.Equal(t, NotificationCategoryYearlyReport, (*saved).Category)
+		require.Equal(t, "2026年のバトルレポートができました", (*saved).Title)
+		require.Equal(t, "2026年は215戦 131勝82敗2分（勝率 60.9%）。相棒デッキは『メガルカリオex』でした。", (*saved).Body)
+		require.Equal(t, wantLink, (*saved).LinkUrl)
+		require.Equal(t, []string{PushCampaignYearlyReport}, m.pushNotifier.campaigns())
+	})
+
+	t.Run("正常系_その年が0戦なら何も作らない", func(t *testing.T) {
+		m, u := setup4PeriodReportNotifier(t)
+
+		m.userStat.EXPECT().FindUserStat(gomock.Any(), "user-1", period, uint(0), true).Return(
+			entity.NewUserStat("user-1", 0, 0, 0, 0, 0, 0, 0, 0), nil)
+
+		sent, err := u.NotifyYearly(context.Background(), "user-1", "2026", false)
+
+		require.NoError(t, err)
+		require.False(t, sent)
+		require.Empty(t, m.pushNotifier.campaigns())
+	})
+
+	t.Run("正常系_同じ年の通知が既にあれば作らない", func(t *testing.T) {
+		m, u := setup4PeriodReportNotifier(t)
+
+		stat := entity.NewUserStat("user-1", 1, 1, 0, 0, 3, 2, 1, 0.667)
+		m.userStat.EXPECT().FindUserStat(gomock.Any(), "user-1", period, uint(0), true).Return(stat, nil)
+		m.notification.EXPECT().ExistsByUserIdAndCategoryAndLinkUrl(gomock.Any(), "user-1", NotificationCategoryYearlyReport, wantLink).Return(true, nil)
+
+		sent, err := u.NotifyYearly(context.Background(), "user-1", "2026", false)
+
+		require.NoError(t, err)
+		require.False(t, sent)
+		require.Empty(t, m.pushNotifier.campaigns())
+	})
+
+	t.Run("正常系_dryRunなら対象かどうかだけを返し通知もpushも作らない", func(t *testing.T) {
+		m, u := setup4PeriodReportNotifier(t)
+
+		stat := entity.NewUserStat("user-1", 1, 1, 0, 0, 3, 2, 1, 0.667)
+		m.userStat.EXPECT().FindUserStat(gomock.Any(), "user-1", period, uint(0), true).Return(stat, nil)
+		m.notification.EXPECT().ExistsByUserIdAndCategoryAndLinkUrl(gomock.Any(), "user-1", NotificationCategoryYearlyReport, wantLink).Return(false, nil)
+
+		sent, err := u.NotifyYearly(context.Background(), "user-1", "2026", true)
+
+		require.NoError(t, err)
+		require.True(t, sent)
+		require.Empty(t, m.pushNotifier.campaigns())
+	})
+
+	t.Run("異常系_年の形式が不正か空ならエラーを返す", func(t *testing.T) {
+		_, u := setup4PeriodReportNotifier(t)
+
+		// 空文字を「今年」と読んで送ってしまわない
+		for _, year := range []string{"", "26", "2026-12", "abcd"} {
+			sent, err := u.NotifyYearly(context.Background(), "user-1", year, false)
+
+			require.Error(t, err, year)
+			require.False(t, sent, year)
+		}
+	})
+}
+
 func TestPeriodReportNotifier_NotifyEnvironment(t *testing.T) {
 	// GORM の DATE は UTC 0時で返る(暦日だけを見る)
 	env := entity.NewEnvironment(

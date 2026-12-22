@@ -76,6 +76,8 @@ TZ=Asia/Tokyo
 # 既存の通知(月 08:00・金/日 20:00・毎日 21:00)と時刻が重ならないよう昼にしている。
 # 同じ月・同じ環境の通知は二重に作らないため、多重起動しても安全。
 # 取りこぼした日は -date=YYYY-MM-DD か -month=YYYY-MM / -environment-id=ID を付けて手で流す。
+# 年のバトルレポート(/users/report/years/{YYYY})は日付からは送らない。知らせる日を決めて、
+# -year=YYYY を付けて1回だけ流す(同じ年の通知は二重に作らないので、流し直しても安全)。
 # 検証時は -dry-run=true にすると対象者をログ出力するだけで通知は作られない。
 # 毎日 12:00 JST — 月次・環境別バトルレポート通知
 0 12 * * * cd /home/ubuntu/vsrecorder/core-apiserver && DB_MAX_OPEN_CONNS=5 flock -n /run/lock/vsrecorder-notify-period-report.lock /home/ubuntu/vsrecorder/core-apiserver/bin/notify-period-report -dry-run=false -notify-slack >> /var/log/vsrecorder/period-report.log 2>&1

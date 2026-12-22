@@ -14,6 +14,8 @@ func TestIsKnownUserDailyActivityCategory(t *testing.T) {
 		"onboarding_cta", "record_form", "deck_form",
 		"winback_card", "winback_landing",
 		"record_form_filled", "record_form_deck", "record_form_submit",
+		"next_gym_prompt", "next_gym_register", "next_battle_card",
+		"next_step_card", "next_step_action",
 	} {
 		require.True(t, IsKnownUserDailyActivityCategory(category), category)
 	}

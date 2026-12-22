@@ -12,6 +12,7 @@ package mock_usecase
 import (
 	context "context"
 	reflect "reflect"
+	time "time"
 
 	entity "github.com/vsrecorder/core-apiserver/internal/domain/entity"
 	gomock "go.uber.org/mock/gomock"
@@ -54,4 +55,20 @@ func (m *MockShopInterface) Find(ctx context.Context, keyword string, limit int)
 func (mr *MockShopInterfaceMockRecorder) Find(ctx, keyword, limit any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Find", reflect.TypeOf((*MockShopInterface)(nil).Find), ctx, keyword, limit)
+}
+
+// FindOfficialEvents mocks base method.
+func (m *MockShopInterface) FindOfficialEvents(ctx context.Context, shopId uint, startDate, endDate time.Time) (*entity.Shop, []*entity.OfficialEvent, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindOfficialEvents", ctx, shopId, startDate, endDate)
+	ret0, _ := ret[0].(*entity.Shop)
+	ret1, _ := ret[1].([]*entity.OfficialEvent)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// FindOfficialEvents indicates an expected call of FindOfficialEvents.
+func (mr *MockShopInterfaceMockRecorder) FindOfficialEvents(ctx, shopId, startDate, endDate any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindOfficialEvents", reflect.TypeOf((*MockShopInterface)(nil).FindOfficialEvents), ctx, shopId, startDate, endDate)
 }

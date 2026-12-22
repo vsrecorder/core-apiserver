@@ -101,6 +101,27 @@ const (
 	// UserDailyActivityCategoryRecordFormSubmit はその日、記録フォームの保存を押したシグナル。
 	// records と比べて、押したのに記録ができていなければ、保存の失敗(通信・入力の不備)を疑う。
 	UserDailyActivityCategoryRecordFormSubmit = "record_form_submit"
+
+	// 以下3つは「始めた人の2週目」を上げる案(SECOND_WEEK_PLAN.md §4)の効果を測る。
+	//
+	// Myジムを1週目に登録した人は翌週も記録する割合が高い(62% 対 21%)。ただし登録が
+	// 原因なのか、もともと熱心な人が登録しただけなのかは分からない。そこで「案内を見た日」と
+	// 「案内から登録した日」を残し、登録が増えたかと、案内から登録した人が翌週も記録したかを
+	// 分けて読む。Myジムの登録そのもの(user_gyms.created_at)では、パネルからの登録と
+	// 案内からの登録を見分けられない。
+
+	// UserDailyActivityCategoryNextGymPrompt はその日、Myジムが未登録の人に
+	// 「次はどこで対戦する？」の案内(記録の詳細画面・ホーム)が表示されたシグナル。
+	// どの場面で見たか(当日の記録を終えたあと / 翌日以降 / 後日まとめて入力)は、
+	// その日付と記録の event_date・created_at から突き合わせて分ける。
+	UserDailyActivityCategoryNextGymPrompt = "next_gym_prompt"
+
+	// UserDailyActivityCategoryNextGymRegister はその日、上の案内から Myジムを登録したシグナル。
+	UserDailyActivityCategoryNextGymRegister = "next_gym_register"
+
+	// UserDailyActivityCategoryNextBattleCard はその日、Myジムを登録している始めたばかりの人に
+	// ホームの「次の対戦」カードが表示されたシグナル。
+	UserDailyActivityCategoryNextBattleCard = "next_battle_card"
 )
 
 // UserDailyActivityCategories は既知の計測カテゴリの集合。
@@ -121,6 +142,10 @@ var UserDailyActivityCategories = map[string]struct{}{
 	UserDailyActivityCategoryRecordFormFilled: {},
 	UserDailyActivityCategoryRecordFormDeck:   {},
 	UserDailyActivityCategoryRecordFormSubmit: {},
+
+	UserDailyActivityCategoryNextGymPrompt:   {},
+	UserDailyActivityCategoryNextGymRegister: {},
+	UserDailyActivityCategoryNextBattleCard:  {},
 }
 
 // IsKnownUserDailyActivityCategory は既知のカテゴリかどうかを返す。

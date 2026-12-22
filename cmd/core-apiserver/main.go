@@ -388,6 +388,7 @@ func main() {
 		r,
 		usecase.NewShop(
 			infrastructure.NewShop(db),
+			infrastructure.NewOfficialEvent(db),
 		),
 	).RegisterRoute(relativePath)
 

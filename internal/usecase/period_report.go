@@ -19,6 +19,9 @@ const (
 	// NotificationCategoryEnvironmentReport は環境別バトルレポートの通知カテゴリ。
 	NotificationCategoryEnvironmentReport = "environment_report"
 
+	// NotificationCategoryYearlyReport は年のバトルレポートの通知カテゴリ。
+	NotificationCategoryYearlyReport = "yearly_report"
+
 	// monthlyReportLinkFormat は通知のリンク先。%s には対象月(YYYY-MM)が入り、
 	// webapp の /users/report/[yearMonth] に対応する。
 	monthlyReportLinkFormat = "/users/report/%s"
@@ -26,6 +29,10 @@ const (
 	// environmentReportLinkFormat は通知のリンク先。%s には環境ID(m6a など)が入り、
 	// webapp の /users/report/environments/[id] に対応する。
 	environmentReportLinkFormat = "/users/report/environments/%s"
+
+	// yearlyReportLinkFormat は通知のリンク先。%s には対象の年(YYYY)が入り、
+	// webapp の /users/report/years/[year] に対応する。
+	yearlyReportLinkFormat = "/users/report/years/%s"
 
 	yearMonthLayout = "2006-01"
 )
@@ -42,6 +49,13 @@ type PeriodReportNotifierInterface interface {
 	// 集計は webapp の環境別レポートと同じく、開催日と環境がズレる公式イベントの例外を含める。
 	// 0戦なら何もしない。同じ環境の通知が既にあれば作らない(冪等)。
 	NotifyEnvironment(ctx context.Context, userId string, environmentId string, dryRun bool) (bool, error)
+
+	// NotifyYearly は year(YYYY)の暦年について、その年に1戦以上記録したユーザーへ
+	// 「2026年のバトルレポートができました」の通知を1件作成し、push 購読者には push も送る。
+	// 0戦なら何もしない。同じ年の通知が既にあれば作らない(冪等)。
+	// 月・環境と違って年はまだ終わっていない時期(12月)に送るので、送る日は運用で決める
+	// (cmd/notify-period-report の -year。日付からは自動で送らない)。
+	NotifyYearly(ctx context.Context, userId string, year string, dryRun bool) (bool, error)
 }
 
 // periodReportTarget は通知1種類ぶんの材料。対象者ごとに変わらないので、
@@ -110,6 +124,30 @@ func (u *PeriodReportNotifier) NotifyMonthly(ctx context.Context, userId string,
 	}, dryRun)
 }
 
+func (u *PeriodReportNotifier) NotifyYearly(ctx context.Context, userId string, year string, dryRun bool) (bool, error) {
+	// 期間の取り方は API の year(usecase.UserStat.GetUserStat)と同じ yearRange を使う。
+	// ずれると、通知の数字と開いたレポートの数字が食い違う。空文字は「今年」と読まれるので弾く
+	if year == "" {
+		err := fmt.Errorf("year is required")
+		logError(ctx, err)
+		return false, err
+	}
+	from, to, err := yearRange(year, timeNow())
+	if err != nil {
+		logError(ctx, err)
+		return false, err
+	}
+
+	return u.notify(ctx, userId, &periodReportTarget{
+		category: NotificationCategoryYearlyReport,
+		campaign: PushCampaignYearlyReport,
+		title:    fmt.Sprintf("%d年のバトルレポートができました", from.Year()),
+		prefix:   fmt.Sprintf("%d年は", from.Year()),
+		linkUrl:  fmt.Sprintf(yearlyReportLinkFormat, from.Format(yearLayout)),
+		period:   statPeriodOf(from, to),
+	}, dryRun)
+}
+
 func (u *PeriodReportNotifier) NotifyEnvironment(ctx context.Context, userId string, environmentId string, dryRun bool) (bool, error) {
 	target, err := u.environmentTarget(ctx, environmentId)
 	if err != nil {
@@ -162,7 +200,7 @@ func (u *PeriodReportNotifier) notify(ctx context.Context, userId string, target
 		return false, nil
 	}
 
-	// 月・環境(=リンク先)をキーにしているため、cron の多重起動や再実行でも二重には作らない
+	// 月・環境・年(=リンク先)をキーにしているため、cron の多重起動や再実行でも二重には作らない
 	already, err := u.notificationRepo.ExistsByUserIdAndCategoryAndLinkUrl(ctx, userId, target.category, target.linkUrl)
 	if err != nil {
 		logError(ctx, err)

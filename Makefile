@@ -208,8 +208,20 @@ image:
 .PHONY: deploy
 deploy: build
 	docker compose pull
-	docker compose up -d --no-deps --wait core-apiserver
+	$(MAKE) swap
 	docker image prune -f --filter "until=168h"
+
+#
+# 本体のコンテナを、応答を止めずに作り直す(イメージか .env が変わっていなければ何もしない)。
+#
+# 新しい版の控えを先に立て、nginx の流す先を控えへ切り替えてから本体を作り直す。
+# 手順と、途中で止まったときの扱いは scripts/deploy-swap.sh の冒頭を参照。
+# .env の変更(機能の切り替え)を止めずに反映するときも、これを使う。
+# make up はその場で作り直すので、1〜2 秒のあいだ nginx が 503 を返す。
+#
+.PHONY: swap
+swap:
+	./scripts/deploy-swap.sh
 
 .PHONY: restart
 restart:

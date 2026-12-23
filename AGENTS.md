@@ -346,7 +346,13 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
 
 - `make deploy` は `make build`（cron が叩く `bin/` のバッチ）→ イメージの pull →
   コンテナの作り直し → 名前の無くなった古いイメージの削除（作られて7日以内は残す）、の順に進む。
-  コンテナの作り直しで数秒止まる。
+- **コンテナの作り直しのあいだも応答は止まらない。** `make swap`（`scripts/deploy-swap.sh`）が、新しい版の控え
+  （`core-apiserver-standby`、8915 番）を先に立てて DB に届くのを確かめ、nginx の流す先を控えへ切り替えてから
+  本体を作り直し、本体へ戻して控えを消す（30 秒ほど）。切り替えは nginx が旗のファイル
+  （`/run/vsrecorder-deploy/core-apiserver-standby`）の有無で決める（proxy リポジトリの `sites-enabled/vsrecorder.mobi`）。
+  新しい版が起動しない・DB に届かないときは控えの段階で止まり、本体には触らない。本体が立たずに止まったときは
+  控えが応答を続けているので、原因を直して流し直す（本体の作り直しから続ける）。
+  `docker compose up -d` を直接流すと控えを使わず、1〜2 秒のあいだ nginx が 503 を返す。
 - コンテナのログは `docker-compose.yml` の `logging` で 10MiB × 3世代に抑えている。バッチのログ
   （`/var/log/vsrecorder/`）は `config/logrotate-vsrecorder` を本番の `/etc/logrotate.d/vsrecorder`
   に置いてローテーションする。これも `config/crontab` と同じく雛形で、置き方はファイル冒頭に書いた。
@@ -355,8 +361,7 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   `docker-compose.yml` のイメージ指定とあわせて直すこと。
 - `latest` は上書きされていくので、切り戻したくなりそうな変更を出す前に、今のイメージへ
   別名を付けておく（`docker tag vsrecorder/core-apiserver:latest vsrecorder/core-apiserver:rollback-<コミット>`）。
-  切り戻すときは、その別名を `latest` に付け直して `docker compose up -d --no-deps --wait core-apiserver`
-  を実行する（pull はしない）。`bin/` のバッチと `db/` は戻らないので、必要なら別に戻す。
+  切り戻すときは、その別名を `latest` に付け直して `make swap` を実行する（pull はしない）。`bin/` のバッチと `db/` は戻らないので、必要なら別に戻す。
 - `db/schema.sql` は稼働中のDBには流さない。スキーマの変更は、デプロイの**前に**手で本番へ流す。
 
 ## 設計判断の記録

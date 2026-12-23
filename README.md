@@ -207,8 +207,11 @@ make image
 make up
 make down
 
-# デプロイ（バッチをビルドし、latest を pull してコンテナを作り直す）
+# デプロイ（バッチをビルドし、latest を pull して、応答を止めずにコンテナを作り直す）
 make deploy
+
+# コンテナだけを、応答を止めずに作り直す（.env の変更の反映・切り戻し。手順は scripts/deploy-swap.sh）
+make swap
 
 # ログ確認
 make log

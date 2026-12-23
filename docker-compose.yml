@@ -1,5 +1,5 @@
 services:
-  core-apiserver:
+  core-apiserver: &core-apiserver
     image: vsrecorder/core-apiserver:latest
     restart: unless-stopped
     #
@@ -104,3 +104,35 @@ services:
       # 行が無ければ空文字が渡り、「無効」「誰にも許さない」として扱われる(全員に開く側へは倒れない)
       - VSRECORDER_MCP_ENABLED=${VSRECORDER_MCP_ENABLED:-}
       - VSRECORDER_MCP_ALLOWED_USER_IDS=${VSRECORDER_MCP_ALLOWED_USER_IDS:-}
+
+  #
+  # 控え。デプロイのあいだだけ動かし、本体(core-apiserver)を作り直しているあいだの応答を受け持つ
+  # (scripts/deploy-swap.sh。流す先は nginx が旗のファイルで決める: proxy リポジトリの
+  # sites-enabled/vsrecorder.mobi の「入れ替えのあいだの切り替え」)。
+  #
+  # profiles を付けているので、`docker compose up -d` では起動しない。
+  # 設定は本体と同じもの(<<: *core-apiserver)で、違うのは下に書いた項目だけ。
+  #
+  # ports: nginx が控えへ流すときの宛先(127.0.0.1:8915)と揃える。コンテナの中のポートは
+  #   本体と同じ 8914 なので、healthcheck はそのまま使える。
+  # restart: デプロイの途中でホストが再起動しても、控えは戻さない(旗は /run にあって消えるので、
+  #   再起動のあとは本体が受ける)。
+  #
+  # networks: 本体とは別のネットワークに置く。同じネットワークに置くと、本体を作り直したときに
+  #   本体のアドレスが変わる(作業機の試験で 172.x.0.2 が .3 になった)。DB 側の接続の許可
+  #   (pg_hba.conf)と nginx の「自サービス」の判定は 172.16.0.0/12 の範囲で見ているので、
+  #   控えが別のネットワークでも通る。届かないときは deploy-swap.sh が切り替える前に止まる。
+  #
+  # ログは本体と同じ tag で journald に出るので、journalctl -t core-apiserver で続けて読める。
+  #
+  core-apiserver-standby:
+    <<: *core-apiserver
+    profiles: ["standby"]
+    restart: "no"
+    ports:
+      - "127.0.0.1:8915:8914"
+    networks:
+      - standby
+
+networks:
+  standby:

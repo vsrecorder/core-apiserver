@@ -10,6 +10,8 @@ import (
 type CityleagueResultInterface interface {
 	// FindEvents は結果が登録されているイベントを、入賞者を含めずに返す。
 	// leagueType が 0 の場合は全リーグ、fromDate と toDate が共にゼロ値の場合は全期間を対象とする。
+	// 開催日の新しい順・リーグ順に並べ、同じ日・同じリーグの中は FindByTerm と同じ並びにする。
+	// 会場(店舗名・都道府県)は、その並びの先頭の数件にだけ付ける。
 	FindEvents(
 		ctx context.Context,
 		leagueType uint,

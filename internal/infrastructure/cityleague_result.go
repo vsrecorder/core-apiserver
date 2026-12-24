@@ -23,12 +23,18 @@ func NewCityleagueResult(
 }
 
 // cityleague_results は入賞者1人につき1レコードを持つため、イベント単位の情報は
-// 同じ値が入賞者の人数分だけ重複する。DISTINCT でイベント単位に畳んでから返す。
+// 同じ値が入賞者の人数分だけ重複する。GROUP BY でイベント単位に畳んでから返す。
 type cityleagueResultEventRow struct {
 	OfficialEventId uint
 	LeagueType      uint
 	EventDate       time.Time
+	ShopName        string
+	PrefectureName  string
 }
+
+// cityleagueResultEventVenueCount は、FindEvents が会場を付ける、同じ日・同じリーグの先頭の件数。
+// webapp が開催日のページの読み込み中に並べるカードの枚数(2枚)に合わせる。
+const cityleagueResultEventVenueCount = 2
 
 func (i *CityleagueResult) FindEvents(
 	ctx context.Context,
@@ -36,19 +42,44 @@ func (i *CityleagueResult) FindEvents(
 	fromDate time.Time,
 	toDate time.Time,
 ) ([]*entity.CityleagueResultEvent, error) {
-	query := i.db.Model(&model.CityleagueResult{}).
-		Distinct("official_event_id", "league_type", "event_date")
+	// 入賞者の行(10万行ほど)を畳んでから会場を結合する。先に結合して店舗名でも GROUP BY すると、
+	// 並べ替えが重くなり全期間で7倍かかる(2026-12-24 実測 40ms → 280ms)。
+	//
+	// position は、同じ日・同じリーグの中での順番。結果の一覧(FindByTerm)と同じく、追加された
+	// 新しい順(orderByAddedDesc)に数える。
+	events := i.db.Model(&model.CityleagueResult{}).
+		Select(
+			"official_event_id, league_type, event_date," +
+				" ROW_NUMBER() OVER (PARTITION BY event_date, league_type" +
+				" ORDER BY MIN(created_at) DESC, official_event_id ASC) AS position",
+		).
+		Group("official_event_id, league_type, event_date")
 
 	if leagueType != 0 {
-		query = query.Where("league_type = ?", leagueType)
+		events = events.Where("league_type = ?", leagueType)
 	}
 
 	if !fromDate.IsZero() && !toDate.IsZero() {
-		query = query.Where("event_date >= ? AND event_date <= ?", fromDate, toDate)
+		events = events.Where("event_date >= ? AND event_date <= ?", fromDate, toDate)
 	}
 
+	// webapp が、開催日のページの先頭に並ぶ会場を入賞者を取らずに知るために、先頭の数件にだけ会場を付ける。
+	// official_events や shops の行が欠けていても、結果のあるイベントは落とさないので LEFT JOIN にする
 	var rows []*cityleagueResultEventRow
-	if tx := query.Order("event_date DESC, league_type ASC, official_event_id ASC").Scan(&rows); tx.Error != nil {
+	if tx := i.db.Table("(?) AS events", events).
+		Select(
+			"events.official_event_id, events.league_type, events.event_date,"+
+				" COALESCE(official_events.shop_name, '') AS shop_name,"+
+				" COALESCE(prefectures.name, '') AS prefecture_name",
+		).
+		Joins(
+			"LEFT JOIN official_events ON official_events.id = events.official_event_id AND events.position <= ?",
+			cityleagueResultEventVenueCount,
+		).
+		Joins("LEFT JOIN shops ON shops.id = official_events.shop_id").
+		Joins("LEFT JOIN prefectures ON prefectures.id = shops.prefecture_id").
+		Order("events.event_date DESC, events.league_type ASC, events.position ASC").
+		Scan(&rows); tx.Error != nil {
 		logError(ctx, tx.Error)
 		return nil, tx.Error
 	}
@@ -59,6 +90,8 @@ func (i *CityleagueResult) FindEvents(
 			row.OfficialEventId,
 			row.LeagueType,
 			row.EventDate,
+			row.ShopName,
+			row.PrefectureName,
 		))
 	}
 

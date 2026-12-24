@@ -24,6 +24,10 @@ type CityleagueResultEventResponse struct {
 	OfficialEventId uint      `json:"official_event_id"`
 	LeagueType      uint      `json:"league_type"`
 	Date            time.Time `json:"date"`
+	// 会場。同じ日・同じリーグの先頭の数件にだけ付く(開催日のページの先頭に並ぶ大会)。
+	// 全件に付けると応答が倍近くになり、受け取る webapp のキャッシュの上限(2MB)に早く届くため
+	ShopName       string `json:"shop_name,omitempty"`
+	PrefectureName string `json:"prefecture_name,omitempty"`
 }
 
 type CityleagueResultGetEventsResponse struct {

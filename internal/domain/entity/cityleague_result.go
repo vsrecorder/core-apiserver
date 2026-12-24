@@ -29,22 +29,29 @@ func NewEventResult(
 }
 
 // CityleagueResultEvent は結果が登録されているイベントを、入賞者を含めずに表す。
-// sitemap の生成のように、イベントの識別子と開催日だけを必要とする用途で使う。
+// sitemap の生成のように、入賞者を必要としない用途で使う。
 type CityleagueResultEvent struct {
 	OfficialEventId uint
 	LeagueType      uint
 	EventDate       time.Time
+	// 会場の店舗名と都道府県。同じ日・同じリーグの先頭の数件にだけ入れ、ほかは空文字
+	ShopName       string
+	PrefectureName string
 }
 
 func NewCityleagueResultEvent(
 	officialEventId uint,
 	leagueType uint,
 	eventDate time.Time,
+	shopName string,
+	prefectureName string,
 ) *CityleagueResultEvent {
 	return &CityleagueResultEvent{
 		OfficialEventId: officialEventId,
 		LeagueType:      leagueType,
 		EventDate:       eventDate,
+		ShopName:        shopName,
+		PrefectureName:  prefectureName,
 	}
 }
 

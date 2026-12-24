@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,7 +53,7 @@ func test_CityleagueResultController_GetEvents(t *testing.T) {
 
 	t.Run("正常系_クエリパラメータ無しの場合は全リーグ・全期間が対象になる", func(t *testing.T) {
 		cityleagueResultEvents := []*entity.CityleagueResultEvent{
-			{OfficialEventId: uint(952749), LeagueType: uint(1), EventDate: eventDate},
+			{OfficialEventId: uint(952749), LeagueType: uint(1), EventDate: eventDate, ShopName: "GIRAFULL京都店", PrefectureName: "京都府"},
 			{OfficialEventId: uint(952750), LeagueType: uint(2), EventDate: eventDate},
 		}
 
@@ -76,6 +77,11 @@ func test_CityleagueResultController_GetEvents(t *testing.T) {
 		require.Len(t, res.Events, 2)
 		require.Equal(t, uint(952749), res.Events[0].OfficialEventId)
 		require.Equal(t, uint(1), res.Events[0].LeagueType)
+		require.Equal(t, "GIRAFULL京都店", res.Events[0].ShopName)
+		require.Equal(t, "京都府", res.Events[0].PrefectureName)
+		// 会場の分からないイベントには、項目ごと付けない
+		require.Equal(t, 1, strings.Count(w.Body.String(), "shop_name"))
+		require.Equal(t, 1, strings.Count(w.Body.String(), "prefecture_name"))
 		require.Equal(t, uint(952750), res.Events[1].OfficialEventId)
 
 		// 入賞者を含めないことがこのエンドポイントの目的なので、応答に results が現れないことを確かめる

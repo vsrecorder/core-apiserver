@@ -3,6 +3,7 @@ package infrastructure
 import (
 	"context"
 	"database/sql/driver"
+	"fmt"
 	"regexp"
 	"testing"
 	"time"
@@ -54,6 +55,13 @@ func TestCityleagueResultInfrastructure(t *testing.T) {
 }
 
 // leagueType が 0 かつ期間の指定が無い場合、絞り込み条件を付けずに全イベントを返す。
+const cityleagueResultEventsSelect = `SELECT events.official_event_id, events.league_type, events.event_date, COALESCE(official_events.shop_name, '') AS shop_name, COALESCE(prefectures.name, '') AS prefecture_name FROM (SELECT official_event_id, league_type, event_date, ROW_NUMBER() OVER (PARTITION BY event_date, league_type ORDER BY MIN(created_at) DESC, official_event_id ASC) AS position FROM "cityleague_results"`
+
+// venueArg は、会場を付ける件数のプレースホルダの番号(絞り込みの条件より後ろに来る)
+func cityleagueResultEventsJoin(venueArg int) string {
+	return fmt.Sprintf(` GROUP BY official_event_id, league_type, event_date) AS events LEFT JOIN official_events ON official_events.id = events.official_event_id AND events.position <= $%d LEFT JOIN shops ON shops.id = official_events.shop_id LEFT JOIN prefectures ON prefectures.id = shops.prefecture_id ORDER BY events.event_date DESC, events.league_type ASC, events.position ASC`, venueArg)
+}
+
 func test_CityleagueResultInfrastructure_FindEvents(t *testing.T) {
 	r, mock, err := setup4CityleagueResultInfrastructure()
 	require.NoError(t, err)
@@ -62,18 +70,18 @@ func test_CityleagueResultInfrastructure_FindEvents(t *testing.T) {
 	require.NoError(t, err)
 
 	values := [][]driver.Value{
-		{uint(952749), uint(1), eventDate},
-		{uint(952750), uint(2), eventDate},
+		{uint(952749), uint(1), eventDate, "GIRAFULL京都店", "京都府"},
+		{uint(952750), uint(2), eventDate, "", ""},
 	}
 
-	rows := sqlmock.NewRows([]string{"official_event_id", "league_type", "event_date"})
+	rows := sqlmock.NewRows([]string{"official_event_id", "league_type", "event_date", "shop_name", "prefecture_name"})
 	for _, value := range values {
 		rows.AddRow(value...)
 	}
 
 	mock.ExpectQuery(regexp.QuoteMeta(
-		`SELECT DISTINCT "official_event_id","league_type","event_date" FROM "cityleague_results" ORDER BY event_date DESC, league_type ASC, official_event_id ASC`,
-	)).WillReturnRows(rows)
+		cityleagueResultEventsSelect + cityleagueResultEventsJoin(1),
+	)).WithArgs(2).WillReturnRows(rows)
 
 	ret, err := r.FindEvents(context.Background(), 0, time.Time{}, time.Time{})
 	require.NoError(t, err)
@@ -83,6 +91,8 @@ func test_CityleagueResultInfrastructure_FindEvents(t *testing.T) {
 	require.Equal(t, uint(952749), ret[0].OfficialEventId)
 	require.Equal(t, uint(1), ret[0].LeagueType)
 	require.Equal(t, eventDate, ret[0].EventDate)
+	require.Equal(t, "GIRAFULL京都店", ret[0].ShopName)
+	require.Equal(t, "京都府", ret[0].PrefectureName)
 	require.Equal(t, uint(952750), ret[1].OfficialEventId)
 	require.Equal(t, uint(2), ret[1].LeagueType)
 }
@@ -95,12 +105,12 @@ func test_CityleagueResultInfrastructure_FindEventsWithLeagueType(t *testing.T) 
 	eventDate, err := time.Parse(time.RFC3339, "2026-04-30T00:00:00Z")
 	require.NoError(t, err)
 
-	rows := sqlmock.NewRows([]string{"official_event_id", "league_type", "event_date"}).
-		AddRow(uint(952749), uint(1), eventDate)
+	rows := sqlmock.NewRows([]string{"official_event_id", "league_type", "event_date", "shop_name", "prefecture_name"}).
+		AddRow(uint(952749), uint(1), eventDate, "GIRAFULL京都店", "京都府")
 
 	mock.ExpectQuery(regexp.QuoteMeta(
-		`SELECT DISTINCT "official_event_id","league_type","event_date" FROM "cityleague_results" WHERE league_type = $1 ORDER BY event_date DESC, league_type ASC, official_event_id ASC`,
-	)).WithArgs(uint(1)).WillReturnRows(rows)
+		cityleagueResultEventsSelect+` WHERE league_type = $1`+cityleagueResultEventsJoin(2),
+	)).WithArgs(uint(1), 2).WillReturnRows(rows)
 
 	ret, err := r.FindEvents(context.Background(), 1, time.Time{}, time.Time{})
 	require.NoError(t, err)
@@ -120,12 +130,12 @@ func test_CityleagueResultInfrastructure_FindEventsWithTerm(t *testing.T) {
 	toDate, err := time.Parse(time.RFC3339, "2026-04-30T00:00:00Z")
 	require.NoError(t, err)
 
-	rows := sqlmock.NewRows([]string{"official_event_id", "league_type", "event_date"}).
-		AddRow(uint(952749), uint(1), toDate)
+	rows := sqlmock.NewRows([]string{"official_event_id", "league_type", "event_date", "shop_name", "prefecture_name"}).
+		AddRow(uint(952749), uint(1), toDate, "GIRAFULL京都店", "京都府")
 
 	mock.ExpectQuery(regexp.QuoteMeta(
-		`SELECT DISTINCT "official_event_id","league_type","event_date" FROM "cityleague_results" WHERE event_date >= $1 AND event_date <= $2 ORDER BY event_date DESC, league_type ASC, official_event_id ASC`,
-	)).WithArgs(fromDate, toDate).WillReturnRows(rows)
+		cityleagueResultEventsSelect+` WHERE event_date >= $1 AND event_date <= $2`+cityleagueResultEventsJoin(3),
+	)).WithArgs(fromDate, toDate, 2).WillReturnRows(rows)
 
 	ret, err := r.FindEvents(context.Background(), 0, fromDate, toDate)
 	require.NoError(t, err)
@@ -140,10 +150,10 @@ func test_CityleagueResultInfrastructure_FindEventsReturnsEmptySlice(t *testing.
 	r, mock, err := setup4CityleagueResultInfrastructure()
 	require.NoError(t, err)
 
-	rows := sqlmock.NewRows([]string{"official_event_id", "league_type", "event_date"})
+	rows := sqlmock.NewRows([]string{"official_event_id", "league_type", "event_date", "shop_name", "prefecture_name"})
 
 	mock.ExpectQuery(regexp.QuoteMeta(
-		`SELECT DISTINCT "official_event_id","league_type","event_date" FROM "cityleague_results"`,
+		cityleagueResultEventsSelect,
 	)).WillReturnRows(rows)
 
 	ret, err := r.FindEvents(context.Background(), 0, time.Time{}, time.Time{})

@@ -2398,6 +2398,80 @@ func TestIntegrationCityleagueResultFindByPlayerId(t *testing.T) {
 	})
 }
 
+// 結果のあるイベントの一覧は、同じ日・同じリーグの中を結果の一覧(FindByTerm)と同じ並びで返す。
+func TestIntegrationCityleagueResultFindEvents(t *testing.T) {
+	db := setupIntegrationDB(t, "cityleague_results", "official_events", "players")
+
+	date := time.Date(2026, 4, 12, 0, 0, 0, 0, time.Local)
+	base := time.Date(2026, 4, 13, 3, 0, 0, 0, time.Local)
+
+	require.NoError(t, db.Exec(
+		`INSERT INTO shops (id, name, term, prefecture_id) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
+		9001, "ポケモンカードステーション・テスト", 1, 13,
+	).Error)
+
+	for _, e := range []struct {
+		id         uint
+		leagueType uint
+		shopId     any
+		shopName   any
+		addedAt    time.Time
+	}{
+		{952749, 1, nil, "先に追加", base},
+		{952750, 1, 9001, "後から追加", base.Add(time.Hour)},
+		{952751, 1, 9001, "同時に追加", base},
+		{952752, 3, nil, nil, base.Add(2 * time.Hour)},
+	} {
+		require.NoError(t, db.Exec(
+			`INSERT INTO official_events (id, title, address, date, shop_id, shop_name) VALUES (?, ?, ?, ?, ?, ?)`,
+			e.id, "シティリーグ2026", "東京都", date, e.shopId, e.shopName,
+		).Error)
+		// 同じイベントの入賞者は、取り込みの間隔ぶん少しずつ遅れて入る
+		for n, playerId := range []string{"1000000001", "1000000002"} {
+			require.NoError(t, db.Create(&model.CityleagueResult{
+				CityleagueScheduleId: "2026s4",
+				OfficialEventId:      e.id,
+				LeagueType:           e.leagueType,
+				EventDate:            date,
+				PlayerId:             playerId,
+				Rank:                 uint(n + 1),
+			}).Error)
+			require.NoError(t, db.Exec(
+				`UPDATE cityleague_results SET created_at = ? WHERE official_event_id = ? AND player_id = ?`,
+				e.addedAt.Add(time.Duration(n)*time.Second), e.id, playerId,
+			).Error)
+		}
+	}
+
+	r := NewCityleagueResult(db)
+
+	events, err := r.FindEvents(context.Background(), 0, time.Time{}, time.Time{})
+	require.NoError(t, err)
+
+	ids := []uint{}
+	shopNames := []string{}
+	prefectureNames := []string{}
+	for _, event := range events {
+		ids = append(ids, event.OfficialEventId)
+		shopNames = append(shopNames, event.ShopName)
+		prefectureNames = append(prefectureNames, event.PrefectureName)
+	}
+	require.Equal(t, []uint{952750, 952749, 952751, 952752}, ids)
+	// 会場は、同じ日・同じリーグの先頭2件にだけ付く
+	require.Equal(t, []string{"後から追加", "先に追加", "", ""}, shopNames)
+	require.Equal(t, []string{"東京都", "", "", ""}, prefectureNames)
+
+	// リーグで絞った結果の一覧と、イベントの並びが同じ
+	results, err := r.FindByTerm(context.Background(), 1, date, date)
+	require.NoError(t, err)
+
+	resultIds := []uint{}
+	for _, result := range results {
+		resultIds = append(resultIds, result.OfficialEventId)
+	}
+	require.Equal(t, ids[:3], resultIds)
+}
+
 // シティリーグのシーズン(cityleague_schedule_id)で絞り込む FindByCityleagueScheduleId。
 // 以前は存在しない列(cityleague_id)を条件にしていて必ず SQL エラーになっていた。
 // sqlmock は生成された SQL の文字列しか見ないため、列の有無は実DBで確かめる。

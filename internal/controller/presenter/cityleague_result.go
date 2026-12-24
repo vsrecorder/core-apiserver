@@ -24,6 +24,8 @@ func NewCityleagueResultGetEventsResponse(
 				cityleagueResultEvent.EventDate.Day(),
 				0, 0, 0, 0, time.Local,
 			),
+			ShopName:       cityleagueResultEvent.ShopName,
+			PrefectureName: cityleagueResultEvent.PrefectureName,
 		})
 	}
 

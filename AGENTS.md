@@ -92,7 +92,7 @@ authentication → authorization → validation → ハンドラ
 - ハンドラはusecaseを呼び、`presenter.NewXxxResponse(...)` でdtoへ変換して返す。
 - `authentication.OptionalAuthenticationMiddleware` はトークン無しを許容し `uid` を空文字にする。
   使うのは「公開されていれば誰でも見られる個別取得」（`GET /records/:id`・`/decks/:id`・
-  `/deckcodes/:id`・`/records/:id/matches`・みんなの公開デッキ・`/unofficial_events/:id` など）。
+  `/deckcodes/:id`・`/records/:id/matches`・`/unofficial_events/:id` など）。
   公開範囲は認可ミドルウェア（`XxxGetByIdAuthorizationMiddleware`）か usecase が `private_flg` と
   uid で決め、uid が空でも非公開のものは返さない。
 - 一覧（`GET /records`・`GET /decks`）は必須認証で、本人の一覧だけを返す。以前は未認証なら

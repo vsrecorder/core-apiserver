@@ -459,26 +459,10 @@ func main() {
 		),
 	).RegisterRoute(relativePath)
 
-	controller.NewDeckCodePost(
-		r,
-		infrastructure.NewDeckCodePost(db),
-		infrastructure.NewDeck(db),
-		usecase.NewDeckCodePost(
-			infrastructure.NewDeckCodePost(db),
-			infrastructure.NewDeck(db),
-			infrastructure.NewDeckCode(db),
-			infrastructure.NewUser(db),
-			infrastructure.NewEnvironment(db),
-			infrastructure.NewChampionshipSeries(db),
-			usecase.NewDesignation(
-				infrastructure.NewDesignation(db),
-				infrastructure.NewDesignationStats(db),
-				infrastructure.NewChampionshipSeries(db),
-				infrastructure.NewUserPlayer(db),
-			),
-			infrastructure.NewDeckCard(infrastructure.DeckCardAPIBaseURLFromEnv()),
-		),
-	).RegisterRoute(relativePath)
+	// みんなの公開デッキ(/deck_code_posts・/users/:id/deck_code_posts・/decks/:id/deck_code_posts)は
+	// 2026-12-25 に提供を終了したので、API を登録しない(controller.NewDeckCodePost)。
+	// 経緯と、残してあるもの(テーブル・退会時の削除・デッキの操作に連動した取り下げ)は
+	// adr/deck-code-posts.md の「提供の終了」を参照。
 
 	controller.NewUserPlayer(
 		logger,

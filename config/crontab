@@ -98,36 +98,10 @@ TZ=Asia/Tokyo
 #   購読者にはアプリ内通知に加えて push を送る(B1_EXECUTION_STEPS.md Step 2-2)。
 #   鍵を配布したら3本とも再ビルドしてから次の実行を待つこと。
 
-# ── みんなの公開デッキ いいねのまとめ通知（cmd/notify-deck-code-post-likes）──
-# 毎日 21:00 JST。前日(0:00〜24:00)に自分の公開デッキへ付いたいいねを投稿ごとに1通にまとめて、
-# 投稿者へアプリ内通知(+push)を作成する。文面は定型で、いいねした人が書いた文章は流れない。
-# 同じ投稿・同じ日の通知は二重に作らないため、多重起動しても安全。
-# 対象日は -date=YYYY-MM-DD で指定でき、未指定なら前日。
-# 検証時は -dry-run=true にすると対象をログ出力するだけで通知は作られない。
-# -notify-slack は、途中で止まったときに Slack へ知らせる(通知先は .env の SLACK_WEBHOOK_URL)。
-# 毎日 21:00 JST — みんなの公開デッキ いいねのまとめ通知
-0 21 * * * cd /home/ubuntu/vsrecorder/core-apiserver && DB_MAX_OPEN_CONNS=5 flock -n /run/lock/vsrecorder-notify-deck-code-post-likes.lock /home/ubuntu/vsrecorder/core-apiserver/bin/notify-deck-code-post-likes -dry-run=false -notify-slack >> /var/log/vsrecorder/deck-code-post-likes.log 2>&1
-
-# ── みんなの公開デッキ 公式アカウントの自動いいね（cmd/auto-like-deck-code-posts）──
-# 10分ごと。みんなの公開デッキへ投稿されたデッキに、運営の公式アカウント(.env の
-# OFFICIAL_USER_ID)でいいねを付ける。公開しても反応が無いと投稿は続かないため、運営が
-# 最初の1つを必ず付ける。
-#
-# 対象は「公開中(取り下げ・運営の非表示でない)で、公式アカウントがまだいいねしていない投稿」。
-# 公式アカウント自身の投稿には付けない。未いいねの投稿だけを対象にし、書き込みも
-# ON CONFLICT DO NOTHING なので、多重起動・再実行しても二重には付かない。1回の実行で付ける
-# 上限は既定200件(-limit)で、超えた分は次の実行が拾う。
-#
-# ここで付けたいいねは投稿者へのまとめ通知には出ない(21:00 の notify-deck-code-post-likes が
-# 同じ OFFICIAL_USER_ID を集計から除く)。自動で全投稿に付くため、通知すると毎日同じ文面が
-# 投稿者全員へ届き、人が押したいいねの知らせが埋もれるため。
-#
-# OFFICIAL_USER_ID が未設定なら何もせず終了コード1で終わる(設定漏れに気付けるようにしてある)。
-# 初回に過去の投稿へまとめて付けるときは、cron を待たず手で1回実行する
-# (例: bin/auto-like-deck-code-posts -limit=1000 -dry-run=false)。
-# 検証時は -dry-run=true にすると対象をログ出力するだけでいいねは付かない。
-# 10分ごと — みんなの公開デッキへ公式アカウントで自動いいね
-*/10 * * * * cd /home/ubuntu/vsrecorder/core-apiserver && DB_MAX_OPEN_CONNS=5 flock -n /run/lock/vsrecorder-auto-like-deck-code-posts.lock /home/ubuntu/vsrecorder/core-apiserver/bin/auto-like-deck-code-posts -dry-run=false >> /var/log/vsrecorder/auto-like-deck-code-posts.log 2>&1
+# ※ みんなの公開デッキは 2026-12-25 に提供を終了した。毎日 21:00 のいいねのまとめ通知
+#   (notify-deck-code-post-likes)と 10分ごとの公式アカウントの自動いいね(auto-like-deck-code-posts)は
+#   ここから外してある。本番の crontab にこの 2 行が残っていたら消すこと(残っていても、公開中の
+#   投稿が無いので何もせずに終わる)。経緯は adr/deck-code-posts.md の「提供の終了」。
 
 # ── FirebaseとDBのユーザー突合(cmd/check-firebase-users)──
 # 30分ごと。Firebase Authentication のユーザーと、DBの有効なユーザー(deleted_at IS NULL)を

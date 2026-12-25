@@ -113,8 +113,6 @@ adr/                   # アーキテクチャ・デシジョン・レコード
 | [`notify-period-report`](cmd/notify-period-report/) | 毎日 12:00 | 月の初日に先月の、新しい環境の初日に終わった環境のバトルレポートができたことを、その期間に1戦以上記録した人へ知らせます。該当しない日は何もしません。 |
 | [`notify-weekend-reminder`](cmd/notify-weekend-reminder/) | 毎週金曜 20:00 | 今週まだ記録が無い push 購読者へ、週末の記録を思い出してもらう通知（アプリ内通知 + push）を作ります。 |
 | [`notify-streak-nudge`](cmd/notify-streak-nudge/) | 毎週日曜 20:00 | 今週記録しないとストリークが途切れる瀬戸際のユーザーへ、途切れ防止のアプリ内通知を作ります。フリーズでまだ救える人は対象にしません。 |
-| [`notify-deck-code-post-likes`](cmd/notify-deck-code-post-likes/) | 毎日 21:00 | みんなの公開デッキの投稿へ前日に付いたいいねを、投稿ごとに1通にまとめて投稿者へ知らせます。運営の公式アカウントのいいねは数えません。 |
-| [`auto-like-deck-code-posts`](cmd/auto-like-deck-code-posts/) | 10分ごと | みんなの公開デッキへの新しい投稿に、運営の公式アカウント（`.env` の `OFFICIAL_USER_ID`）でいいねを付けます。`-since` / `-limit` で対象を絞れます。 |
 | [`generate-deck-name-aliases`](cmd/generate-deck-name-aliases/) | 毎週月曜 6:00 | 「デッキ名とスプライトを両方登録している記録」から代表構成を求め、週次デッキ使用率でスプライト未設定の票を救済するためのデッキ名エイリアス辞書（`deck_name_aliases`）を作ります。候補の一覧は標準出力に表で出します。 |
 
 `check-firebase-users`（30分ごと）と `check-push-health`（毎日 22:00）も cron で動いています。この2つは読み取り専用なので、下の「調査・確認ツール」に載せています。
@@ -128,8 +126,19 @@ adr/                   # アーキテクチャ・デシジョン・レコード
 | [`sync-pokemon-avatars`](cmd/sync-pokemon-avatars/) | 公式サイト（プレイヤーズクラブ）のアバター一覧API から `avatarList` を取得し、`pokemon_avatars` テーブルへ upsert します。既定は `-dry-run=true`（取得件数と新規・既存の内訳の確認のみ）です。2026-11 時点では取得先が当方サーバからの通信を遮断しているため、実行しても取得で失敗します（cron にも載せていません）。 |
 | [`repair-streaks`](cmd/repair-streaks/) | 何らかの理由で `user_streaks` が現存の `records` と食い違った場合に、`records` の日付からゼロから週次ストリーク状態を再計算し、行ごと上書きして復旧します。`-dry-run` / `-user-id` フラグを持ちます。 |
 | [`purge-deleted-user-data`](cmd/purge-deleted-user-data/) | 退会したユーザー (`deleted_at IS NOT NULL`) に紐づくデータを、論理削除済みかどうかを問わず**物理削除**します。対象は `-user-id` で指定した1ユーザーのみで、退会済みでなければ何もしません。`users` の行は残したまま `purged_at` へ実行日時を記録し（`list-deleted-users` の一覧から外れます）、他ユーザーの対戦記録に残る `opponents_user_id` も書き換えません。既定は `-dry-run=true`（件数の確認のみ）で、削除は1トランザクション + 実行前の確認 + 削除後の検算つきです。 |
-| [`hide-deck-code-post`](cmd/hide-deck-code-post/) | みんなの公開デッキの投稿を運営が非表示にする / 解除します。対象は `-post-id` または `-user-id` で指定し、既定は `-dry-run=true`(対象の確認のみ)。非表示にした投稿は一覧・個別ページ・いいね・取り込みの対象から外れ、投稿者には「運営により非表示」と表示されます。そのデッキコードは取り下げた後も公開し直せません(`-unhide` で解除)。 |
-| [`backfill-deck-code-post-acespec`](cmd/backfill-deck-code-post-acespec/) | みんなの公開デッキの投稿のうち ACE SPEC が空のものを deckcard-api で判定し直して埋めます。公開時の判定が失敗した投稿の取りこぼしを後から回収する用途で、埋めた投稿は個別ページを1回取得して OGP 画像も作り直します(`-refresh-ogp=false` で省略)。`-dry-run` / `-user-id` / `-post-id` / `-limit` を持ちます。 |
+| [`notify-announcement`](cmd/notify-announcement/) | 運営からのお知らせ（機能の提供の終了など）を、退会していない利用者全員のアプリ内通知へ配ります（push は送りません）。タイトル（`-title`）・本文（`-body`）・押したときの移動先（`-link-url`、サイト内のパス）を指定します。通知ベルではタイトルは1行・本文は2行までしか出ません（幅 360px の画面で、タイトルは全角14文字、本文は全角36文字ほどが目安）。同じ本文のお知らせは二重に届かないので、途中で止まっても同じ引数で流し直せます。既定は `-dry-run=true`（配る人数の確認のみ）で、`-user-id` で1人に絞れます。 |
+
+### 提供を終了した機能のバッチ（みんなの公開デッキ）
+
+みんなの公開デッキは 2026-12-25 に提供を終了しました（経緯は [adr/deck-code-posts.md](adr/deck-code-posts.md) の「提供の終了」）。API は外してあり、次のバッチは cron から外したうえで残してあります。テーブル（`deck_code_posts` ほか）とあわせて、後片付けのときに消します。
+
+| コマンド | 説明 |
+| -------- | ---- |
+| [`close-deck-code-posts`](cmd/close-deck-code-posts/) | 取り下げていない投稿をすべて取り下げます（提供の終了のときに1回流すためのもの）。投稿者が自分で取り下げたときと同じく、その投稿のいいねを消して `unpublished_at` を入れます。デッキ・デッキコード・対戦記録には触りません。既定は `-dry-run=true`（対象の確認のみ）で、`-user-id` で1人に絞れます。 |
+| [`notify-deck-code-post-likes`](cmd/notify-deck-code-post-likes/) | 投稿へ前日に付いたいいねを、投稿ごとに1通にまとめて投稿者へ知らせていました（毎日 21:00）。公開中の投稿が無いので、流しても何も送りません。 |
+| [`auto-like-deck-code-posts`](cmd/auto-like-deck-code-posts/) | 新しい投稿に、運営の公式アカウント（`.env` の `OFFICIAL_USER_ID`）でいいねを付けていました（10分ごと）。公開中の投稿が無いので、流しても何も付けません。 |
+| [`hide-deck-code-post`](cmd/hide-deck-code-post/) | 投稿を運営が非表示にする / 解除するためのものでした。 |
+| [`backfill-deck-code-post-acespec`](cmd/backfill-deck-code-post-acespec/) | ACE SPEC が空の投稿を deckcard-api で判定し直して埋めるためのものでした。 |
 
 ### 調査・確認ツール
 

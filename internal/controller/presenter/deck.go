@@ -2,6 +2,7 @@ package presenter
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"time"
 
 	"github.com/vsrecorder/core-apiserver/internal/controller/dto"
@@ -35,13 +36,36 @@ func newDeckResponse(deck *entity.Deck) dto.DeckResponse {
 	}
 }
 
+/*
+ * encodeDeckSortCursor は、並び(sort)を指定した一覧の、デッキ1件ぶんのカーソルを作る
+ * (helper.ParseQueryDeckSortCursor と対)。並べ替えの値と登録日時を持つ。
+ * 登録日時は切り捨てずに持つ(同じ値のデッキどうしの順を、登録日時だけで決めるため)。
+ */
+func encodeDeckSortCursor(sort string, value string, createdAt time.Time) string {
+	b, _ := json.Marshal(struct {
+		Sort      string `json:"sort"`
+		Value     string `json:"value"`
+		CreatedAt string `json:"created_at"`
+	}{
+		Sort:      sort,
+		Value:     value,
+		CreatedAt: createdAt.Format(time.RFC3339Nano),
+	})
+	return base64.StdEncoding.EncodeToString(b)
+}
+
 // newDeckDataList はカーソルページング用の DeckData 配列を作る。
-func newDeckDataList(decks []*entity.Deck) []*dto.DeckData {
+// カーソルは、登録の新しい順(sort が空)なら登録日時、並びを指定したときは並べ替えの値と登録日時。
+func newDeckDataList(decks []*entity.Deck, sort string) []*dto.DeckData {
 	ret := []*dto.DeckData{}
 	for _, deck := range decks {
 		res := newDeckResponse(deck)
+		cursor := base64.StdEncoding.EncodeToString([]byte(deck.CreatedAt.Format(time.RFC3339)))
+		if sort != "" {
+			cursor = encodeDeckSortCursor(sort, deck.ListSortValue, deck.CreatedAt)
+		}
 		ret = append(ret, &dto.DeckData{
-			Cursor: base64.StdEncoding.EncodeToString([]byte(deck.CreatedAt.Format(time.RFC3339))),
+			Cursor: cursor,
 			Data:   &res,
 		})
 	}
@@ -90,19 +114,24 @@ func NewDeckGetByIdResponse(
 	}
 }
 
+// NewDeckGetByUserIdResponse は本人のデッキの一覧の応答を作る。
+// sort は一覧の並び(各デッキのカーソルの形を決める)。totalCount は条件に当たるデッキの件数で、nil なら項目ごと省く。
 func NewDeckGetByUserIdResponse(
 	archived bool,
 	limit int,
 	offset int,
 	cursor time.Time,
+	sort string,
+	totalCount *int,
 	decks []*entity.Deck,
 ) *dto.DeckGetByUserIdResponse {
 	return &dto.DeckGetByUserIdResponse{
-		Archived: archived,
-		Limit:    limit,
-		Offset:   offset,
-		Cursor:   base64.StdEncoding.EncodeToString([]byte(cursor.Format(time.RFC3339))),
-		Decks:    newDeckDataList(decks),
+		Archived:   archived,
+		Limit:      limit,
+		Offset:     offset,
+		Cursor:     base64.StdEncoding.EncodeToString([]byte(cursor.Format(time.RFC3339))),
+		TotalCount: totalCount,
+		Decks:      newDeckDataList(decks, sort),
 	}
 }
 

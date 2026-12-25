@@ -57,10 +57,13 @@ type RecordGetByIdResponse struct {
 }
 
 type RecordGetByUserIdResponse struct {
-	Limit   int           `json:"limit"`
-	Offset  int           `json:"offset"`
-	Cursor  string        `json:"cursor"`
-	Records []*RecordData `json:"records"`
+	Limit  int    `json:"limit"`
+	Offset int    `json:"offset"`
+	Cursor string `json:"cursor"`
+	// TotalCount は、同じ絞り込みに当たる記録の件数(続きをすべて辿ったときの合計)。
+	// 先頭のページ(カーソルなし・offset 0)でだけ返す。続きのページと、数えられなかったときは項目ごと省く。
+	TotalCount *int          `json:"total_count,omitempty"`
+	Records    []*RecordData `json:"records"`
 }
 
 type RecordCreateResponse struct {

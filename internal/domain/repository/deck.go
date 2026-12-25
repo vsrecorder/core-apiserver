@@ -25,10 +25,13 @@ type DeckInterface interface {
 		id string,
 	) (*entity.Deck, error)
 
-	// FindByUserIdWithFilter は uid のデッキを、絞り込み(filter)を効かせて新しい順(登録した順)に返す。
+	// FindByUserIdWithFilter は uid のデッキを、絞り込み(filter)を効かせて返す。並びは登録の新しい順で、
+	// filter.Sort があればその並び(entity.DeckListSort*。同じ値どうしは登録の新しい順)。
 	// archivedFlg が false なら利用中、true ならアーカイブ済みのデッキ。
-	// cursor がゼロ値なら offset から、そうでなければ登録日時が cursor より前のデッキを返す。
-	// 利用中の一覧を先頭(cursor なし)から取るときだけ、お気に入りのデッキを先頭に置く。
+	// 登録の新しい順では、cursor がゼロ値なら offset から、そうでなければ登録日時が cursor より前のデッキを返す。
+	// 並びを指定したときは cursor を使わず、filter.SortCursor が nil なら offset から、そうでなければその続きを返す。
+	// 返すデッキの ListSortValue に並べ替えの値を入れる(並びを指定したときだけ)。
+	// 利用中の一覧を先頭(カーソルなし)から取るときだけ、お気に入りのデッキを先頭に置く。
 	//
 	// 実装は、どの絞り込みを指定しても user_id = uid の条件を外してはならない(一覧は本人のデッキだけを返す)。
 	// filter が nil なら絞り込まない。
@@ -41,6 +44,16 @@ type DeckInterface interface {
 		offset int,
 		cursor time.Time,
 	) ([]*entity.Deck, error)
+
+	// CountByUserIdWithFilter は、FindByUserIdWithFilter が同じ uid・archivedFlg・filter で返すデッキの件数
+	// (続きをすべて辿ったときの合計)を返す。並びとカーソルは見ない。
+	// 実装は、どの絞り込みを指定しても user_id = uid の条件を外してはならない。
+	CountByUserIdWithFilter(
+		ctx context.Context,
+		uid string,
+		archivedFlg bool,
+		filter *entity.DeckListFilter,
+	) (int, error)
 
 	// DeleteByUserId は退会時に、そのユーザのデッキ(アーカイブ済みを含む)と、
 	// それらのデッキに紐づくデッキコードをまとめて論理削除する。

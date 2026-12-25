@@ -137,6 +137,66 @@ func ParseQuerySingleCursor(ctx *gin.Context) (time.Time, error) {
 	return t, nil
 }
 
+// deckSortCursorJSON は、並びを指定したデッキの一覧のカーソルの中身(presenter の encodeDeckSortCursor と対)。
+type deckSortCursorJSON struct {
+	Sort      string `json:"sort"`
+	Value     string `json:"value"`
+	CreatedAt string `json:"created_at"`
+}
+
+/*
+ * ParseQueryDeckSortCursor は、並び(sort)を指定したデッキの一覧のカーソル(JSON の base64)を読む。
+ * カーソルが空なら nil(先頭から)。
+ *
+ * 次のカーソルはエラーにする(呼び出し側は 400 を返す)。黙って先頭から返すと、続きを取ったつもりの
+ * 呼び出し側が同じページを繰り返し受け取る。
+ *   - 別の並びで作ったカーソル(並びを変えたら先頭から取り直すこと)
+ *   - 値がその並びの形でない(recent は日付か空文字、matches は 0 以上の整数)
+ */
+func ParseQueryDeckSortCursor(ctx *gin.Context, sort string) (*entity.DeckListSortCursor, error) {
+	query := GetQueryCursor(ctx)
+
+	if query == "" {
+		return nil, nil
+	}
+
+	decodedQuery, err := base64.StdEncoding.DecodeString(query)
+	if err != nil {
+		return nil, err
+	}
+
+	var c deckSortCursorJSON
+	if err := json.Unmarshal(decodedQuery, &c); err != nil {
+		return nil, err
+	}
+
+	if c.Sort != sort {
+		return nil, errors.New("cursor is for another sort")
+	}
+
+	switch sort {
+	case entity.DeckListSortRecent:
+		if c.Value != "" {
+			if _, err := time.Parse(time.DateOnly, c.Value); err != nil {
+				return nil, err
+			}
+		}
+	case entity.DeckListSortMatches:
+		if count, err := strconv.Atoi(c.Value); err != nil || count < 0 {
+			return nil, errors.New("invalid cursor value")
+		}
+	default:
+		return nil, errors.New("invalid sort")
+	}
+
+	createdAt, err := time.Parse(time.RFC3339Nano, c.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+
+	return &entity.DeckListSortCursor{Value: c.Value, CreatedAt: createdAt}, nil
+}
+
 type cursorJSON struct {
 	EventDate string `json:"event_date"`
 	CreatedAt string `json:"created_at"`

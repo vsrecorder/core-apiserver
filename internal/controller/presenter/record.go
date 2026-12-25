@@ -47,11 +47,14 @@ func NewRecordGetByIdResponse(
 	}
 }
 
+// NewRecordGetByUserIdResponse は本人の記録の一覧の応答を作る。
+// totalCount は絞り込みに当たる記録の件数で、nil なら項目ごと省く。
 func NewRecordGetByUserIdResponse(
 	limit int,
 	offset int,
 	cursorEventDate time.Time,
 	cursorCreatedAt time.Time,
+	totalCount *int,
 	records []*entity.Record,
 ) *dto.RecordGetByUserIdResponse {
 	ret := []*dto.RecordData{}
@@ -81,10 +84,11 @@ func NewRecordGetByUserIdResponse(
 	}
 
 	return &dto.RecordGetByUserIdResponse{
-		Limit:   limit,
-		Offset:  offset,
-		Cursor:  encodeCursor(cursorEventDate, cursorCreatedAt),
-		Records: ret,
+		Limit:      limit,
+		Offset:     offset,
+		Cursor:     encodeCursor(cursorEventDate, cursorCreatedAt),
+		TotalCount: totalCount,
+		Records:    ret,
 	}
 }
 

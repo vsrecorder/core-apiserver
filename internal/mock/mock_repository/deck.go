@@ -42,6 +42,21 @@ func (m *MockDeckInterface) EXPECT() *MockDeckInterfaceMockRecorder {
 	return m.recorder
 }
 
+// CountByUserIdWithFilter mocks base method.
+func (m *MockDeckInterface) CountByUserIdWithFilter(ctx context.Context, uid string, archivedFlg bool, filter *entity.DeckListFilter) (int, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountByUserIdWithFilter", ctx, uid, archivedFlg, filter)
+	ret0, _ := ret[0].(int)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountByUserIdWithFilter indicates an expected call of CountByUserIdWithFilter.
+func (mr *MockDeckInterfaceMockRecorder) CountByUserIdWithFilter(ctx, uid, archivedFlg, filter any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountByUserIdWithFilter", reflect.TypeOf((*MockDeckInterface)(nil).CountByUserIdWithFilter), ctx, uid, archivedFlg, filter)
+}
+
 // Delete mocks base method.
 func (m *MockDeckInterface) Delete(ctx context.Context, id string) error {
 	m.ctrl.T.Helper()

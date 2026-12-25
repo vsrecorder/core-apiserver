@@ -60,6 +60,13 @@ func encodeTestDeckCursor(createdAt time.Time) string {
 	return base64.StdEncoding.EncodeToString([]byte(createdAt.Format(time.RFC3339)))
 }
 
+// encodeTestDeckSortCursor は、並びを指定した一覧のカーソル(JSON の base64)を作る。
+// 不正な値も作れるよう、値と登録日時は文字列のまま受ける。
+func encodeTestDeckSortCursor(sort string, value string, createdAt string) string {
+	b, _ := json.Marshal(map[string]string{"sort": sort, "value": value, "created_at": createdAt})
+	return base64.StdEncoding.EncodeToString(b)
+}
+
 // cursorEq はカーソルの時刻を検証するgomockマッチャ。
 // カーソルはRFC3339の文字列を経由して復元されるため、モノトニッククロックや
 // Locationのポインタがリクエスト前の値と一致せず、gomock既定のDeepEqualでは
@@ -441,6 +448,7 @@ func test_DeckController_GetByUserId(t *testing.T) {
 		}
 
 		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, archived, &entity.DeckListFilter{}, limit, offset, time.Time{}).Return(decks, nil)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, archived, &entity.DeckListFilter{}).Return(1, nil)
 
 		w := httptest.NewRecorder()
 
@@ -474,6 +482,7 @@ func test_DeckController_GetByUserId(t *testing.T) {
 		decks[0].ArchivedAt = time.Now().Local()
 
 		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, archived, &entity.DeckListFilter{}, limit, offset, time.Time{}).Return(decks, nil)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, archived, &entity.DeckListFilter{}).Return(1, nil)
 
 		w := httptest.NewRecorder()
 
@@ -529,6 +538,7 @@ func test_DeckController_GetByUserId(t *testing.T) {
 		}
 
 		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, archived, &entity.DeckListFilter{}, limit, offset, time.Time{}).Return(decks, nil)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, archived, &entity.DeckListFilter{}).Return(1, nil)
 
 		w := httptest.NewRecorder()
 
@@ -603,6 +613,7 @@ func test_DeckController_GetByUserId(t *testing.T) {
 			},
 		}
 		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, true, want, helper.DefaultLimit, 0, time.Time{}).Return([]*entity.Deck{}, nil)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, true, want).Return(1, nil)
 
 		w := httptest.NewRecorder()
 		req, err := http.NewRequest("GET", DecksPath+"?"+query.Encode(), nil)
@@ -618,6 +629,7 @@ func test_DeckController_GetByUserId(t *testing.T) {
 	t.Run("正常系_期間の指定が無ければ使った期間は渡さない", func(t *testing.T) {
 		want := &entity.DeckListFilter{UsageStatus: entity.DeckListUsageStatusUsed}
 		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, false, want, helper.DefaultLimit, 0, time.Time{}).Return([]*entity.Deck{}, nil)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, false, want).Return(1, nil)
 
 		w := httptest.NewRecorder()
 		req, err := http.NewRequest("GET", DecksPath+"?usage_status=used", nil)
@@ -682,6 +694,186 @@ func test_DeckController_GetByUserId(t *testing.T) {
 			c.router.ServeHTTP(w, req)
 
 			require.Equal(t, http.StatusBadRequest, w.Code)
+		}
+	})
+
+	// 条件に当たるデッキの件数は、先頭のページでだけ数えて返す
+	t.Run("正常系_先頭のページは条件に当たる件数を返す", func(t *testing.T) {
+		want := &entity.DeckListFilter{UsageStatus: entity.DeckListUsageStatusUsed}
+		decks := []*entity.Deck{newTestDeck("01HD7Y3K8D6FDHMHTZ2GT41TN2", uid, "", false)}
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, false, want, helper.DefaultLimit, 0, time.Time{}).Return(decks, nil)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, false, want).Return(42, nil)
+
+		w := httptest.NewRecorder()
+		req, err := http.NewRequest("GET", DecksPath+"?usage_status=used", nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		var res dto.DeckGetByUserIdResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+
+		require.Equal(t, http.StatusOK, w.Code)
+		require.NotNil(t, res.TotalCount)
+		require.Equal(t, 42, *res.TotalCount)
+	})
+
+	// 0 件も「数えた結果」として返す(項目を省くのは、数えていないときだけ)
+	t.Run("正常系_件数が0でも項目を返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, false, &entity.DeckListFilter{}, helper.DefaultLimit, 0, time.Time{}).Return([]*entity.Deck{}, nil)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, false, &entity.DeckListFilter{}).Return(0, nil)
+
+		w := httptest.NewRecorder()
+		req, err := http.NewRequest("GET", DecksPath, nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Contains(t, w.Body.String(), `"total_count":0`)
+	})
+
+	// 件数は補助の表示なので、数えられなくても一覧は返す(項目ごと省く)
+	t.Run("正常系_件数を数えられなくても一覧は返す", func(t *testing.T) {
+		decks := []*entity.Deck{newTestDeck("01HD7Y3K8D6FDHMHTZ2GT41TN2", uid, "", false)}
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, false, &entity.DeckListFilter{}, helper.DefaultLimit, 0, time.Time{}).Return(decks, nil)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, false, &entity.DeckListFilter{}).Return(0, errors.New("db down"))
+
+		w := httptest.NewRecorder()
+		req, err := http.NewRequest("GET", DecksPath, nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		var res dto.DeckGetByUserIdResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Len(t, res.Decks, 1)
+		require.NotContains(t, w.Body.String(), "total_count")
+	})
+
+	// offset で途中から取るときは先頭のページではないので数えない(期待していない CountByUserIdWithFilter が呼ばれたら落ちる)
+	t.Run("正常系_offsetで途中から取るときは件数を数えない", func(t *testing.T) {
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, false, &entity.DeckListFilter{}, helper.DefaultLimit, 10, time.Time{}).Return([]*entity.Deck{}, nil)
+
+		w := httptest.NewRecorder()
+		req, err := http.NewRequest("GET", DecksPath+"?offset=10", nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		require.NotContains(t, w.Body.String(), "total_count")
+	})
+
+	// 並び(sort)はユースケースへ渡し、返したデッキのカーソルを次の要求にそのまま付けると続きが取れる
+	t.Run("正常系_並びを指定した一覧は並べ替えの値を持つカーソルで続きを取る", func(t *testing.T) {
+		for sort, value := range map[string]string{
+			entity.DeckListSortRecent:  "2026-12-20",
+			entity.DeckListSortMatches: "12",
+		} {
+			t.Run(sort, func(t *testing.T) {
+				deck := newTestDeck("01HD7Y3K8D6FDHMHTZ2GT41TN2", uid, "", false)
+				// 登録日時は秒より細かい桁まで持つ(カーソルで切り捨てないこと)
+				deck.CreatedAt = time.Date(2026, 10, 1, 10, 0, 0, 123456000, time.Local)
+				deck.ListSortValue = value
+
+				first := &entity.DeckListFilter{Sort: sort}
+				mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, false, first, helper.DefaultLimit, 0, time.Time{}).Return([]*entity.Deck{deck}, nil)
+				mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, false, first).Return(31, nil)
+
+				w := httptest.NewRecorder()
+				req, err := http.NewRequest("GET", DecksPath+"?sort="+sort, nil)
+				require.NoError(t, err)
+				setJWTAuthHeader(t, req, uid, secretKey)
+
+				c.router.ServeHTTP(w, req)
+
+				var res dto.DeckGetByUserIdResponse
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+				require.Equal(t, http.StatusOK, w.Code)
+				require.Len(t, res.Decks, 1)
+
+				// 続き。カーソルから並べ替えの値と登録日時が戻る。続きのページでは件数を数えない
+				// (期待していない CountByUserIdWithFilter が呼ばれたら落ちる)
+				mockUsecase.EXPECT().FindByUserIdWithFilter(
+					gomock.Any(), uid, false,
+					gomock.Cond(func(filter *entity.DeckListFilter) bool {
+						return filter.Sort == sort && filter.SortCursor != nil &&
+							filter.SortCursor.Value == value && filter.SortCursor.CreatedAt.Equal(deck.CreatedAt)
+					}),
+					helper.DefaultLimit, 0, time.Time{},
+				).Return([]*entity.Deck{}, nil)
+
+				w = httptest.NewRecorder()
+				req, err = http.NewRequest("GET", DecksPath+"?sort="+sort+"&cursor="+url.QueryEscape(res.Decks[0].Cursor), nil)
+				require.NoError(t, err)
+				setJWTAuthHeader(t, req, uid, secretKey)
+
+				c.router.ServeHTTP(w, req)
+
+				require.Equal(t, http.StatusOK, w.Code)
+				require.NotContains(t, w.Body.String(), "total_count")
+			})
+		}
+	})
+
+	// 最近使った順で、使っていないデッキ(並べ替えの値が空)のカーソルも続きに使える
+	t.Run("正常系_使っていないデッキのカーソルは空の値で渡る", func(t *testing.T) {
+		createdAt := time.Date(2026, 10, 1, 10, 0, 0, 0, time.Local)
+		cursor := encodeTestDeckSortCursor(entity.DeckListSortRecent, "", createdAt.Format(time.RFC3339Nano))
+
+		mockUsecase.EXPECT().FindByUserIdWithFilter(
+			gomock.Any(), uid, false,
+			gomock.Cond(func(filter *entity.DeckListFilter) bool {
+				return filter.SortCursor != nil && filter.SortCursor.Value == "" && filter.SortCursor.CreatedAt.Equal(createdAt)
+			}),
+			helper.DefaultLimit, 0, time.Time{},
+		).Return([]*entity.Deck{}, nil)
+
+		w := httptest.NewRecorder()
+		req, err := http.NewRequest("GET", DecksPath+"?sort=recent&cursor="+url.QueryEscape(cursor), nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+	})
+
+	// 知らない並び・並びに合わないカーソルを、既定の並びや先頭からに丸めない
+	t.Run("異常系_並びやそのカーソルが不正なら400を返す", func(t *testing.T) {
+		createdAt := time.Date(2026, 10, 1, 10, 0, 0, 0, time.Local)
+		at := createdAt.Format(time.RFC3339Nano)
+
+		cases := map[string]url.Values{
+			"sortが知らない値":         {"sort": {"name"}},
+			"別の並びで作ったカーソル":       {"sort": {"matches"}, "cursor": {encodeTestDeckSortCursor("recent", "2026-12-20", at)}},
+			"登録の新しい順のカーソル":       {"sort": {"recent"}, "cursor": {encodeTestDeckCursor(createdAt)}},
+			"並びのカーソルを登録の新しい順に渡す": {"cursor": {encodeTestDeckSortCursor("recent", "2026-12-20", at)}},
+			"recentの値が日付でない":     {"sort": {"recent"}, "cursor": {encodeTestDeckSortCursor("recent", "12", at)}},
+			"matchesの値が数でない":     {"sort": {"matches"}, "cursor": {encodeTestDeckSortCursor("matches", "", at)}},
+			"matchesの値が負":        {"sort": {"matches"}, "cursor": {encodeTestDeckSortCursor("matches", "-1", at)}},
+			"登録日時が時刻でない":         {"sort": {"matches"}, "cursor": {encodeTestDeckSortCursor("matches", "3", "yesterday")}},
+			"カーソルがbase64でない":     {"sort": {"recent"}, "cursor": {"!!!"}},
+		}
+
+		for name, query := range cases {
+			t.Run(name, func(t *testing.T) {
+				w := httptest.NewRecorder()
+				req, err := http.NewRequest("GET", DecksPath+"?"+query.Encode(), nil)
+				require.NoError(t, err)
+				setJWTAuthHeader(t, req, uid, secretKey)
+
+				c.router.ServeHTTP(w, req)
+
+				require.Equal(t, http.StatusBadRequest, w.Code)
+			})
 		}
 	})
 }

@@ -54,11 +54,14 @@ type DeckGetByIdResponse struct {
 }
 
 type DeckGetByUserIdResponse struct {
-	Archived bool        `json:"archived"`
-	Limit    int         `json:"limit"`
-	Offset   int         `json:"offset"`
-	Cursor   string      `json:"cursor"`
-	Decks    []*DeckData `json:"decks"`
+	Archived bool   `json:"archived"`
+	Limit    int    `json:"limit"`
+	Offset   int    `json:"offset"`
+	Cursor   string `json:"cursor"`
+	// TotalCount は、同じ条件(利用中かどうか・絞り込み)に当たるデッキの件数(続きをすべて辿ったときの合計)。
+	// 先頭のページ(カーソルなし・offset 0)でだけ返す。続きのページと、数えられなかったときは項目ごと省く。
+	TotalCount *int        `json:"total_count,omitempty"`
+	Decks      []*DeckData `json:"decks"`
 }
 
 type DeckCreateResponse struct {

@@ -58,6 +58,21 @@ func (mr *MockDeckInterfaceMockRecorder) Archive(ctx, id any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Archive", reflect.TypeOf((*MockDeckInterface)(nil).Archive), ctx, id)
 }
 
+// CountByUserIdWithFilter mocks base method.
+func (m *MockDeckInterface) CountByUserIdWithFilter(ctx context.Context, uid string, archivedFlg bool, filter *entity.DeckListFilter) (int, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountByUserIdWithFilter", ctx, uid, archivedFlg, filter)
+	ret0, _ := ret[0].(int)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountByUserIdWithFilter indicates an expected call of CountByUserIdWithFilter.
+func (mr *MockDeckInterfaceMockRecorder) CountByUserIdWithFilter(ctx, uid, archivedFlg, filter any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountByUserIdWithFilter", reflect.TypeOf((*MockDeckInterface)(nil).CountByUserIdWithFilter), ctx, uid, archivedFlg, filter)
+}
+
 // Create mocks base method.
 func (m *MockDeckInterface) Create(ctx context.Context, param *usecase.DeckCreateParam) (*entity.Deck, error) {
 	m.ctrl.T.Helper()

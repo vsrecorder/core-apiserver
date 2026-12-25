@@ -3,7 +3,9 @@ package infrastructure
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -479,12 +481,172 @@ func deckListUsageCondition(filter *entity.DeckListFilter) (cond sqlCondition, o
 }
 
 /*
- * FindByUserIdWithFilter は uid のデッキを、絞り込み(filter)を効かせて新しい順(登録した順)に返す。
+ * deckListConditions は一覧の条件(利用者・利用中かどうか・削除済みを除く・絞り込み)を返す。
+ * 続きを取るカーソルの条件は含めない。一覧(FindByUserIdWithFilter)と件数(CountByUserIdWithFilter)で共有し、
+ * 「一覧に出るデッキ」と「数えるデッキ」が食い違わないようにする。
+ *
+ * どの条件も decks の列か、decks.id で引くサブクエリだけを見る(一覧の JOIN に頼らない。件数は JOIN しない)。
+ */
+func deckListConditions(
+	ctx context.Context,
+	db *gorm.DB,
+	uid string,
+	archivedFlg bool,
+	filter *entity.DeckListFilter,
+) ([]sqlCondition, error) {
+	// user_id を条件から外さないこと(リポジトリのインタフェースのコメント)。
+	conds := []sqlCondition{{"decks.user_id = ?", []any{uid}}}
+
+	if archivedFlg {
+		conds = append(conds, sqlCondition{sql: "decks.archived_at IS NOT NULL"})
+	} else {
+		conds = append(conds, sqlCondition{sql: "decks.archived_at IS NULL"})
+	}
+	conds = append(conds, sqlCondition{sql: "decks.deleted_at IS NULL"})
+
+	if len(filter.Keywords) > 0 {
+		cond, keywordArgs := deckKeywordQuery(filter.Keywords)
+		conds = append(conds, sqlCondition{cond, keywordArgs})
+	}
+
+	if len(filter.TagIds) > 0 {
+		tagConds, err := deckListTagConditions(ctx, db, filter.TagIds)
+		if err != nil {
+			return nil, err
+		}
+		conds = append(conds, tagConds...)
+	}
+
+	usageCond, hasUsageCond, err := deckListUsageCondition(filter)
+	if err != nil {
+		return nil, err
+	}
+	if hasUsageCond {
+		conds = append(conds, usageCond)
+	}
+
+	return conds, nil
+}
+
+/*
+ * deckListSort は、並び(entity.DeckListFilter.Sort)を指定した一覧に足す SQL。
+ *
+ *   - join:   デッキごとの並べ替えの値を出すサブクエリの LEFT JOIN(別名 deck_list_sort)。引数は利用者の ID 1つ
+ *   - value:  並べ替えの値を文字列にする式(entity.Deck.ListSortValue。続きを取るカーソルに載せる)
+ *   - order:  並び。同じ値のデッキどうしは登録の新しい順
+ *   - cursor: カーソル(直前のページの最後のデッキ)より後ろのデッキに当たる条件
+ */
+type deckListSort struct {
+	join   string
+	value  string
+	order  string
+	cursor func(cursor *entity.DeckListSortCursor) (sqlCondition, error)
+}
+
+/*
+ * 最近使った順。本人の記録(削除済みを除く)で最後に使った日の新しい順。使っていないデッキは最後。
+ *
+ * 「使った」は絞り込みの usage_status と同じで、記録の使用デッキになっていること(対戦の有無は見ない)。
+ * 日は対戦した日(event_date)。対戦した日の無い記録は作成日で代える(日が無いからと「使っていない」の側に
+ * 回すと、絞り込みでは「使った」に入るデッキが並びでは最後に沈む)。
+ */
+var deckListSortRecent = deckListSort{
+	join: `
+			LEFT JOIN (
+				SELECT records.deck_id, MAX(COALESCE(records.event_date, CAST(records.created_at AS DATE))) AS last_used_on
+				FROM records
+				WHERE records.user_id = ? AND records.deleted_at IS NULL AND COALESCE(records.deck_id, '') <> ''
+				GROUP BY records.deck_id
+			) AS deck_list_sort ON deck_list_sort.deck_id = decks.id
+		`,
+	value: "COALESCE(TO_CHAR(deck_list_sort.last_used_on, 'YYYY-MM-DD'), '')",
+	order: "deck_list_sort.last_used_on DESC NULLS LAST, decks.created_at DESC",
+	cursor: func(cursor *entity.DeckListSortCursor) (sqlCondition, error) {
+		// 使っていないデッキ(最後の区間)の続きは、使っていないデッキの中の登録の古い側だけ
+		if cursor.Value == "" {
+			return sqlCondition{
+				"(deck_list_sort.last_used_on IS NULL AND decks.created_at < ?)",
+				[]any{cursor.CreatedAt},
+			}, nil
+		}
+
+		if _, err := time.Parse(time.DateOnly, cursor.Value); err != nil {
+			return sqlCondition{}, err
+		}
+
+		// 使ったデッキの続きは、より前の日・同じ日で登録の古い側・使っていないデッキ(すべて後ろにある)
+		return sqlCondition{
+			"(deck_list_sort.last_used_on < CAST(? AS DATE)" +
+				" OR (deck_list_sort.last_used_on = CAST(? AS DATE) AND decks.created_at < ?)" +
+				" OR deck_list_sort.last_used_on IS NULL)",
+			[]any{cursor.Value, cursor.Value, cursor.CreatedAt},
+		}, nil
+	},
+}
+
+/*
+ * 対戦数の多い順。対戦の無いデッキは 0 として最後に並ぶ。
+ *
+ * 数え方は、デッキの一覧のカードに出す対戦数(DeckUsageStat の全期間・不戦を除く集計の count)と同じにする:
+ * 集計対象外の記録・対戦と、不戦勝・不戦敗は数えない。記録のデッキ(records.deck_id)に紐付ける。
+ * 食い違うと、カードの数字の順に並んでいない一覧になる。deck_usage_stat.go の集計の条件を変えるときは
+ * ここも合わせること(実DBの TestIntegrationDeckListSort が、カードの数字と同じ順かを確かめている)。
+ */
+var deckListSortMatches = deckListSort{
+	join: `
+			LEFT JOIN (
+				SELECT records.deck_id, COUNT(matches.id) AS match_count
+				FROM matches
+				JOIN records ON matches.record_id = records.id
+				WHERE records.user_id = ? AND records.deleted_at IS NULL AND records.ignore_stats_flg = false
+					AND matches.deleted_at IS NULL AND matches.ignore_stats_flg = false
+					AND matches.default_victory_flg = false AND matches.default_defeat_flg = false
+					AND COALESCE(records.deck_id, '') <> ''
+				GROUP BY records.deck_id
+			) AS deck_list_sort ON deck_list_sort.deck_id = decks.id
+		`,
+	value: "CAST(COALESCE(deck_list_sort.match_count, 0) AS TEXT)",
+	order: "COALESCE(deck_list_sort.match_count, 0) DESC, decks.created_at DESC",
+	cursor: func(cursor *entity.DeckListSortCursor) (sqlCondition, error) {
+		count, err := strconv.Atoi(cursor.Value)
+		if err != nil {
+			return sqlCondition{}, err
+		}
+
+		return sqlCondition{
+			"(COALESCE(deck_list_sort.match_count, 0) < ?" +
+				" OR (COALESCE(deck_list_sort.match_count, 0) = ? AND decks.created_at < ?))",
+			[]any{count, count, cursor.CreatedAt},
+		}, nil
+	},
+}
+
+// deckListSortOf は並びの SQL を返す。既定(登録の新しい順)なら nil。知らない値はエラー。
+func deckListSortOf(sort string) (*deckListSort, error) {
+	switch sort {
+	case "":
+		return nil, nil
+	case entity.DeckListSortRecent:
+		return &deckListSortRecent, nil
+	case entity.DeckListSortMatches:
+		return &deckListSortMatches, nil
+	}
+
+	return nil, fmt.Errorf("unknown deck list sort: %q", sort)
+}
+
+/*
+ * FindByUserIdWithFilter は uid のデッキを、絞り込み(filter)を効かせて返す。
+ * 並びは登録の新しい順。filter.Sort があればその並び(最近使った順・対戦数の多い順。deckListSort)。
  *
  * archivedFlg が false なら利用中、true ならアーカイブ済みのデッキ。削除済みは返さない。
- * cursor がゼロ値なら offset から、そうでなければ登録日時が cursor より前のデッキを返す。
- * 利用中の一覧を先頭(cursor なし)から取るときだけ、お気に入りのデッキを先頭に置く。カーソルで取る
+ * 登録の新しい順では、cursor がゼロ値なら offset から、そうでなければ登録日時が cursor より前のデッキを返す。
+ * 並びを指定したときは cursor を使わず、filter.SortCursor が nil なら offset から、そうでなければその続きを返す。
+ * 利用中の一覧を先頭(カーソルなし)から取るときだけ、お気に入りのデッキを先頭に置く(どの並びでも)。カーソルで取る
  * 2ページ目以降でも先頭に差し込むと、本来そのデッキが現れるページとで重複して返ることになるため。
+ * お気に入りは、先頭のページと本来の位置のページの2回返る(呼び出し側が取得済みを除く)。続きのカーソルには
+ * ページの最後のデッキを使うので、limit は 2 以上で呼ぶこと(1 だと先頭のページがお気に入りだけになり、
+ * カーソルがお気に入りの本来の位置を指して、それより前のデッキが抜ける。画面は 31 件ずつ取る)。
  *
  * user_id の条件は、どの絞り込みを指定しても外さない(一覧は本人のデッキだけを返す)。
  * 条件は1本の文字列にまとめて渡す。OR を含む条件(対戦環境の例外)は条件の側で括ってある。
@@ -507,6 +669,12 @@ func (i *Deck) FindByUserIdWithFilter(
 		filter = &entity.DeckListFilter{}
 	}
 
+	sort, err := deckListSortOf(filter.Sort)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+
 	var conds []string
 	var args []any
 	add := func(cond sqlCondition) {
@@ -514,58 +682,53 @@ func (i *Deck) FindByUserIdWithFilter(
 		args = append(args, cond.args...)
 	}
 
-	if !cursor.IsZero() {
-		add(sqlCondition{"decks.created_at < ?", []any{cursor}})
+	// 先頭から取るか(カーソルなし)。並びを指定したときのカーソルは filter.SortCursor
+	isFirstPage := cursor.IsZero()
+	if sort != nil {
+		isFirstPage = filter.SortCursor == nil
 	}
 
-	// user_id を条件から外さないこと(リポジトリのインタフェースのコメント)。
-	add(sqlCondition{"decks.user_id = ?", []any{uid}})
-
-	if archivedFlg {
-		add(sqlCondition{sql: "decks.archived_at IS NOT NULL"})
-	} else {
-		add(sqlCondition{sql: "decks.archived_at IS NULL"})
-	}
-	add(sqlCondition{sql: "decks.deleted_at IS NULL"})
-
-	if len(filter.Keywords) > 0 {
-		cond, keywordArgs := deckKeywordQuery(filter.Keywords)
-		add(sqlCondition{cond, keywordArgs})
-	}
-
-	if len(filter.TagIds) > 0 {
-		tagConds, err := deckListTagConditions(ctx, db, filter.TagIds)
-		if err != nil {
-			logError(ctx, err)
-			return nil, err
-		}
-		for _, cond := range tagConds {
-			add(cond)
+	if !isFirstPage {
+		if sort == nil {
+			add(sqlCondition{"decks.created_at < ?", []any{cursor}})
+		} else {
+			cursorCond, err := sort.cursor(filter.SortCursor)
+			if err != nil {
+				logError(ctx, err)
+				return nil, err
+			}
+			add(cursorCond)
 		}
 	}
 
-	usageCond, hasUsageCond, err := deckListUsageCondition(filter)
+	listConds, err := deckListConditions(ctx, db, uid, archivedFlg, filter)
 	if err != nil {
 		logError(ctx, err)
 		return nil, err
 	}
-	if hasUsageCond {
-		add(usageCond)
+	for _, cond := range listConds {
+		add(cond)
 	}
 
-	order := "decks.created_at DESC"
-	if !archivedFlg && cursor.IsZero() {
+	selects, joins, joinArgs, order := deckListSelect, deckListJoins, []any{uid}, "decks.created_at DESC"
+	if sort != nil {
+		selects += ", " + sort.value + " AS list_sort_value"
+		joins += sort.join
+		joinArgs = append(joinArgs, uid)
+		order = sort.order
+	}
+	if !archivedFlg && isFirstPage {
 		// お気に入りのデッキを一覧の先頭に置く。PostgreSQL では false < true のため、JOIN が当たった
-		// (= IS NULL が false の)お気に入りが先に来る。残りは新しい順。
-		order = "user_favorite_decks.created_at IS NULL, decks.created_at DESC"
+		// (= IS NULL が false の)お気に入りが先に来る。残りは新しい順(並びを指定したときはその並び)。
+		order = "user_favorite_decks.created_at IS NULL, " + order
 	}
 
 	tx := db.Table(
 		"decks",
 	).Select(
-		deckListSelect,
+		selects,
 	).Joins(
-		deckListJoins, uid,
+		joins, joinArgs...,
 	).Where(
 		strings.Join(conds, " AND "), args...,
 	).Order(
@@ -573,7 +736,7 @@ func (i *Deck) FindByUserIdWithFilter(
 	).Limit(
 		limit,
 	)
-	if cursor.IsZero() {
+	if isFirstPage {
 		tx = tx.Offset(offset)
 	}
 
@@ -624,6 +787,7 @@ func (i *Deck) FindByUserIdWithFilter(
 			pokemonSprites,
 		)
 		deck.Tags = tagsByDeckId[djdc.DeckID]
+		deck.ListSortValue = djdc.ListSortValue
 		ret = append(ret, deck)
 	}
 
@@ -634,6 +798,45 @@ func (i *Deck) FindByUserIdWithFilter(
 	}
 
 	return ret, nil
+}
+
+/*
+ * CountByUserIdWithFilter は、FindByUserIdWithFilter が絞り込み(filter)を効かせて返すデッキの件数を返す
+ * (続きをすべて辿ったときの合計)。並び(filter.Sort)とカーソルは件数に関係しないので見ない。
+ * user_id の条件は、どの絞り込みを指定しても外さない。
+ */
+func (i *Deck) CountByUserIdWithFilter(
+	ctx context.Context,
+	uid string,
+	archivedFlg bool,
+	filter *entity.DeckListFilter,
+) (int, error) {
+	db := dbFromContext(ctx, i.db).WithContext(ctx)
+
+	if filter == nil {
+		filter = &entity.DeckListFilter{}
+	}
+
+	listConds, err := deckListConditions(ctx, db, uid, archivedFlg, filter)
+	if err != nil {
+		logError(ctx, err)
+		return 0, err
+	}
+
+	var conds []string
+	var args []any
+	for _, cond := range listConds {
+		conds = append(conds, cond.sql)
+		args = append(args, cond.args...)
+	}
+
+	var count int64
+	if err := db.Table("decks").Where(strings.Join(conds, " AND "), args...).Count(&count).Error; err != nil {
+		logError(ctx, err)
+		return 0, err
+	}
+
+	return int(count), nil
 }
 
 func (i *Deck) DeleteByUserId(

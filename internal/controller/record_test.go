@@ -215,6 +215,7 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		offset := 0
 
 		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{}, limit, offset, time.Time{}, time.Time{}).Return(records, nil)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{}).Return(1, nil)
 
 		w := httptest.NewRecorder()
 
@@ -247,6 +248,7 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		offset := 0
 
 		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{}, limit, offset, time.Time{}, time.Time{}).Return(records, nil)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{}).Return(1, nil)
 
 		w := httptest.NewRecorder()
 
@@ -274,6 +276,8 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		cursor := encodeTestCursor(time.Time{}, time.Time{})
 
 		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{}, limit, offset, time.Time{}, time.Time{}).Return(records, nil)
+		// 0 件も「数えた結果」として返す(項目を省くのは、数えていないときだけ)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{}).Return(0, nil)
 
 		w := httptest.NewRecorder()
 
@@ -290,7 +294,48 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		require.Equal(t, limit, res.Limit)
 		require.Equal(t, offset, res.Offset)
 		require.Equal(t, len(records), len(res.Records))
-		require.Equal(t, "{\"limit\":10,\"offset\":0,\"cursor\":\""+cursor+"\",\"records\":[]}", w.Body.String())
+		require.Equal(t, "{\"limit\":10,\"offset\":0,\"cursor\":\""+cursor+"\",\"total_count\":0,\"records\":[]}", w.Body.String())
+	})
+
+	// 絞り込みに当たる記録の件数は、先頭のページでだけ数えて返す
+	t.Run("正常系_先頭のページは絞り込みに当たる件数を返す", func(t *testing.T) {
+		filter := &entity.RecordListFilter{EventType: "official"}
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, filter, 10, 0, time.Time{}, time.Time{}).Return([]*entity.Record{{UserId: uid}}, nil)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, filter).Return(143, nil)
+
+		w := httptest.NewRecorder()
+		req, err := http.NewRequest("GET", RecordsPath+"?event_type=official", nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		var res dto.RecordGetByUserIdResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+
+		require.Equal(t, http.StatusOK, w.Code)
+		require.NotNil(t, res.TotalCount)
+		require.Equal(t, 143, *res.TotalCount)
+	})
+
+	// 件数は補助の表示なので、数えられなくても一覧は返す(項目ごと省く)
+	t.Run("正常系_件数を数えられなくても一覧は返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{}, 10, 0, time.Time{}, time.Time{}).Return([]*entity.Record{{UserId: uid}}, nil)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{}).Return(0, errors.New("db down"))
+
+		w := httptest.NewRecorder()
+		req, err := http.NewRequest("GET", RecordsPath, nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		var res dto.RecordGetByUserIdResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Len(t, res.Records, 1)
+		require.NotContains(t, w.Body.String(), "total_count")
 	})
 
 	t.Run("正常系_カーソル指定時はその続きを取得する", func(t *testing.T) {
@@ -428,6 +473,7 @@ func test_RecordController_GetByUserId(t *testing.T) {
 		}
 
 		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, filter, 10, 0, time.Time{}, time.Time{}).Return([]*entity.Record{}, nil)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, filter).Return(1, nil)
 
 		query := url.Values{}
 		query.Set("event_type", "official")

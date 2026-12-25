@@ -37,6 +37,8 @@ type DeckJoinDeckCode struct {
 	DeckCodeCode           string
 	DeckCodePrivateCodeFlg bool
 	DeckCodeMemo           string
+	// 並びを指定した一覧でだけ取る、並べ替えの値(entity.Deck.ListSortValue)。ほかの取得では空
+	ListSortValue string
 }
 
 func NewDeck(

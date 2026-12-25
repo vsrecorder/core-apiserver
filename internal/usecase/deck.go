@@ -84,8 +84,10 @@ type DeckInterface interface {
 		id string,
 	) (*entity.Deck, error)
 
-	// FindByUserIdWithFilter は uid のデッキを、絞り込み(filter)を効かせて新しい順に返す。
-	// archivedFlg が false なら利用中、true ならアーカイブ済み。cursor がゼロ値なら offset から取る。
+	// FindByUserIdWithFilter は uid のデッキを、絞り込み(filter)を効かせて返す。並びは登録の新しい順で、
+	// filter.Sort があればその並び(最近使った順・対戦数の多い順)。
+	// archivedFlg が false なら利用中、true ならアーカイブ済み。カーソル(登録の新しい順は cursor、並びを指定した
+	// ときは filter.SortCursor)が無ければ offset から取る。
 	// 知らない対戦環境・シーズン・スタンダードレギュレーションで絞ろうとしたら
 	// apperror.ErrEnvironmentNotFound / ErrSeasonNotFound / ErrStandardRegulationNotFound を返す。
 	FindByUserIdWithFilter(
@@ -97,6 +99,15 @@ type DeckInterface interface {
 		offset int,
 		cursor time.Time,
 	) ([]*entity.Deck, error)
+
+	// CountByUserIdWithFilter は、FindByUserIdWithFilter が同じ条件で返すデッキの件数(続きをすべて辿った
+	// ときの合計)を返す。返すエラーは FindByUserIdWithFilter と同じ。
+	CountByUserIdWithFilter(
+		ctx context.Context,
+		uid string,
+		archivedFlg bool,
+		filter *entity.DeckListFilter,
+	) (int, error)
 
 	// FindFilterTagsByUserId は、デッキの一覧の絞り込みで選べるタグ(uid のデッキに付いているタグ)を返す。
 	FindFilterTagsByUserId(
@@ -275,10 +286,46 @@ func (u *Deck) FindById(
 }
 
 /*
- * FindByUserIdWithFilter は uid のデッキを、絞り込み(filter)を効かせて新しい順に返す。
+ * resolveListFilter は、一覧の絞り込みの「使った期間」(filter.UsedPeriod)のシーズン・スタンダードレギュレーション・
+ * 対戦環境を、記録の一覧と同じ期間に解決した絞り込みを返す(呼び出し元の filter は書き換えない)。
+ * 解決の要らない絞り込みは、そのまま返す。
+ */
+func (u *Deck) resolveListFilter(
+	ctx context.Context,
+	filter *entity.DeckListFilter,
+) (*entity.DeckListFilter, error) {
+	if filter == nil || !filter.UsedPeriod.HasPeriod() {
+		return filter, nil
+	}
+
+	period := filter.UsedPeriod
+	needsResolve := period.Season != "" || period.StandardRegulationId != "" || period.EnvironmentId != ""
+	if !needsResolve {
+		return filter, nil
+	}
+
+	if u.listPeriod == nil {
+		err := errors.New("deck list period resolver is not configured")
+		logError(ctx, err)
+		return nil, err
+	}
+
+	resolved, err := u.listPeriod.resolve(ctx, period)
+	if err != nil {
+		return nil, err
+	}
+
+	copied := *filter
+	copied.UsedPeriod = resolved
+
+	return &copied, nil
+}
+
+/*
+ * FindByUserIdWithFilter は uid のデッキを、絞り込み(filter)を効かせて返す(並びは登録の新しい順か、filter.Sort)。
  *
  * 「使った期間」(filter.UsedPeriod)のシーズン・スタンダードレギュレーション・対戦環境は、記録の一覧と同じ
- * 期間に解決してからリポジトリへ渡す(呼び出し元の filter は書き換えない)。
+ * 期間に解決してからリポジトリへ渡す(resolveListFilter)。
  */
 func (u *Deck) FindByUserIdWithFilter(
 	ctx context.Context,
@@ -289,25 +336,9 @@ func (u *Deck) FindByUserIdWithFilter(
 	offset int,
 	cursor time.Time,
 ) ([]*entity.Deck, error) {
-	if filter != nil && filter.UsedPeriod.HasPeriod() {
-		period := filter.UsedPeriod
-		needsResolve := period.Season != "" || period.StandardRegulationId != "" || period.EnvironmentId != ""
-		if needsResolve {
-			if u.listPeriod == nil {
-				err := errors.New("deck list period resolver is not configured")
-				logError(ctx, err)
-				return nil, err
-			}
-
-			resolved, err := u.listPeriod.resolve(ctx, period)
-			if err != nil {
-				return nil, err
-			}
-
-			copied := *filter
-			copied.UsedPeriod = resolved
-			filter = &copied
-		}
+	filter, err := u.resolveListFilter(ctx, filter)
+	if err != nil {
+		return nil, err
 	}
 
 	decks, err := u.repository.FindByUserIdWithFilter(ctx, uid, archivedFlg, filter, limit, offset, cursor)
@@ -317,6 +348,28 @@ func (u *Deck) FindByUserIdWithFilter(
 	}
 
 	return decks, nil
+}
+
+// CountByUserIdWithFilter は、FindByUserIdWithFilter が同じ条件で返すデッキの件数を返す。
+// 期間の解決も同じ(片方だけ解決すると、一覧と件数が食い違う)。
+func (u *Deck) CountByUserIdWithFilter(
+	ctx context.Context,
+	uid string,
+	archivedFlg bool,
+	filter *entity.DeckListFilter,
+) (int, error) {
+	filter, err := u.resolveListFilter(ctx, filter)
+	if err != nil {
+		return 0, err
+	}
+
+	count, err := u.repository.CountByUserIdWithFilter(ctx, uid, archivedFlg, filter)
+	if err != nil {
+		logError(ctx, err)
+		return 0, err
+	}
+
+	return count, nil
 }
 
 // FindFilterTagsByUserId は、デッキの一覧の絞り込みで選べるタグ(uid のデッキに付いているタグ)を返す。

@@ -186,7 +186,16 @@ func (c *Deck) GetByUserId(ctx *gin.Context) {
 		}
 	}
 
-	ctx.JSON(http.StatusOK, presenter.NewDeckGetByUserIdResponse(archived, limit, offset, cursor, decks))
+	// 条件に当たるデッキの件数は、先頭のページでだけ数える(続きのページでは変わらないので数え直さない)。
+	// 数えられなくても一覧は返す(件数は画面の補助の表示で、一覧そのものではない。失敗はユースケースが記録する)
+	var totalCount *int
+	if isFirstPage := cursor.IsZero() && filter.SortCursor == nil && offset == 0; isFirstPage {
+		if count, err := c.usecase.CountByUserIdWithFilter(ctx.Request.Context(), uid, archived, filter); err == nil {
+			totalCount = &count
+		}
+	}
+
+	ctx.JSON(http.StatusOK, presenter.NewDeckGetByUserIdResponse(archived, limit, offset, cursor, filter.Sort, totalCount, decks))
 }
 
 // GetFilterTags は、デッキの一覧の絞り込みで選べるタグ(本人のデッキに付いているタグ)を返す。

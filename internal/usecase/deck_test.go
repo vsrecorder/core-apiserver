@@ -181,9 +181,9 @@ func test_DeckUsecase_FindAll(
 			{ID: id, UserId: uid},
 		}
 
-		mockRepository.EXPECT().FindAll(context.Background(), uid).Return(decks, nil)
+		mockRepository.EXPECT().FindAll(context.Background(), uid, "").Return(decks, nil)
 
-		ret, err := usecase.FindAll(context.Background(), uid)
+		ret, err := usecase.FindAll(context.Background(), uid, "")
 
 		require.NoError(t, err)
 		require.Equal(t, id, ret[0].ID)
@@ -195,9 +195,9 @@ func test_DeckUsecase_FindAll(
 
 		decks := []*entity.Deck{}
 
-		mockRepository.EXPECT().FindAll(context.Background(), uid).Return(decks, nil)
+		mockRepository.EXPECT().FindAll(context.Background(), uid, "").Return(decks, nil)
 
-		ret, err := usecase.FindAll(context.Background(), uid)
+		ret, err := usecase.FindAll(context.Background(), uid, "")
 
 		require.NoError(t, err)
 		require.Equal(t, len(decks), len(ret))
@@ -206,9 +206,9 @@ func test_DeckUsecase_FindAll(
 	t.Run("異常系_リポジトリのエラーをそのまま返す", func(t *testing.T) {
 		uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
 
-		mockRepository.EXPECT().FindAll(context.Background(), uid).Return(nil, errors.New(""))
+		mockRepository.EXPECT().FindAll(context.Background(), uid, "").Return(nil, errors.New(""))
 
-		ret, err := usecase.FindAll(context.Background(), uid)
+		ret, err := usecase.FindAll(context.Background(), uid, "")
 
 		require.Error(t, err)
 		require.Empty(t, ret)

@@ -255,6 +255,55 @@ func TestIntegrationDeckListSort(t *testing.T) {
 		}))
 	})
 
+	// 使用デッキの選択肢(FindAll)。利用中のデッキだけを、お気に入りを先頭にして返す
+	t.Run("正常系_選択肢は並びを指定しなければ登録の新しい順", func(t *testing.T) {
+		decks, err := r.FindAll(ctx, uid, "")
+		require.NoError(t, err)
+		require.Equal(t, []string{"s-2", "s-7", "s-6", "s-5", "s-4", "s-3", "s-1"}, idsOf(decks))
+	})
+
+	t.Run("正常系_選択肢の最近使った順は_使った日と登録した日の新しいほうで並ぶ", func(t *testing.T) {
+		// 登録したばかりでまだ使っていないデッキ(12-18 登録)。一覧の最近使った順では最後だが、
+		// 選択肢では登録した日で比べて上に出る(登録してすぐ記録を付けるときに、いちばん下にしない)
+		exec(`INSERT INTO decks (id, created_at, updated_at, deleted_at, archived_at, user_id, name)
+			VALUES ('s-new', '2026-12-18 10:00', now(), NULL, NULL, ?, '登録したばかり')`, uid)
+		t.Cleanup(func() { exec(`DELETE FROM decks WHERE id = 's-new'`) })
+
+		decks, err := r.FindAll(ctx, uid, entity.DeckAllSortActivity)
+		require.NoError(t, err)
+
+		// 先頭はお気に入り(s-2)。s-5(12-22 に使った)→ s-new(12-18 に登録)→ s-3(12-15)→
+		// s-7・s-1(どちらも 12-10 に使った。登録の新しい順)→ 使っていない s-6(10-06 登録)・s-4(10-04 登録)。
+		// アーカイブ済み(s-a)・削除済み(s-del)・他人のデッキ(s-oth)は返さない
+		require.Equal(t, []string{"s-2", "s-5", "s-new", "s-3", "s-7", "s-1", "s-6", "s-4"}, idsOf(decks))
+
+		// 最後に使った日も返す(選択肢の行に出す)。一覧の最近使った順と同じ値で、使っていなければ空
+		lastUsed := map[string]string{}
+		for _, deck := range decks {
+			lastUsed[deck.ID] = deck.ListSortValue
+		}
+		recentValues := map[string]string{}
+		for _, deck := range first(false, &entity.DeckListFilter{Sort: entity.DeckListSortRecent}) {
+			recentValues[deck.ID] = deck.ListSortValue
+		}
+		require.Equal(t, recentValues, lastUsed)
+		require.Equal(t, "2026-12-22", lastUsed["s-5"])
+		require.Equal(t, "", lastUsed["s-new"])
+
+		// 並びを指定しない取得では入らない
+		plain, err := r.FindAll(ctx, uid, "")
+		require.NoError(t, err)
+		for _, deck := range plain {
+			require.Equal(t, "", deck.ListSortValue, deck.ID)
+		}
+
+		// 一覧の最近使った順では、使っていないデッキは最後(登録の新しい順)
+		require.Equal(t,
+			[]string{"s-2", "s-5", "s-3", "s-7", "s-1", "s-new", "s-6", "s-4"},
+			idsOf(first(false, &entity.DeckListFilter{Sort: entity.DeckListSortRecent})),
+		)
+	})
+
 	// ここから先はお気に入りを外した状態(先頭への繰り上げが無い、並びそのもの)で確かめる
 	t.Run("正常系_お気に入りが無ければ1件ずつでも並びどおりに辿れる", func(t *testing.T) {
 		exec(`DELETE FROM user_favorite_decks WHERE user_id = ?`, uid)

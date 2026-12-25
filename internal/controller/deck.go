@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/vsrecorder/core-apiserver/internal/controller/presenter"
 	"github.com/vsrecorder/core-apiserver/internal/controller/validation"
 	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
+	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 	"github.com/vsrecorder/core-apiserver/internal/domain/repository"
 	"github.com/vsrecorder/core-apiserver/internal/usecase"
 )
@@ -130,15 +132,23 @@ func (c *Deck) RegisterRoute(relativePath string) {
 	)
 }
 
+// GetAll は利用中のデッキをすべて返す(使用デッキの選択肢など)。
+// sort=activity なら最近使った順(entity.DeckAllSortActivity)。無ければ登録の新しい順。知らない値は 400
 func (c *Deck) GetAll(ctx *gin.Context) {
 	uid := helper.GetUID(ctx)
-	decks, err := c.usecase.FindAll(ctx.Request.Context(), uid)
+	sort := helper.GetQuerySort(ctx)
+	if !entity.IsValidDeckAllSort(sort) {
+		apierror.ErrBadRequest.JSON(ctx, fmt.Errorf("unknown sort: %q", sort))
+		return
+	}
+
+	decks, err := c.usecase.FindAll(ctx.Request.Context(), uid, sort)
 	if err != nil {
 		apierror.ErrInternalServerError.JSON(ctx, err)
 		return
 	}
 
-	res := presenter.NewDeckGetAllResponse(decks)
+	res := presenter.NewDeckGetAllResponse(decks, sort)
 
 	ctx.JSON(http.StatusOK, res)
 }

@@ -63,11 +63,79 @@ func attachLatestDeckCodeTags(ctx context.Context, db *gorm.DB, decks []*entity.
 	return nil
 }
 
+// deckAllJoin は FindAll の結合(最新のバージョンと、お気に入り)。? は uid。
+const deckAllJoin = `
+			LEFT JOIN (
+				SELECT DISTINCT ON (deck_id)
+					id,
+					created_at,
+					updated_at,
+					deleted_at,
+					user_id,
+					deck_id,
+					code,
+					private_code_flg,
+					memo
+				FROM deck_codes
+				WHERE user_id = ? AND deleted_at IS NULL
+				ORDER BY deck_id, created_at DESC, updated_at DESC
+			) AS deck_codes ON decks.id = deck_codes.deck_id
+			LEFT JOIN user_favorite_decks
+				ON user_favorite_decks.deck_id = decks.id
+				AND user_favorite_decks.user_id = decks.user_id
+		`
+
+/*
+ * deckLastUsedJoin は、デッキごとの「最後に使った日」(deck_list_sort.last_used_on)を結合する。? は uid。
+ *
+ * 本人の記録(削除済みを除く)で使った日のうち、いちばん新しい日。対戦した日の無い記録は作成日で数える。
+ * 対戦の有無・戦績の集計に含めるかは見ない(記録を付けた = 使った)。一度も使っていないデッキは NULL。
+ * 一覧の最近使った順(deckListSortRecent)と、選択肢の並び(FindAll の DeckAllSortActivity)で共有する。
+ */
+const deckLastUsedJoin = `
+			LEFT JOIN (
+				SELECT records.deck_id, MAX(COALESCE(records.event_date, CAST(records.created_at AS DATE))) AS last_used_on
+				FROM records
+				WHERE records.user_id = ? AND records.deleted_at IS NULL AND COALESCE(records.deck_id, '') <> ''
+				GROUP BY records.deck_id
+			) AS deck_list_sort ON deck_list_sort.deck_id = decks.id
+		`
+
+// deckLastUsedValue は、deckLastUsedJoin の「最後に使った日」を文字列にする式(YYYY-MM-DD。使っていなければ空)。
+const deckLastUsedValue = "COALESCE(TO_CHAR(deck_list_sort.last_used_on, 'YYYY-MM-DD'), '')"
+
+/*
+ * FindAll は uid の利用中のデッキをすべて返す(使用デッキの選択肢など)。お気に入りのデッキが先頭。
+ *
+ * sort が空なら、残りは登録の新しい順(これまでどおり。SQL も変えない)。
+ * entity.DeckAllSortActivity なら、「最後に使った日」と「登録した日」の新しいほうが新しい順。
+ * 最後に使った日は一覧の最近使った順(deckListSortRecent)と同じ数え方(deckLastUsedJoin)。
+ * 登録した日と比べるのは、登録したばかりでまだ使っていないデッキを上に出すため(GREATEST は NULL を読み飛ばす)。
+ * このときは、返すデッキの ListSortValue に最後に使った日を入れる(選択肢の行に、並びと同じ日を出すため)。
+ */
 func (i *Deck) FindAll(
 	ctx context.Context,
 	uid string,
+	sort string,
 ) ([]*entity.Deck, error) {
 	var deckJoinDeckCodes []*model.DeckJoinDeckCode
+
+	// お気に入りのデッキを先頭に置く(記録作成時のデッキ選択で最初に現れるようにする)。
+	// PostgreSQL では false < true のため、JOIN が当たった(= IS NULL が false の)
+	// お気に入りが先に来る。残りは従来どおり新しい順。
+	joins := deckAllJoin
+	joinArgs := []any{uid}
+	order := "user_favorite_decks.created_at IS NULL, decks.created_at DESC"
+	// 最後に使った日(選択肢の行に出す)。並びを指定したときだけ取る
+	lastUsedSelect := ""
+	if sort == entity.DeckAllSortActivity {
+		joins += deckLastUsedJoin
+		joinArgs = append(joinArgs, uid)
+		lastUsedSelect = ", " + deckLastUsedValue + " AS list_sort_value"
+		order = "user_favorite_decks.created_at IS NULL," +
+			" GREATEST(deck_list_sort.last_used_on, CAST(decks.created_at AS DATE)) DESC," +
+			" decks.created_at DESC"
+	}
 
 	tx := i.db.Table(
 		"decks",
@@ -90,34 +158,13 @@ func (i *Deck) FindAll(
 			deck_codes.code AS deck_code_code,
 			deck_codes.private_code_flg AS deck_code_private_code_flg,
 			deck_codes.memo AS deck_code_memo
-		`,
-	).Joins(`
-			LEFT JOIN (
-				SELECT DISTINCT ON (deck_id)
-					id,
-					created_at,
-					updated_at,
-					deleted_at,
-					user_id,
-					deck_id,
-					code,
-					private_code_flg,
-					memo
-				FROM deck_codes
-				WHERE user_id = ? AND deleted_at IS NULL
-				ORDER BY deck_id, created_at DESC, updated_at DESC
-			) AS deck_codes ON decks.id = deck_codes.deck_id
-			LEFT JOIN user_favorite_decks
-				ON user_favorite_decks.deck_id = decks.id
-				AND user_favorite_decks.user_id = decks.user_id
-		`, uid,
+		`+lastUsedSelect,
+	).Joins(
+		joins, joinArgs...,
 	).Where(
 		"decks.user_id = ? AND decks.archived_at IS NULL AND decks.deleted_at IS NULL", uid,
 	).Order(
-		// お気に入りのデッキを先頭に置く(記録作成時のデッキ選択で最初に現れるようにする)。
-		// PostgreSQL では false < true のため、JOIN が当たった(= IS NULL が false の)
-		// お気に入りが先に来る。残りは従来どおり新しい順。
-		"user_favorite_decks.created_at IS NULL, decks.created_at DESC",
+		order,
 	).Scan(&deckJoinDeckCodes)
 
 	if tx.Error != nil {
@@ -166,6 +213,8 @@ func (i *Deck) FindAll(
 			pokemonSprites,
 		)
 		deck.Tags = tagsByDeckId[djdc.DeckID]
+		// 並びを指定したときだけ入っている(最後に使った日。使っていなければ空)
+		deck.ListSortValue = djdc.ListSortValue
 		ret = append(ret, deck)
 	}
 
@@ -551,15 +600,8 @@ type deckListSort struct {
  * 回すと、絞り込みでは「使った」に入るデッキが並びでは最後に沈む)。
  */
 var deckListSortRecent = deckListSort{
-	join: `
-			LEFT JOIN (
-				SELECT records.deck_id, MAX(COALESCE(records.event_date, CAST(records.created_at AS DATE))) AS last_used_on
-				FROM records
-				WHERE records.user_id = ? AND records.deleted_at IS NULL AND COALESCE(records.deck_id, '') <> ''
-				GROUP BY records.deck_id
-			) AS deck_list_sort ON deck_list_sort.deck_id = decks.id
-		`,
-	value: "COALESCE(TO_CHAR(deck_list_sort.last_used_on, 'YYYY-MM-DD'), '')",
+	join:  deckLastUsedJoin,
+	value: deckLastUsedValue,
 	order: "deck_list_sort.last_used_on DESC NULLS LAST, decks.created_at DESC",
 	cursor: func(cursor *entity.DeckListSortCursor) (sqlCondition, error) {
 		// 使っていないデッキ(最後の区間)の続きは、使っていないデッキの中の登録の古い側だけ

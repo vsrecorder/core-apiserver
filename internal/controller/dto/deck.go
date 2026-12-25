@@ -34,6 +34,10 @@ type DeckResponse struct {
 	LatestDeckCode DeckCodeResponse         `json:"latest_deck_code"`
 	PokemonSprites []*PokemonSpriteResponse `json:"pokemon_sprites"`
 	Tags           []*TagResponse           `json:"tags"`
+	// LastUsedOn は、本人の記録で最後に使った日("2006-01-02")。一度も使っていなければ空文字。
+	// 一覧を最近使った順(sort=recent)で取ったときと、全件を選択肢の並び(sort=activity)で取ったときだけ返す
+	// (並びの理由をカード・選択肢の行に出すため)。ほかでは項目ごと省く。
+	LastUsedOn *string `json:"last_used_on,omitempty"`
 }
 
 type DeckGetAllResponse []DeckResponse

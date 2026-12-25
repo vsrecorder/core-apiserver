@@ -148,6 +148,11 @@ func GetQueryDeckStatus(ctx *gin.Context) string {
 	return ctx.Query("deck_status")
 }
 
+// GetQueryUsageStatus は GET /decks の絞り込み(記録で使ったかどうか = used / unused)。
+func GetQueryUsageStatus(ctx *gin.Context) string {
+	return ctx.Query("usage_status")
+}
+
 // GetQueryStatsStatus は GET /records の絞り込み(戦績の集計に含めるかどうか = included / excluded)。
 func GetQueryStatsStatus(ctx *gin.Context) string {
 	return ctx.Query("stats_status")

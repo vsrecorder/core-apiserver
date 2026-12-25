@@ -166,6 +166,21 @@ func GetRecordListFilter(ctx *gin.Context) *entity.RecordListFilter {
 	return &entity.RecordListFilter{}
 }
 
+// SetDeckListFilter は GET /decks の絞り込み(validation.DeckGetMiddleware が検査済み)を載せる。
+func SetDeckListFilter(ctx *gin.Context, value *entity.DeckListFilter) {
+	ctx.Set("deck_list_filter", value)
+}
+
+// GetDeckListFilter は SetDeckListFilter で載せた絞り込みを返す。載っていなければ空の絞り込み。
+func GetDeckListFilter(ctx *gin.Context) *entity.DeckListFilter {
+	value, _ := ctx.Get("deck_list_filter")
+	if filter, ok := value.(*entity.DeckListFilter); ok && filter != nil {
+		return filter
+	}
+
+	return &entity.DeckListFilter{}
+}
+
 func SetDeckId(ctx *gin.Context, value string) {
 	ctx.Set("deck_id", value)
 }

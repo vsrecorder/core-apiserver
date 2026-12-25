@@ -25,19 +25,20 @@ type DeckInterface interface {
 		id string,
 	) (*entity.Deck, error)
 
-	FindByUserId(
+	// FindByUserIdWithFilter は uid のデッキを、絞り込み(filter)を効かせて新しい順(登録した順)に返す。
+	// archivedFlg が false なら利用中、true ならアーカイブ済みのデッキ。
+	// cursor がゼロ値なら offset から、そうでなければ登録日時が cursor より前のデッキを返す。
+	// 利用中の一覧を先頭(cursor なし)から取るときだけ、お気に入りのデッキを先頭に置く。
+	//
+	// 実装は、どの絞り込みを指定しても user_id = uid の条件を外してはならない(一覧は本人のデッキだけを返す)。
+	// filter が nil なら絞り込まない。
+	FindByUserIdWithFilter(
 		ctx context.Context,
 		uid string,
 		archivedFlg bool,
+		filter *entity.DeckListFilter,
 		limit int,
 		offset int,
-	) ([]*entity.Deck, error)
-
-	FindByUserIdOnCursor(
-		ctx context.Context,
-		uid string,
-		archivedFlg bool,
-		limit int,
 		cursor time.Time,
 	) ([]*entity.Deck, error)
 

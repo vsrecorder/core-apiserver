@@ -84,6 +84,21 @@ func (mr *MockTagInterfaceMockRecorder) FindAttachableByIds(ctx, ids, uid any) *
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindAttachableByIds", reflect.TypeOf((*MockTagInterface)(nil).FindAttachableByIds), ctx, ids, uid)
 }
 
+// FindAttachedToDecksByUserId mocks base method.
+func (m *MockTagInterface) FindAttachedToDecksByUserId(ctx context.Context, uid string) ([]*entity.Tag, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindAttachedToDecksByUserId", ctx, uid)
+	ret0, _ := ret[0].([]*entity.Tag)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindAttachedToDecksByUserId indicates an expected call of FindAttachedToDecksByUserId.
+func (mr *MockTagInterfaceMockRecorder) FindAttachedToDecksByUserId(ctx, uid any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindAttachedToDecksByUserId", reflect.TypeOf((*MockTagInterface)(nil).FindAttachedToDecksByUserId), ctx, uid)
+}
+
 // FindById mocks base method.
 func (m *MockTagInterface) FindById(ctx context.Context, id string) (*entity.Tag, error) {
 	m.ctrl.T.Helper()

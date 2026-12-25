@@ -50,6 +50,10 @@ func (stubTagRepository) FindPresets(ctx context.Context, category string) ([]*e
 	return nil, nil
 }
 
+func (stubTagRepository) FindAttachedToDecksByUserId(ctx context.Context, uid string) ([]*entity.Tag, error) {
+	return nil, nil
+}
+
 func (stubTagRepository) FindById(ctx context.Context, id string) (*entity.Tag, error) {
 	return nil, apperror.ErrRecordNotFound
 }
@@ -285,9 +289,9 @@ func test_DeckUsecase_FindByUserId(
 			{ID: id, ArchivedAt: time.Time{}, UserId: uid},
 		}
 
-		mockRepository.EXPECT().FindByUserId(context.Background(), uid, archivedFlg, limit, offset).Return(decks, nil)
+		mockRepository.EXPECT().FindByUserIdWithFilter(context.Background(), uid, archivedFlg, (*entity.DeckListFilter)(nil), limit, offset, time.Time{}).Return(decks, nil)
 
-		ret, err := usecase.FindByUserId(context.Background(), uid, archivedFlg, limit, offset)
+		ret, err := usecase.FindByUserIdWithFilter(context.Background(), uid, archivedFlg, nil, limit, offset, time.Time{})
 
 		require.NoError(t, err)
 		require.Equal(t, id, ret[0].ID)
@@ -309,9 +313,9 @@ func test_DeckUsecase_FindByUserId(
 			{ID: id, ArchivedAt: archivedAt, UserId: uid},
 		}
 
-		mockRepository.EXPECT().FindByUserId(context.Background(), uid, archivedFlg, limit, offset).Return(decks, nil)
+		mockRepository.EXPECT().FindByUserIdWithFilter(context.Background(), uid, archivedFlg, (*entity.DeckListFilter)(nil), limit, offset, time.Time{}).Return(decks, nil)
 
-		ret, err := usecase.FindByUserId(context.Background(), uid, archivedFlg, limit, offset)
+		ret, err := usecase.FindByUserIdWithFilter(context.Background(), uid, archivedFlg, nil, limit, offset, time.Time{})
 
 		require.NoError(t, err)
 		require.Equal(t, id, ret[0].ID)
@@ -327,9 +331,9 @@ func test_DeckUsecase_FindByUserId(
 
 		decks := []*entity.Deck{}
 
-		mockRepository.EXPECT().FindByUserId(context.Background(), uid, archivedFlg, limit, offset).Return(decks, nil)
+		mockRepository.EXPECT().FindByUserIdWithFilter(context.Background(), uid, archivedFlg, (*entity.DeckListFilter)(nil), limit, offset, time.Time{}).Return(decks, nil)
 
-		ret, err := usecase.FindByUserId(context.Background(), uid, archivedFlg, limit, offset)
+		ret, err := usecase.FindByUserIdWithFilter(context.Background(), uid, archivedFlg, nil, limit, offset, time.Time{})
 
 		require.NoError(t, err)
 		require.Equal(t, len(decks), len(ret))
@@ -341,9 +345,9 @@ func test_DeckUsecase_FindByUserId(
 		limit := 10
 		offset := 0
 
-		mockRepository.EXPECT().FindByUserId(context.Background(), uid, archivedFlg, limit, offset).Return(nil, errors.New(""))
+		mockRepository.EXPECT().FindByUserIdWithFilter(context.Background(), uid, archivedFlg, (*entity.DeckListFilter)(nil), limit, offset, time.Time{}).Return(nil, errors.New(""))
 
-		ret, err := usecase.FindByUserId(context.Background(), uid, archivedFlg, limit, offset)
+		ret, err := usecase.FindByUserIdWithFilter(context.Background(), uid, archivedFlg, nil, limit, offset, time.Time{})
 
 		require.Error(t, err)
 		require.Empty(t, ret)
@@ -371,9 +375,9 @@ func test_DeckUsecase_FindByUserIdOnCursor(
 			{ID: id, ArchivedAt: time.Time{}, UserId: uid},
 		}
 
-		mockRepository.EXPECT().FindByUserIdOnCursor(context.Background(), uid, archivedFlg, limit, cursor).Return(decks, nil)
+		mockRepository.EXPECT().FindByUserIdWithFilter(context.Background(), uid, archivedFlg, (*entity.DeckListFilter)(nil), limit, 0, cursor).Return(decks, nil)
 
-		ret, err := usecase.FindByUserIdOnCursor(context.Background(), uid, archivedFlg, limit, cursor)
+		ret, err := usecase.FindByUserIdWithFilter(context.Background(), uid, archivedFlg, nil, limit, 0, cursor)
 
 		require.NoError(t, err)
 		require.Equal(t, id, ret[0].ID)
@@ -395,9 +399,9 @@ func test_DeckUsecase_FindByUserIdOnCursor(
 			{ID: id, ArchivedAt: archivedAt, UserId: uid},
 		}
 
-		mockRepository.EXPECT().FindByUserIdOnCursor(context.Background(), uid, archivedFlg, limit, cursor).Return(decks, nil)
+		mockRepository.EXPECT().FindByUserIdWithFilter(context.Background(), uid, archivedFlg, (*entity.DeckListFilter)(nil), limit, 0, cursor).Return(decks, nil)
 
-		ret, err := usecase.FindByUserIdOnCursor(context.Background(), uid, archivedFlg, limit, cursor)
+		ret, err := usecase.FindByUserIdWithFilter(context.Background(), uid, archivedFlg, nil, limit, 0, cursor)
 
 		require.NoError(t, err)
 		require.Equal(t, id, ret[0].ID)
@@ -413,9 +417,9 @@ func test_DeckUsecase_FindByUserIdOnCursor(
 
 		decks := []*entity.Deck{}
 
-		mockRepository.EXPECT().FindByUserIdOnCursor(context.Background(), uid, archivedFlg, limit, cursor).Return(decks, nil)
+		mockRepository.EXPECT().FindByUserIdWithFilter(context.Background(), uid, archivedFlg, (*entity.DeckListFilter)(nil), limit, 0, cursor).Return(decks, nil)
 
-		ret, err := usecase.FindByUserIdOnCursor(context.Background(), uid, archivedFlg, limit, cursor)
+		ret, err := usecase.FindByUserIdWithFilter(context.Background(), uid, archivedFlg, nil, limit, 0, cursor)
 
 		require.NoError(t, err)
 		require.Equal(t, len(decks), len(ret))
@@ -427,9 +431,9 @@ func test_DeckUsecase_FindByUserIdOnCursor(
 		limit := 10
 		cursor := time.Now().Local()
 
-		mockRepository.EXPECT().FindByUserIdOnCursor(context.Background(), uid, archivedFlg, limit, cursor).Return(nil, errors.New(""))
+		mockRepository.EXPECT().FindByUserIdWithFilter(context.Background(), uid, archivedFlg, (*entity.DeckListFilter)(nil), limit, 0, cursor).Return(nil, errors.New(""))
 
-		ret, err := usecase.FindByUserIdOnCursor(context.Background(), uid, archivedFlg, limit, cursor)
+		ret, err := usecase.FindByUserIdWithFilter(context.Background(), uid, archivedFlg, nil, limit, 0, cursor)
 
 		require.Error(t, err)
 		require.Empty(t, ret)

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/vsrecorder/core-apiserver/internal/controller/dto"
+	"github.com/vsrecorder/core-apiserver/internal/controller/helper"
 	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
 	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 	"github.com/vsrecorder/core-apiserver/internal/mock/mock_repository"
@@ -93,6 +95,7 @@ func TestDeckController(t *testing.T) {
 		"Get":           test_DeckController_Get,
 		"GetAll":        test_DeckController_GetAll,
 		"GetSelectable": test_DeckController_GetSelectable,
+		"GetFilterTags": test_DeckController_GetFilterTags,
 		"GetById":       test_DeckController_GetById,
 		"GetByUserId":   test_DeckController_GetByUserId,
 		"Create":        test_DeckController_Create,
@@ -437,7 +440,7 @@ func test_DeckController_GetByUserId(t *testing.T) {
 			newTestDeck("01HD7Y3K8D6FDHMHTZ2GT41TN2", uid, "5dbFbk-uBwjqP-VVk5Vv", true),
 		}
 
-		mockUsecase.EXPECT().FindByUserId(gomock.Any(), uid, archived, limit, offset).Return(decks, nil)
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, archived, &entity.DeckListFilter{}, limit, offset, time.Time{}).Return(decks, nil)
 
 		w := httptest.NewRecorder()
 
@@ -470,7 +473,7 @@ func test_DeckController_GetByUserId(t *testing.T) {
 		}
 		decks[0].ArchivedAt = time.Now().Local()
 
-		mockUsecase.EXPECT().FindByUserId(gomock.Any(), uid, archived, limit, offset).Return(decks, nil)
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, archived, &entity.DeckListFilter{}, limit, offset, time.Time{}).Return(decks, nil)
 
 		w := httptest.NewRecorder()
 
@@ -488,8 +491,8 @@ func test_DeckController_GetByUserId(t *testing.T) {
 		require.NotEmpty(t, res.Decks[0].Data.ArchivedAt)
 	})
 
-	// カーソルが指定された場合はFindByUserIdOnCursorが使われる
-	t.Run("正常系_カーソル指定時はFindByUserIdOnCursorで取得する", func(t *testing.T) {
+	// カーソルが指定された場合は、カーソルを渡して続きを取る
+	t.Run("正常系_カーソル指定時はカーソルを渡して取得する", func(t *testing.T) {
 		limit := 10
 		archived := false
 		cursor := time.Now().Local().Truncate(time.Second)
@@ -498,7 +501,7 @@ func test_DeckController_GetByUserId(t *testing.T) {
 			newTestDeck("01HD7Y3K8D6FDHMHTZ2GT41TN2", uid, "", false),
 		}
 
-		mockUsecase.EXPECT().FindByUserIdOnCursor(gomock.Any(), uid, archived, limit, cursorEq(cursor)).Return(decks, nil)
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, archived, &entity.DeckListFilter{}, limit, 0, cursorEq(cursor)).Return(decks, nil)
 
 		w := httptest.NewRecorder()
 
@@ -525,7 +528,7 @@ func test_DeckController_GetByUserId(t *testing.T) {
 			newTestDeck("01HD7Y3K8D6FDHMHTZ2GT41TN2", "CeQ0Oa9g9uRThL11lj4l45VAg8p1", "5dbFbk-uBwjqP-VVk5Vv", true),
 		}
 
-		mockUsecase.EXPECT().FindByUserId(gomock.Any(), uid, archived, limit, offset).Return(decks, nil)
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, archived, &entity.DeckListFilter{}, limit, offset, time.Time{}).Return(decks, nil)
 
 		w := httptest.NewRecorder()
 
@@ -547,7 +550,7 @@ func test_DeckController_GetByUserId(t *testing.T) {
 		offset := 0
 		archived := false
 
-		mockUsecase.EXPECT().FindByUserId(gomock.Any(), uid, archived, limit, offset).Return(nil, errors.New(""))
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, archived, &entity.DeckListFilter{}, limit, offset, time.Time{}).Return(nil, errors.New(""))
 
 		w := httptest.NewRecorder()
 
@@ -571,6 +574,190 @@ func test_DeckController_GetByUserId(t *testing.T) {
 		c.router.ServeHTTP(w, req)
 
 		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	// 絞り込み(キーワード・タグ・記録で使ったかどうか・使った期間)は、読んだままユースケースへ渡す
+	t.Run("正常系_絞り込みをユースケースへ渡す", func(t *testing.T) {
+		query := url.Values{}
+		query.Set("archived", "true")
+		query.Set("keyword", "サーナイト　メモ サーナイト")
+		query.Set("tag_id", "01KTAG00000000000000000001,,01KTAG00000000000000000002,01KTAG00000000000000000001")
+		query.Set("usage_status", "unused")
+		query.Set("from_date", "2026-11-01")
+		query.Set("to_date", "2026-11-30")
+		query.Set("environment_id", "m7")
+		query.Set("season", "2027")
+		query.Set("standard_regulation_id", "HIJ")
+
+		want := &entity.DeckListFilter{
+			// 全角の空白でも区切り、重複は除く
+			Keywords:    []string{"サーナイト", "メモ"},
+			TagIds:      []string{"01KTAG00000000000000000001", "01KTAG00000000000000000002"},
+			UsageStatus: entity.DeckListUsageStatusUnused,
+			UsedPeriod: &entity.RecordListFilter{
+				From:                 "2026-11-01",
+				To:                   "2026-11-30",
+				EnvironmentId:        "m7",
+				Season:               "2027",
+				StandardRegulationId: "HIJ",
+			},
+		}
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, true, want, helper.DefaultLimit, 0, time.Time{}).Return([]*entity.Deck{}, nil)
+
+		w := httptest.NewRecorder()
+		req, err := http.NewRequest("GET", DecksPath+"?"+query.Encode(), nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+	})
+
+	// 期間の指定が無ければ UsedPeriod は nil(期間では絞らない)
+	t.Run("正常系_期間の指定が無ければ使った期間は渡さない", func(t *testing.T) {
+		want := &entity.DeckListFilter{UsageStatus: entity.DeckListUsageStatusUsed}
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, false, want, helper.DefaultLimit, 0, time.Time{}).Return([]*entity.Deck{}, nil)
+
+		w := httptest.NewRecorder()
+		req, err := http.NewRequest("GET", DecksPath+"?usage_status=used", nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+	})
+
+	// 知らない値を「絞り込まない」に丸めない(絞り込んだつもりで全件を見せない)
+	t.Run("異常系_絞り込みの値が不正なら400を返す", func(t *testing.T) {
+		tooManyTags := make([]string, 0, entity.DeckListTagMaxCount+1)
+		for i := 0; i <= entity.DeckListTagMaxCount; i++ {
+			tooManyTags = append(tooManyTags, fmt.Sprintf("01KTAG000000000000000000%02d", i))
+		}
+
+		cases := map[string]url.Values{
+			"usage_statusが知らない値":          {"usage_status": {"sometimes"}},
+			"キーワードの語が多すぎる":                {"keyword": {"a b c d e f"}},
+			"キーワードが長すぎる":                  {"keyword": {strings.Repeat("あ", entity.RecordListKeywordMaxLength+1)}},
+			"キーワードにNULを含む":                {"keyword": {"a\x00b"}},
+			"タグが多すぎる":                     {"tag_id": {strings.Join(tooManyTags, ",")}},
+			"タグのIDが長すぎる":                  {"tag_id": {strings.Repeat("A", 27)}},
+			"from_dateが日付でない":             {"from_date": {"2026-13-01"}},
+			"from_dateが0年":                {"from_date": {"0000-01-01"}},
+			"from_dateがto_dateより後":        {"from_date": {"2026-12-01"}, "to_date": {"2026-11-30"}},
+			"seasonの形が違う":                 {"season": {"26"}},
+			"environment_idが長すぎる":         {"environment_id": {"123456789"}},
+			"standard_regulation_idが長すぎる": {"standard_regulation_id": {"ABCDEFGHIJ"}},
+		}
+
+		for name, query := range cases {
+			t.Run(name, func(t *testing.T) {
+				w := httptest.NewRecorder()
+				req, err := http.NewRequest("GET", DecksPath+"?"+query.Encode(), nil)
+				require.NoError(t, err)
+				setJWTAuthHeader(t, req, uid, secretKey)
+
+				c.router.ServeHTTP(w, req)
+
+				require.Equal(t, http.StatusBadRequest, w.Code)
+			})
+		}
+	})
+
+	// 知らない対戦環境・シーズン・レギュレーションは入力の誤りなので 400
+	t.Run("異常系_知らない期間は400を返す", func(t *testing.T) {
+		for _, notFound := range []error{
+			apperror.ErrEnvironmentNotFound,
+			apperror.ErrSeasonNotFound,
+			apperror.ErrStandardRegulationNotFound,
+		} {
+			mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, false, gomock.Any(), helper.DefaultLimit, 0, time.Time{}).Return(nil, notFound)
+
+			w := httptest.NewRecorder()
+			req, err := http.NewRequest("GET", DecksPath+"?environment_id=zz9", nil)
+			require.NoError(t, err)
+			setJWTAuthHeader(t, req, uid, secretKey)
+
+			c.router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusBadRequest, w.Code)
+		}
+	})
+}
+
+// test_DeckController_GetFilterTags は、一覧の絞り込みで選べるタグ(GET /decks/tags)を確かめる。
+// /decks/:id より先に一致し(ID として扱わない)、ログイン必須であること。
+func test_DeckController_GetFilterTags(t *testing.T) {
+	r := gin.Default()
+
+	uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
+	secretKey, err := testutil.GenerateJWTSecret()
+	require.NoError(t, err)
+	t.Setenv("VSRECORDER_JWT_SECRET", secretKey)
+
+	c, _, _, mockUsecase := setup4TestDeckController(t, r)
+
+	t.Run("正常系_デッキに付いているタグを返す", func(t *testing.T) {
+		createdAt := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+		mockUsecase.EXPECT().FindFilterTagsByUserId(gomock.Any(), uid).Return([]*entity.Tag{
+			entity.NewTag("01KTAG00000000000000000001", createdAt, createdAt, "", "プライムキャッチャー", "#C0C0C0", true, entity.TagPresetCategoryAceSpec, ""),
+			entity.NewTag("01KTAG00000000000000000002", createdAt, createdAt, uid, "大会用", "#FF0000", false, "", ""),
+		}, nil)
+
+		w := httptest.NewRecorder()
+		req, err := http.NewRequest("GET", DecksPath+"/tags", nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+
+		var res dto.TagGetResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+		require.Len(t, res, 2)
+		require.Equal(t, "プライムキャッチャー", res[0].Name)
+		require.True(t, res[0].PresetFlg)
+		require.Equal(t, "大会用", res[1].Name)
+		require.False(t, res[1].PresetFlg)
+	})
+
+	t.Run("正常系_タグの付いたデッキが無ければ空の配列を返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindFilterTagsByUserId(gomock.Any(), uid).Return([]*entity.Tag{}, nil)
+
+		w := httptest.NewRecorder()
+		req, err := http.NewRequest("GET", DecksPath+"/tags", nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		require.JSONEq(t, `[]`, w.Body.String())
+	})
+
+	t.Run("異常系_未認証なら401を返す", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		req, err := http.NewRequest("GET", DecksPath+"/tags", nil)
+		require.NoError(t, err)
+
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("異常系_ユースケースのエラーで500を返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindFilterTagsByUserId(gomock.Any(), uid).Return(nil, errors.New(""))
+
+		w := httptest.NewRecorder()
+		req, err := http.NewRequest("GET", DecksPath+"/tags", nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusInternalServerError, w.Code)
 	})
 }
 

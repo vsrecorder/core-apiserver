@@ -431,6 +431,13 @@ func main() {
 			badgeEvaluation,
 			infrastructure.NewDeckCodePost(db),
 			infrastructure.NewDeckCode(db),
+			// 一覧の「使った期間」(対戦環境・シーズン・スタンダードレギュレーション)の解決に使う
+			usecase.WithDeckListPeriod(
+				infrastructure.NewEnvironment(db),
+				infrastructure.NewOfficialEventEnvironment(db),
+				infrastructure.NewChampionshipSeries(db),
+				infrastructure.NewStandardRegulation(db),
+			),
 		),
 	).RegisterRoute(relativePath)
 

@@ -24,6 +24,13 @@ type TagInterface interface {
 		category string,
 	) ([]*entity.Tag, error)
 
+	// FindAttachedToDecksByUserId は uid のデッキ(利用中・アーカイブ済み。削除済みを除く)に付いているタグを返す。
+	// デッキの一覧の絞り込みで選べるタグ。プリセット(ACE SPEC)を先に、そのあとに自分のタグを新しい順で並べる。
+	FindAttachedToDecksByUserId(
+		ctx context.Context,
+		uid string,
+	) ([]*entity.Tag, error)
+
 	// FindById は1件取得する。所有者チェック(authorization)などで使う。
 	// 存在しなければ apperror.ErrRecordNotFound。
 	FindById(

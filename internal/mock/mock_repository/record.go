@@ -42,6 +42,21 @@ func (m *MockRecordInterface) EXPECT() *MockRecordInterfaceMockRecorder {
 	return m.recorder
 }
 
+// CountByUserIdWithFilter mocks base method.
+func (m *MockRecordInterface) CountByUserIdWithFilter(ctx context.Context, uid string, filter *entity.RecordListFilter) (int, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CountByUserIdWithFilter", ctx, uid, filter)
+	ret0, _ := ret[0].(int)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CountByUserIdWithFilter indicates an expected call of CountByUserIdWithFilter.
+func (mr *MockRecordInterfaceMockRecorder) CountByUserIdWithFilter(ctx, uid, filter any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CountByUserIdWithFilter", reflect.TypeOf((*MockRecordInterface)(nil).CountByUserIdWithFilter), ctx, uid, filter)
+}
+
 // Delete mocks base method.
 func (m *MockRecordInterface) Delete(ctx context.Context, id string) error {
 	m.ctrl.T.Helper()

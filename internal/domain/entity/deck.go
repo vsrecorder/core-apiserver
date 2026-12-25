@@ -16,6 +16,9 @@ type Deck struct {
 	// 付与の書き込みは Deck.Save ではなく TagRepository.ReplaceDeckTags が担うため、
 	// コンストラクタ引数には含めない(アーカイブ等の別経路で誤って空へ上書きしないため)。
 	Tags []*Tag
+	// ListSortValue は、並びを指定した一覧(DeckListFilter.Sort)での並べ替えの値。一覧の取得でだけインフラ層が詰め、
+	// 続きを取るカーソル(DeckListSortCursor.Value)に使う。並びを指定しない取得では空。
+	ListSortValue string
 }
 
 func NewDeck(

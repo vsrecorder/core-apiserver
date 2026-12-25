@@ -103,6 +103,12 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 		records, err := r.FindByUserIdWithFilter(ctx, uid, filter, 100, 0, time.Time{}, time.Time{})
 		require.NoError(t, err)
 
+		// 件数(CountByUserIdWithFilter)は、同じ絞り込みで一覧に出る記録の数と一致する。
+		// このテストのどの絞り込みでも確かめる(一覧と件数で条件が食い違わないこと)
+		count, err := r.CountByUserIdWithFilter(ctx, uid, filter)
+		require.NoError(t, err)
+		require.Equal(t, len(records), count, "件数が一覧と一致しない")
+
 		ret := []string{}
 		for _, record := range records {
 			ret = append(ret, record.ID)

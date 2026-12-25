@@ -80,6 +80,14 @@ type RecordInterface interface {
 		cursorCreatedAt time.Time,
 	) ([]*entity.Record, error)
 
+	// CountByUserIdWithFilter は、FindByUserIdWithFilter が同じ uid・filter で返す記録の件数
+	// (続きをすべて辿ったときの合計)を返す。返すエラーは FindByUserIdWithFilter と同じ。
+	CountByUserIdWithFilter(
+		ctx context.Context,
+		uid string,
+		filter *entity.RecordListFilter,
+	) (int, error)
+
 	FindByOfficialEventId(
 		ctx context.Context,
 		officialEventId uint,
@@ -274,6 +282,27 @@ func (u *Record) FindByUserIdWithFilter(
 	}
 
 	return records, nil
+}
+
+// CountByUserIdWithFilter は、FindByUserIdWithFilter が同じ条件で返す記録の件数を返す。
+// 期間の解決も同じ(片方だけ解決すると、一覧と件数が食い違う)。
+func (u *Record) CountByUserIdWithFilter(
+	ctx context.Context,
+	uid string,
+	filter *entity.RecordListFilter,
+) (int, error) {
+	filter, err := u.recordListPeriodRepos().resolve(ctx, filter)
+	if err != nil {
+		return 0, err
+	}
+
+	count, err := u.repository.CountByUserIdWithFilter(ctx, uid, filter)
+	if err != nil {
+		logError(ctx, err)
+		return 0, err
+	}
+
+	return count, nil
 }
 
 // recordListPeriodRepos は、一覧の期間(対戦環境・シーズン・スタンダードレギュレーション)の解決に使うリポジトリの束を返す。

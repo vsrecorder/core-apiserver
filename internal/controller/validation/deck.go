@@ -2,6 +2,7 @@ package validation
 
 import (
 	"errors"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -25,12 +26,6 @@ func DeckGetMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		cursor, err := helper.ParseQuerySingleCursor(ctx)
-		if err != nil {
-			apierror.ErrBadRequest.JSON(ctx, err)
-			return
-		}
-
 		archived, err := helper.ParseQueryArchive(ctx)
 		if err != nil {
 			apierror.ErrBadRequest.JSON(ctx, err)
@@ -43,6 +38,28 @@ func DeckGetMiddleware() gin.HandlerFunc {
 			return
 		}
 
+		// 並び(sort)。知らない値を既定の並びに丸めない(並べ替えたつもりで登録順を見ることになるため)。
+		// カーソルの形は並びで変わる。登録の新しい順は登録日時だけ、並びを指定したときは並べ替えの値も持つ
+		sort := helper.GetQuerySort(ctx)
+		if !entity.IsValidDeckListSort(sort) {
+			apierror.ErrBadRequest.JSON(ctx, errors.New("invalid sort"))
+			return
+		}
+		filter.Sort = sort
+
+		var cursor time.Time
+		if sort == "" {
+			if cursor, err = helper.ParseQuerySingleCursor(ctx); err != nil {
+				apierror.ErrBadRequest.JSON(ctx, err)
+				return
+			}
+		} else {
+			if filter.SortCursor, err = helper.ParseQueryDeckSortCursor(ctx, sort); err != nil {
+				apierror.ErrBadRequest.JSON(ctx, err)
+				return
+			}
+		}
+
 		helper.SetLimit(ctx, limit)
 		helper.SetOffset(ctx, offset)
 		helper.SetCursor(ctx, cursor)
@@ -53,6 +70,8 @@ func DeckGetMiddleware() gin.HandlerFunc {
 
 /*
  * parseDeckListFilter は GET /decks の絞り込みを読む。
+ *
+ * 並び(sort)とカーソルは絞り込みではないので、ここでは読まない(DeckGetMiddleware が読む)。
  *
  *   - keyword: 空白区切りの語(すべてを含むデッキ)。長すぎる・語が多すぎるなら 400
  *   - tag_id: デッキに付いているタグ。カンマ区切りで最大 10 個(ACE SPEC どうしは「いずれか」、ほかは「すべて」)

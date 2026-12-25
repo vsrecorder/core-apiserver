@@ -30,6 +30,15 @@ type RecordInterface interface {
 		cursorCreatedAt time.Time,
 	) ([]*entity.Record, error)
 
+	// CountByUserIdWithFilter は、FindByUserIdWithFilter が同じ uid・filter で返す記録の件数
+	// (続きをすべて辿ったときの合計)を返す。
+	// 実装は、どの絞り込みを指定しても user_id = uid の条件を外してはならない。
+	CountByUserIdWithFilter(
+		ctx context.Context,
+		uid string,
+		filter *entity.RecordListFilter,
+	) (int, error)
+
 	FindByOfficialEventId(
 		ctx context.Context,
 		officialEventId uint,

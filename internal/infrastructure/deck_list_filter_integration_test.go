@@ -107,6 +107,12 @@ func TestIntegrationDeckListFilter(t *testing.T) {
 		decks, err := r.FindByUserIdWithFilter(ctx, uid, archived, filter, 100, 0, time.Time{})
 		require.NoError(t, err)
 
+		// 件数(CountByUserIdWithFilter)は、同じ絞り込みで一覧に出るデッキの数と一致する。
+		// このテストのどの絞り込みでも確かめる(一覧と件数で条件が食い違わないこと)
+		count, err := r.CountByUserIdWithFilter(ctx, uid, archived, filter)
+		require.NoError(t, err)
+		require.Equal(t, len(decks), count, "件数が一覧と一致しない")
+
 		ret := []string{}
 		for _, deck := range decks {
 			ret = append(ret, deck.ID)

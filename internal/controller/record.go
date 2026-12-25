@@ -108,7 +108,16 @@ func (c *Record) GetByUserId(ctx *gin.Context) {
 		return
 	}
 
-	res := presenter.NewRecordGetByUserIdResponse(limit, offset, cursorEventDate, cursorCreatedAt, records)
+	// 絞り込みに当たる記録の件数は、先頭のページでだけ数える(続きのページでは変わらないので数え直さない)。
+	// 数えられなくても一覧は返す(件数は画面の補助の表示で、一覧そのものではない。失敗はユースケースが記録する)
+	var totalCount *int
+	if isFirstPage := cursorCreatedAt.IsZero() && offset == 0; isFirstPage {
+		if count, err := c.usecase.CountByUserIdWithFilter(ctx.Request.Context(), uid, filter); err == nil {
+			totalCount = &count
+		}
+	}
+
+	res := presenter.NewRecordGetByUserIdResponse(limit, offset, cursorEventDate, cursorCreatedAt, totalCount, records)
 
 	ctx.JSON(http.StatusOK, res)
 }

@@ -139,6 +139,19 @@ authentication → authorization → validation → ハンドラ
   - 画面の選択肢に出すタグは `GET /decks/tags`（`Tag.FindAttachedToDecksByUserId`。本人の未削除のデッキに
     付いているタグだけ）。
   - 意味の確認は実DBの `TestIntegrationDeckListFilter` で行う。
+  - 並び（`sort`）は絞り込みではないが、同じ `entity.DeckListFilter`（`Sort`・`SortCursor`）に載せて渡す。
+    無ければ登録の新しい順。`recent` は最近使った順（本人の未削除の記録で最後に使った日。対戦した日の無い
+    記録は作成日。使っていないデッキは最後）、`matches` は対戦数の多い順。知らない値は 400。
+    `matches` の数え方は、デッキの一覧のカードに出す対戦数（`DeckUsageStat` の全期間・不戦を除く集計）と
+    同じにしてある（`infrastructure/deck.go` の `deckListSortMatches`）。集計の条件を変えるときは両方を直す
+    （実DBの `TestIntegrationDeckListSort` が、同じ数になることを確かめている）。
+    並びを指定した一覧のカーソルは、並べ替えの値と登録日時を持つ JSON の base64
+    （`presenter.encodeDeckSortCursor` と `helper.ParseQueryDeckSortCursor` が対）。別の並びで作ったカーソルは 400。
+    お気に入りを先頭のページの先頭に置くのは、どの並びでも同じ。
+- 一覧の件数（`total_count`）は、記録の一覧（`GET /records`）とデッキの一覧（`GET /decks`）の先頭のページ
+  （カーソルなし・`offset` 0）でだけ返す。`CountByUserIdWithFilter` が一覧と同じ条件の組み立て
+  （`Record.recordListQuery`・`deckListConditions`）で数えるので、絞り込みに条件を足すときはそこへ足せば
+  件数にも効く。数えられなかったときは項目を省いて一覧だけ返す（件数は画面の補助の表示）。
 
 ### エラーの扱い
 

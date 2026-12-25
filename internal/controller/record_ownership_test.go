@@ -106,6 +106,7 @@ func TestRecordController_GetByUserId_DeckFilter(t *testing.T) {
 
 		// usecase には認証済みの uid が渡ること(deck_id だけで引かない)
 		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{DeckId: deckId}, limit, offset, time.Time{}, time.Time{}).Return(records, nil)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, &entity.RecordListFilter{DeckId: deckId}).Return(1, nil)
 
 		w := httptest.NewRecorder()
 		req, err := http.NewRequest("GET", fmt.Sprintf(RecordsPath+"?deck_id=%s&limit=%d&offset=%d", deckId, limit, offset), nil)

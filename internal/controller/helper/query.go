@@ -153,6 +153,11 @@ func GetQueryUsageStatus(ctx *gin.Context) string {
 	return ctx.Query("usage_status")
 }
 
+// GetQuerySort は GET /decks の並び(recent = 最近使った順 / matches = 対戦数の多い順。無ければ登録の新しい順)。
+func GetQuerySort(ctx *gin.Context) string {
+	return ctx.Query("sort")
+}
+
 // GetQueryStatsStatus は GET /records の絞り込み(戦績の集計に含めるかどうか = included / excluded)。
 func GetQueryStatsStatus(ctx *gin.Context) string {
 	return ctx.Query("stats_status")

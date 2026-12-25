@@ -233,15 +233,16 @@ func (i *Record) applyRecordListTagCondition(ctx context.Context, db *gorm.DB, t
 	return tx, nil
 }
 
-func (i *Record) FindByUserIdWithFilter(
+/*
+ * recordListQuery は、uid の記録の一覧に絞り込み(filter)を掛けたクエリを返す。カーソル・並び・件数の上限は付けない。
+ * 一覧(FindByUserIdWithFilter)と件数(CountByUserIdWithFilter)で共有し、「一覧に出る記録」と「数える記録」が
+ * 食い違わないようにする。
+ */
+func (i *Record) recordListQuery(
 	ctx context.Context,
 	uid string,
 	filter *entity.RecordListFilter,
-	limit int,
-	offset int,
-	cursorEventDate time.Time,
-	cursorCreatedAt time.Time,
-) ([]*entity.Record, error) {
+) (*gorm.DB, error) {
 	db := dbFromContext(ctx, i.db)
 
 	// user_id を条件から外さないこと(リポジトリのインタフェースのコメント)。
@@ -314,6 +315,23 @@ func (i *Record) FindByUserIdWithFilter(
 		tx = tx.Where(condition, args...)
 	}
 
+	return tx, nil
+}
+
+func (i *Record) FindByUserIdWithFilter(
+	ctx context.Context,
+	uid string,
+	filter *entity.RecordListFilter,
+	limit int,
+	offset int,
+	cursorEventDate time.Time,
+	cursorCreatedAt time.Time,
+) ([]*entity.Record, error) {
+	tx, err := i.recordListQuery(ctx, uid, filter)
+	if err != nil {
+		return nil, err
+	}
+
 	if !cursorCreatedAt.IsZero() {
 		cursorCond, cursorArgs := buildCursorCondition(cursorEventDate, cursorCreatedAt)
 		tx = tx.Where(cursorCond, cursorArgs...)
@@ -328,6 +346,29 @@ func (i *Record) FindByUserIdWithFilter(
 	}
 
 	return i.newRecordEntitiesWithTags(ctx, models)
+}
+
+/*
+ * CountByUserIdWithFilter は、FindByUserIdWithFilter が絞り込み(filter)を掛けて返す記録の件数を返す
+ * (続きをすべて辿ったときの合計)。user_id の条件は、どの絞り込みを指定しても外さない。
+ */
+func (i *Record) CountByUserIdWithFilter(
+	ctx context.Context,
+	uid string,
+	filter *entity.RecordListFilter,
+) (int, error) {
+	tx, err := i.recordListQuery(ctx, uid, filter)
+	if err != nil {
+		return 0, err
+	}
+
+	var count int64
+	if err := tx.Count(&count).Error; err != nil {
+		logError(ctx, err)
+		return 0, err
+	}
+
+	return int(count), nil
 }
 
 func (i *Record) FindByOfficialEventId(

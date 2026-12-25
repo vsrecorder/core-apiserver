@@ -67,9 +67,6 @@ func setupSync(t *testing.T, deckSprites []*entity.PokemonSprite) syncMocks {
 	// デッキのタグを揃える処理(deck_tag_sync.go)はここでは見ない
 	mockTag.EXPECT().ReplaceDeckTags(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
 
-	mockDeckCodePost := mock_repository.NewMockDeckCodePostInterface(mockCtrl)
-	mockDeckCodePost.EXPECT().UnpublishByDeckCodeId(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
-
 	usecase := NewDeckCode(
 		mockDeckCode,
 		mockDeck,
@@ -77,7 +74,6 @@ func setupSync(t *testing.T, deckSprites []*entity.PokemonSprite) syncMocks {
 		mockTag,
 		spyDeckCodeBadgeEvaluation{called: new(bool)},
 		stubTransactionManager{},
-		mockDeckCodePost,
 	)
 
 	return syncMocks{mockDeckCode, mockDeck, usecase}
@@ -276,7 +272,6 @@ func TestDeckSpriteSync_UpdateDeck(t *testing.T) {
 			stubTagRepository{},
 			stubTransactionManager{},
 			stubBadgeEvaluation{},
-			mock_repository.NewMockDeckCodePostInterface(mockCtrl),
 			mockDeckCode,
 		)
 
@@ -346,7 +341,6 @@ func TestDeckSpriteSync_CreateDeck(t *testing.T) {
 			stubTagRepository{},
 			stubTransactionManager{},
 			stubBadgeEvaluation{},
-			mock_repository.NewMockDeckCodePostInterface(mockCtrl),
 			mockDeckCode,
 		)
 

@@ -10,18 +10,16 @@ import (
 
 	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
 	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
-	"github.com/vsrecorder/core-apiserver/internal/domain/repository"
 	"github.com/vsrecorder/core-apiserver/internal/infrastructure/model"
 )
 
 // デッキコード(バージョン)のスプライトを実DBで検証する。
 //
 // バージョンのスプライトは deck_code_pokemon_sprites に持ち、行が無いバージョンは「未設定」として
-// 親デッキのスプライトへフォールバックする。sqlmock では外部キー・主キーと、みんなの公開デッキの
-// 絞り込み(CASE でバージョン/デッキを切り替える SQL)の正しさを確かめられないため、ここで見る。
+// 親デッキのスプライトへフォールバックする。sqlmock では外部キー・主キーの正しさを
+// 確かめられないため、ここで見る。
 func TestIntegrationDeckCodePokemonSprites(t *testing.T) {
 	db := setupIntegrationDB(t,
-		"deck_code_post_imports", "deck_code_post_likes", "deck_code_posts",
 		"deck_code_pokemon_sprites", "deck_pokemon_sprites", "pokemon_sprites",
 		"deck_code_tags", "deck_tags", "user_favorite_decks", "deck_codes", "decks", "users",
 	)
@@ -29,7 +27,6 @@ func TestIntegrationDeckCodePokemonSprites(t *testing.T) {
 
 	deckCodeRepository := NewDeckCode(db)
 	deckRepository := NewDeck(db)
-	postRepository := NewDeckCodePost(db)
 
 	now := time.Now().Local().Truncate(time.Microsecond)
 	uid := "author-uid-000000000000000001"
@@ -114,51 +111,6 @@ func TestIntegrationDeckCodePokemonSprites(t *testing.T) {
 		require.Len(t, ret.PokemonSprites, 2)
 	})
 
-	t.Run("正常系_みんなの公開デッキは投稿したバージョンのスプライトを優先し未設定ならデッキのスプライトを使う", func(t *testing.T) {
-		oldPostId := "01HD7Y3K8D6FDHMHTZ2GT41TP1"
-		newPostId := "01HD7Y3K8D6FDHMHTZ2GT41TP2"
-		require.NoError(t, postRepository.Save(ctx, entity.NewDeckCodePost(
-			oldPostId, now, now, uid, deckId, oldDeckCodeId, now, time.Time{}, time.Time{}, "", "", 0,
-		)))
-		require.NoError(t, postRepository.Save(ctx, entity.NewDeckCodePost(
-			newPostId, now, now, uid, deckId, newDeckCodeId, now, time.Time{}, time.Time{}, "", "", 0,
-		)))
-
-		// 未設定のバージョンの投稿はデッキのスプライト(ドラパルト / ヨノワール)
-		oldPost, err := postRepository.FindById(ctx, oldPostId, uid)
-		require.NoError(t, err)
-		require.Len(t, oldPost.PokemonSprites, 2)
-		require.Equal(t, "0477", oldPost.PokemonSprites[1].ID)
-
-		// 設定済みのバージョンの投稿はバージョンのスプライト(ドラパルト / リザードン)
-		newPost, err := postRepository.FindById(ctx, newPostId, uid)
-		require.NoError(t, err)
-		require.Len(t, newPost.PokemonSprites, 2)
-		require.Equal(t, "0006", newPost.PokemonSprites[1].ID)
-
-		find := func(spriteIds ...string) []string {
-			posts, err := postRepository.Find(ctx, &repository.DeckCodePostFilter{
-				PokemonSpriteIds: spriteIds,
-				PopularSince:     now.Add(-time.Hour),
-			}, 10, 0)
-			require.NoError(t, err)
-
-			ids := make([]string, 0, len(posts))
-			for _, post := range posts {
-				ids = append(ids, post.ID)
-			}
-			return ids
-		}
-
-		// 絞り込みも表示と同じスプライトを見る。リザードンで出るのはバージョンに設定した投稿だけ
-		require.Equal(t, []string{newPostId}, find("0006"))
-		// ヨノワールはデッキのスプライトだが、バージョンで上書きした投稿は表示していないので出さない
-		require.Equal(t, []string{oldPostId}, find("0477"))
-		// ドラパルトはどちらも表示している
-		require.ElementsMatch(t, []string{oldPostId, newPostId}, find("0887"))
-		require.Equal(t, []string{newPostId}, find("0887", "0006"))
-	})
-
 	// 最新バージョンのスプライトをデッキへ写すときの書き込み(usecase の deck_sprite_sync.go が使う)。
 	t.Run("正常系_デッキのスプライトだけを置き換えられ失敗時は元のまま残る", func(t *testing.T) {
 		require.NoError(t, deckRepository.ReplacePokemonSprites(ctx, deckId, []*entity.PokemonSprite{
@@ -184,8 +136,6 @@ func TestIntegrationDeckCodePokemonSprites(t *testing.T) {
 
 	t.Run("正常系_退会時にバージョンのスプライトも消える", func(t *testing.T) {
 		// deck_codes は論理削除のため、先に消し残すと辿れない行になる。
-		// 投稿は deck_codes を参照しているので、ここでは退会処理と同じく先に片付ける。
-		require.NoError(t, db.Exec("DELETE FROM deck_code_posts").Error)
 		require.NoError(t, deckRepository.DeleteByUserId(ctx, uid))
 
 		var count int64

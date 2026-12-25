@@ -50,7 +50,7 @@ func TestDeckUsecase_FindByUserIdWithFilter_UsedPeriod(t *testing.T) {
 		m.environments.EXPECT().FindByDate(gomock.Any(), gomock.Any()).Return(m7, nil).AnyTimes()
 
 		usecase := NewDeck(
-			m.decks, nil, nil, stubTagRepository{}, stubTransactionManager{}, stubBadgeEvaluation{}, nil, nil,
+			m.decks, nil, nil, stubTagRepository{}, stubTransactionManager{}, stubBadgeEvaluation{}, nil,
 			WithDeckListPeriod(m.environments, overrides, m.series, m.regulations),
 		)
 		return m, usecase
@@ -146,7 +146,7 @@ func TestDeckUsecase_FindByUserIdWithFilter_UsedPeriod(t *testing.T) {
 	t.Run("異常系_期間を解決する依存が無ければエラーにする", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		decks := mock_repository.NewMockDeckInterface(ctrl)
-		usecase := NewDeck(decks, nil, nil, stubTagRepository{}, stubTransactionManager{}, stubBadgeEvaluation{}, nil, nil)
+		usecase := NewDeck(decks, nil, nil, stubTagRepository{}, stubTransactionManager{}, stubBadgeEvaluation{}, nil)
 
 		_, err := usecase.FindByUserIdWithFilter(context.Background(), uid, false,
 			&entity.DeckListFilter{UsedPeriod: &entity.RecordListFilter{EnvironmentId: "m7"}}, 10, 0, time.Time{})
@@ -161,7 +161,7 @@ func TestDeckUsecase_FindFilterTagsByUserId(t *testing.T) {
 	t.Run("正常系_デッキに付いているタグを返す", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		tags := mock_repository.NewMockTagInterface(ctrl)
-		usecase := NewDeck(nil, nil, nil, tags, stubTransactionManager{}, stubBadgeEvaluation{}, nil, nil)
+		usecase := NewDeck(nil, nil, nil, tags, stubTransactionManager{}, stubBadgeEvaluation{}, nil)
 
 		want := []*entity.Tag{{ID: "01KTAG00000000000000000001", Name: "大会用"}}
 		tags.EXPECT().FindAttachedToDecksByUserId(gomock.Any(), uid).Return(want, nil)
@@ -174,7 +174,7 @@ func TestDeckUsecase_FindFilterTagsByUserId(t *testing.T) {
 	t.Run("異常系_リポジトリのエラーをそのまま返す", func(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		tags := mock_repository.NewMockTagInterface(ctrl)
-		usecase := NewDeck(nil, nil, nil, tags, stubTransactionManager{}, stubBadgeEvaluation{}, nil, nil)
+		usecase := NewDeck(nil, nil, nil, tags, stubTransactionManager{}, stubBadgeEvaluation{}, nil)
 
 		tags.EXPECT().FindAttachedToDecksByUserId(gomock.Any(), uid).Return(nil, errors.New("db down"))
 

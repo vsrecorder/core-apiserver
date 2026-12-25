@@ -128,18 +128,6 @@ adr/                   # アーキテクチャ・デシジョン・レコード
 | [`purge-deleted-user-data`](cmd/purge-deleted-user-data/) | 退会したユーザー (`deleted_at IS NOT NULL`) に紐づくデータを、論理削除済みかどうかを問わず**物理削除**します。対象は `-user-id` で指定した1ユーザーのみで、退会済みでなければ何もしません。`users` の行は残したまま `purged_at` へ実行日時を記録し（`list-deleted-users` の一覧から外れます）、他ユーザーの対戦記録に残る `opponents_user_id` も書き換えません。既定は `-dry-run=true`（件数の確認のみ）で、削除は1トランザクション + 実行前の確認 + 削除後の検算つきです。 |
 | [`notify-announcement`](cmd/notify-announcement/) | 運営からのお知らせ（機能の提供の終了など）を、退会していない利用者全員のアプリ内通知へ配ります（push は送りません）。タイトル（`-title`）・本文（`-body`）・押したときの移動先（`-link-url`、サイト内のパス）を指定します。通知ベルではタイトルは1行・本文は2行までしか出ません（幅 360px の画面で、タイトルは全角14文字、本文は全角36文字ほどが目安）。同じ本文のお知らせは二重に届かないので、途中で止まっても同じ引数で流し直せます。既定は `-dry-run=true`（配る人数の確認のみ）で、`-user-id` で1人に絞れます。 |
 
-### 提供を終了した機能のバッチ（みんなの公開デッキ）
-
-みんなの公開デッキは 2026-12-25 に提供を終了しました（経緯は [adr/deck-code-posts.md](adr/deck-code-posts.md) の「提供の終了」）。API は外してあり、次のバッチは cron から外したうえで残してあります。テーブル（`deck_code_posts` ほか）とあわせて、後片付けのときに消します。
-
-| コマンド | 説明 |
-| -------- | ---- |
-| [`close-deck-code-posts`](cmd/close-deck-code-posts/) | 取り下げていない投稿をすべて取り下げます（提供の終了のときに1回流すためのもの）。投稿者が自分で取り下げたときと同じく、その投稿のいいねを消して `unpublished_at` を入れます。デッキ・デッキコード・対戦記録には触りません。既定は `-dry-run=true`（対象の確認のみ）で、`-user-id` で1人に絞れます。 |
-| [`notify-deck-code-post-likes`](cmd/notify-deck-code-post-likes/) | 投稿へ前日に付いたいいねを、投稿ごとに1通にまとめて投稿者へ知らせていました（毎日 21:00）。公開中の投稿が無いので、流しても何も送りません。 |
-| [`auto-like-deck-code-posts`](cmd/auto-like-deck-code-posts/) | 新しい投稿に、運営の公式アカウント（`.env` の `OFFICIAL_USER_ID`）でいいねを付けていました（10分ごと）。公開中の投稿が無いので、流しても何も付けません。 |
-| [`hide-deck-code-post`](cmd/hide-deck-code-post/) | 投稿を運営が非表示にする / 解除するためのものでした。 |
-| [`backfill-deck-code-post-acespec`](cmd/backfill-deck-code-post-acespec/) | ACE SPEC が空の投稿を deckcard-api で判定し直して埋めるためのものでした。 |
-
 ### 調査・確認ツール
 
 データの状態を確認・突合するためのツールです。既定では読み取り専用で、DBやFirebaseに書き込みを行いません。差異を検出する種類のツールは、差異があれば終了コード1を返す `-exit-code` フラグを持ち、CI・定期実行での監視に利用できます。

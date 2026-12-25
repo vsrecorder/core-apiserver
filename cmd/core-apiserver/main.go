@@ -360,7 +360,6 @@ func main() {
 			infrastructure.NewPushDelivery(db),
 			infrastructure.NewUserAcquisition(db),
 			infrastructure.NewUserGym(db),
-			infrastructure.NewDeckCodePost(db),
 			infrastructure.NewApiToken(db),
 			infrastructure.NewTransactionManager(db),
 			badgeEvaluation,
@@ -429,7 +428,6 @@ func main() {
 			infrastructure.NewTag(db),
 			infrastructure.NewTransactionManager(db),
 			badgeEvaluation,
-			infrastructure.NewDeckCodePost(db),
 			infrastructure.NewDeckCode(db),
 			// 一覧の「使った期間」(対戦環境・シーズン・スタンダードレギュレーション)の解決に使う
 			usecase.WithDeckListPeriod(
@@ -454,7 +452,6 @@ func main() {
 			infrastructure.NewTag(db),
 			badgeEvaluation,
 			infrastructure.NewTransactionManager(db),
-			infrastructure.NewDeckCodePost(db),
 		),
 	).RegisterRoute(relativePath)
 
@@ -465,11 +462,6 @@ func main() {
 			infrastructure.NewTag(db),
 		),
 	).RegisterRoute(relativePath)
-
-	// みんなの公開デッキ(/deck_code_posts・/users/:id/deck_code_posts・/decks/:id/deck_code_posts)は
-	// 2026-12-25 に提供を終了したので、API を登録しない(controller.NewDeckCodePost)。
-	// 経緯と、残してあるもの(テーブル・退会時の削除・デッキの操作に連動した取り下げ)は
-	// adr/deck-code-posts.md の「提供の終了」を参照。
 
 	controller.NewUserPlayer(
 		logger,

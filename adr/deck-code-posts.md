@@ -3,8 +3,8 @@
 公開したデッキコードを、ログイン不要のタイムラインと個別ページで共有する機能。
 2026-09-04 の企画で決めた事項と、実装上の判断をまとめる。
 
-**この機能は 2026-12-25 に提供を終了した。** 下の「方針」以降は提供していたあいだの仕様で、
-残っているコードとテーブルを読むための記録として置いてある。
+**この機能は 2026-12-25 に提供を終了し、コードとテーブルも消した。** 下の「方針」以降は提供していた
+あいだの仕様で、なぜそう作ったかの記録として置いてある。出てくる関数・コマンド・テーブルはもう無い。
 
 ## 提供の終了(2026-12-25)
 
@@ -26,25 +26,26 @@
   12/25 15:27 に、退会していない 810 人へ 1 件ずつ配った(push は送っていない)。タイトルは
   「みんなの公開デッキの提供終了」、リンク先は `/shared_decks`(終了の案内)。
 - **cron の雛形から 2 本を外した。** いいねのまとめ通知(`notify-deck-code-post-likes`)と公式アカウントの
-  自動いいね(`auto-like-deck-code-posts`)。本番の root の crontab は別に消す。公開中の投稿が無いので、
-  残っているあいだも何もせずに終わる(取り下げの直後の回で、自動いいねが 0 件で終わることを確認)。
+  自動いいね(`auto-like-deck-code-posts`)。本番の root の crontab からも同じ日に消した。
 
-残してあるもの(後片付けでまとめて消す):
+後片付けで消したもの:
 
-- **テーブル 3 つとその行。** `deck_code_posts`・`deck_code_post_likes`・`deck_code_post_imports`。
-  取り下げた投稿の行は残っている。
-- **退会時の削除。** `usecase.User` の `DeckCodePost.DeleteByUserId` と、`cmd/check-deleted-users-data` /
-  `cmd/purge-deleted-user-data` の specs。行が残っているあいだは、退会した人の投稿を消すために要る。
-  テーブルを消すまで外さないこと。
-- **デッキの操作に連動した取り下げ。** `usecase.Deck.Archive/Delete`・`usecase.DeckCode.Delete` の
-  `UnpublishByDeckId/ByDeckCodeId`。対象が無いので何も起きない。
-- **API の実装とバッチ。** `internal/controller/deck_code_post.go` 以下の各層と、`cmd` の 5 本
-  (`close-deck-code-posts`・`notify-deck-code-post-likes`・`auto-like-deck-code-posts`・
-  `hide-deck-code-post`・`backfill-deck-code-post-acespec`)。登録していない・cron に無いだけで、
-  コードは動く形のまま。バッチを消すのは、本番の crontab から 2 行を消したあとにする
-  (先に消すと、cron が無いバイナリを 10 分ごとに叩く)。
+- **API の実装とバッチ 5 本。** 各層の `deck_code_post.go` と、`close-deck-code-posts`・
+  `notify-deck-code-post-likes`・`auto-like-deck-code-posts`・`hide-deck-code-post`・
+  `backfill-deck-code-post-acespec`。deckcard-api の acespec を引く `DeckCard.FindAceSpec` も、使うのが
+  この機能だけだったので消した(カードリストを引く `FindDeckCardList` は MCP が使うので残る)。
+- **デッキの操作と退会に連動した処理。** `usecase.Deck.Archive/Delete`・`usecase.DeckCode.Delete` の
+  取り下げ、`usecase.User` の退会時の削除、`cmd/check-deleted-users-data` / `cmd/purge-deleted-user-data` の specs。
+- **テーブル 3 つ。** `deck_code_posts`・`deck_code_post_likes`・`deck_code_post_imports`。
+  消す順番は「コードを本番へ反映 → テーブルを DROP」。逆にすると、デッキのアーカイブ・削除と退会が
+  テーブルが無いことで失敗する。DROP のあとに、それより前の版のイメージへ戻すときも同じなので、先に
+  テーブルを作り直すこと。
+
+残したもの:
+
 - **届いている通知。** カテゴリ `like` の通知は利用者の通知一覧に残り、リンク先は
   `/shared_decks/{id}?d=…`。webapp はその URL でも終了の案内を出す。
+- **`cmd/notify-announcement`。** この機能に限らない、運営からのお知らせを配るバッチ。
 
 ## 方針
 

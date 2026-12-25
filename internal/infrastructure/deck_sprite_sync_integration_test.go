@@ -22,7 +22,6 @@ import (
 // 「作成 → 編集 → デッキ編集 → 削除」を続けて行い、各段階でDBの中身を見る。
 func TestIntegrationDeckSpriteSync(t *testing.T) {
 	db := setupIntegrationDB(t,
-		"deck_code_post_imports", "deck_code_post_likes", "deck_code_posts",
 		"deck_code_pokemon_sprites", "deck_pokemon_sprites", "pokemon_sprites",
 		"deck_code_tags", "deck_tags", "user_favorite_decks", "deck_codes", "decks", "users",
 	)
@@ -35,11 +34,11 @@ func TestIntegrationDeckSpriteSync(t *testing.T) {
 	// deckAsset と badgeEvaluation は呼ばれない。
 	deckCodeUsecase := usecase.NewDeckCode(
 		deckCodeRepository, deckRepository, nil, NewTag(db), nil,
-		NewTransactionManager(db), NewDeckCodePost(db),
+		NewTransactionManager(db),
 	)
 	deckUsecase := usecase.NewDeck(
 		deckRepository, nil, NewUserFavoriteDeck(db), NewTag(db),
-		NewTransactionManager(db), nil, NewDeckCodePost(db), deckCodeRepository,
+		NewTransactionManager(db), nil, deckCodeRepository,
 	)
 
 	now := time.Now().Local().Truncate(time.Microsecond)

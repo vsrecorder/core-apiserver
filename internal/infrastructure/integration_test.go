@@ -1931,7 +1931,7 @@ func TestIntegrationUserFavoriteDeckRepository(t *testing.T) {
 	})
 
 	t.Run("正常系_お気に入りのデッキが作成日時によらず一覧の先頭に来る", func(t *testing.T) {
-		decks, err := deckRepository.FindAll(ctx, uid)
+		decks, err := deckRepository.FindAll(ctx, uid, "")
 
 		require.NoError(t, err)
 		require.Len(t, decks, 2)

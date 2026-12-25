@@ -148,6 +148,17 @@ authentication → authorization → validation → ハンドラ
     並びを指定した一覧のカーソルは、並べ替えの値と登録日時を持つ JSON の base64
     （`presenter.encodeDeckSortCursor` と `helper.ParseQueryDeckSortCursor` が対）。別の並びで作ったカーソルは 400。
     お気に入りを先頭のページの先頭に置くのは、どの並びでも同じ。
+    `recent` で取った一覧は、カードに出す「最後に使った日」（`last_used_on`。`YYYY-MM-DD`、使っていない
+    デッキは空文字）を各デッキに付ける。ほかの並びでは項目ごと省く（並べ替えのために引いた値を返すだけで、
+    この項目のために問い合わせを足さない）。
+  - 利用中のデッキの全件（`GET /decks/all`）は、`sort` が無ければ登録の新しい順（お気に入りが先頭）。
+    `sort=activity` は使用デッキの選択肢のための並びで、お気に入りが先頭、あとは「最後に使った日」と
+    「登録した日」の新しいほうの順（`entity.DeckAllSortActivity`）。一覧の `recent` と違い、登録したばかりで
+    まだ使っていないデッキを最後にしない（これから使うデッキが選択肢の最下段に沈むため）。
+    このときも `last_used_on` を付ける（選択肢の行に、並びの基準と同じ日を出すため）。
+    一覧の並び（`recent`・`matches`）を含め、知らない値は 400。
+    並びを指定しない呼び出し（相棒デッキ・ダッシュボードなど）は登録順を前提にしているので、
+    既定の並びは変えない。
 - 一覧の件数（`total_count`）は、記録の一覧（`GET /records`）とデッキの一覧（`GET /decks`）の先頭のページ
   （カーソルなし・`offset` 0）でだけ返す。`CountByUserIdWithFilter` が一覧と同じ条件の組み立て
   （`Record.recordListQuery`・`deckListConditions`）で数えるので、絞り込みに条件を足すときはそこへ足せば

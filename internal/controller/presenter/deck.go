@@ -64,6 +64,11 @@ func newDeckDataList(decks []*entity.Deck, sort string) []*dto.DeckData {
 		if sort != "" {
 			cursor = encodeDeckSortCursor(sort, deck.ListSortValue, deck.CreatedAt)
 		}
+		// 最近使った順では、並べ替えの値(最後に使った日。使っていなければ空文字)をカードに出せるよう返す
+		if sort == entity.DeckListSortRecent {
+			lastUsedOn := deck.ListSortValue
+			res.LastUsedOn = &lastUsedOn
+		}
 		ret = append(ret, &dto.DeckData{
 			Cursor: cursor,
 			Data:   &res,
@@ -72,12 +77,21 @@ func newDeckDataList(decks []*entity.Deck, sort string) []*dto.DeckData {
 	return ret
 }
 
+// NewDeckGetAllResponse は利用中のデッキの全件の応答を作る。
+// sort が選択肢の並び(entity.DeckAllSortActivity)のときは、最後に使った日(使っていなければ空文字)を付ける。
+// 選択肢の行に、並びの基準と同じ日を出すため。並びを指定しない呼び出しでは項目ごと省く。
 func NewDeckGetAllResponse(
 	decks []*entity.Deck,
+	sort string,
 ) *dto.DeckGetAllResponse {
 	ret := dto.DeckGetAllResponse{}
 	for _, deck := range decks {
-		ret = append(ret, newDeckResponse(deck))
+		res := newDeckResponse(deck)
+		if sort == entity.DeckAllSortActivity {
+			lastUsedOn := deck.ListSortValue
+			res.LastUsedOn = &lastUsedOn
+		}
+		ret = append(ret, res)
 	}
 
 	return &ret

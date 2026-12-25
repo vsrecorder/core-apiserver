@@ -72,6 +72,7 @@ type DeckInterface interface {
 	FindAll(
 		ctx context.Context,
 		uid string,
+		sort string,
 	) ([]*entity.Deck, error)
 
 	FindSelectableByUserId(
@@ -243,11 +244,13 @@ func (u *Deck) syncDeckTags(
 	return orderedTags, nil
 }
 
+// FindAll は uid の利用中のデッキをすべて返す(使用デッキの選択肢など)。sort は並び(entity.DeckAllSortActivity。空なら登録の新しい順)。
 func (u *Deck) FindAll(
 	ctx context.Context,
 	uid string,
+	sort string,
 ) ([]*entity.Deck, error) {
-	decks, err := u.repository.FindAll(ctx, uid)
+	decks, err := u.repository.FindAll(ctx, uid, sort)
 
 	if err != nil {
 		logError(ctx, err)

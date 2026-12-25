@@ -173,7 +173,7 @@ func test_DeckController_GetAll(t *testing.T) {
 			newTestDeck("01HD7Y3K8D6FDHMHTZ2GT41TN2", uid, "5dbFbk-uBwjqP-VVk5Vv", false),
 		}
 
-		mockUsecase.EXPECT().FindAll(gomock.Any(), uid).Return(decks, nil)
+		mockUsecase.EXPECT().FindAll(gomock.Any(), uid, "").Return(decks, nil)
 
 		w := httptest.NewRecorder()
 
@@ -189,6 +189,53 @@ func test_DeckController_GetAll(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code)
 		require.Equal(t, len(decks), len(res))
 		require.Equal(t, "01HD7Y3K8D6FDHMHTZ2GT41TN2", res[0].ID)
+		// 並びを指定しない呼び出しには「最後に使った日」を載せない(項目ごと省く)
+		require.NotContains(t, w.Body.String(), "last_used_on")
+	})
+
+	// 並び(sort=activity = 最近使った順)はユースケースへそのまま渡す
+	t.Run("正常系_並びを指定したらユースケースへ渡す", func(t *testing.T) {
+		used := newTestDeck("01HD7Y3K8D6FDHMHTZ2GT41TN2", uid, "5dbFbk-uBwjqP-VVk5Vv", false)
+		used.ListSortValue = "2026-12-20"
+		unused := newTestDeck("01HD7Y3K8D6FDHMHTZ2GT41TN3", uid, "5dbFbk-uBwjqP-VVk5Vv", false)
+		decks := []*entity.Deck{used, unused}
+
+		mockUsecase.EXPECT().FindAll(gomock.Any(), uid, entity.DeckAllSortActivity).Return(decks, nil)
+
+		w := httptest.NewRecorder()
+
+		req, err := http.NewRequest("GET", DecksPath+"/all?sort=activity", nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+
+		// 選択肢の行に並びの基準と同じ日を出せるよう、最後に使った日を付ける(使っていなければ空文字)
+		var res dto.DeckGetAllResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+		require.Len(t, res, 2)
+		require.NotNil(t, res[0].LastUsedOn)
+		require.Equal(t, "2026-12-20", *res[0].LastUsedOn)
+		require.NotNil(t, res[1].LastUsedOn)
+		require.Equal(t, "", *res[1].LastUsedOn)
+		require.Contains(t, w.Body.String(), `"last_used_on":""`)
+	})
+
+	// 知らない並びを既定の並びに丸めない(一覧の並びの値 recent もここでは通さない)
+	t.Run("異常系_知らない並びなら400を返す", func(t *testing.T) {
+		for _, sort := range []string{"name", "recent", "matches"} {
+			w := httptest.NewRecorder()
+
+			req, err := http.NewRequest("GET", DecksPath+"/all?sort="+sort, nil)
+			require.NoError(t, err)
+			setJWTAuthHeader(t, req, uid, secretKey)
+
+			c.router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusBadRequest, w.Code, sort)
+		}
 	})
 
 	// 認証が必須のエンドポイント
@@ -204,7 +251,7 @@ func test_DeckController_GetAll(t *testing.T) {
 	})
 
 	t.Run("異常系_ユースケースのエラーで500を返す", func(t *testing.T) {
-		mockUsecase.EXPECT().FindAll(gomock.Any(), uid).Return(nil, errors.New(""))
+		mockUsecase.EXPECT().FindAll(gomock.Any(), uid, "").Return(nil, errors.New(""))
 
 		w := httptest.NewRecorder()
 
@@ -799,6 +846,15 @@ func test_DeckController_GetByUserId(t *testing.T) {
 				require.Equal(t, http.StatusOK, w.Code)
 				require.Len(t, res.Decks, 1)
 
+				// 最後に使った日は、最近使った順のときだけ返す(カードに並びの理由を出すため)
+				if sort == entity.DeckListSortRecent {
+					require.NotNil(t, res.Decks[0].Data.LastUsedOn)
+					require.Equal(t, value, *res.Decks[0].Data.LastUsedOn)
+				} else {
+					require.Nil(t, res.Decks[0].Data.LastUsedOn)
+					require.NotContains(t, w.Body.String(), "last_used_on")
+				}
+
 				// 続き。カーソルから並べ替えの値と登録日時が戻る。続きのページでは件数を数えない
 				// (期待していない CountByUserIdWithFilter が呼ばれたら落ちる)
 				mockUsecase.EXPECT().FindByUserIdWithFilter(
@@ -821,6 +877,38 @@ func test_DeckController_GetByUserId(t *testing.T) {
 				require.NotContains(t, w.Body.String(), "total_count")
 			})
 		}
+	})
+
+	// 使っていないデッキは、項目を省かずに空文字で返す(画面が「まだ使っていない」と出せるように)。
+	// 並びを指定しない一覧には載せない
+	t.Run("正常系_最後に使った日は使っていなければ空文字で_既定の並びでは省く", func(t *testing.T) {
+		deck := newTestDeck("01HD7Y3K8D6FDHMHTZ2GT41TN2", uid, "", false)
+
+		recent := &entity.DeckListFilter{Sort: entity.DeckListSortRecent}
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, false, recent, helper.DefaultLimit, 0, time.Time{}).Return([]*entity.Deck{deck}, nil)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, false, recent).Return(1, nil)
+
+		w := httptest.NewRecorder()
+		req, err := http.NewRequest("GET", DecksPath+"?sort=recent", nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		require.Contains(t, w.Body.String(), `"last_used_on":""`)
+
+		none := &entity.DeckListFilter{}
+		mockUsecase.EXPECT().FindByUserIdWithFilter(gomock.Any(), uid, false, none, helper.DefaultLimit, 0, time.Time{}).Return([]*entity.Deck{deck}, nil)
+		mockUsecase.EXPECT().CountByUserIdWithFilter(gomock.Any(), uid, false, none).Return(1, nil)
+
+		w = httptest.NewRecorder()
+		req, err = http.NewRequest("GET", DecksPath, nil)
+		require.NoError(t, err)
+		setJWTAuthHeader(t, req, uid, secretKey)
+		c.router.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		require.NotContains(t, w.Body.String(), "last_used_on")
 	})
 
 	// 最近使った順で、使っていないデッキ(並べ替えの値が空)のカーソルも続きに使える

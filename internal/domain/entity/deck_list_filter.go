@@ -34,6 +34,22 @@ const (
 	DeckListSortMatches = "matches"
 )
 
+/*
+ * 使用デッキの選択肢(GET /decks/all)の並び。空文字なら登録の新しい順(これまでどおり)。
+ *
+ *   - DeckAllSortActivity: 最近使った順。ただし「最後に使った日」と「登録した日」の新しいほうで比べる。
+ *     登録したばかりでまだ使っていないデッキを、いちばん下ではなく上に出すため(登録してすぐ記録を付ける流れ)。
+ *     一覧の DeckListSortRecent(使っていないデッキは最後)とは、ここが違う。
+ *
+ * どちらも、お気に入りのデッキが先頭。同じ日のデッキどうしは登録の新しい順。
+ */
+const DeckAllSortActivity = "activity"
+
+// IsValidDeckAllSort は sort が選択肢の並びとして知っている値か(空文字 = 既定を含む)を返す。
+func IsValidDeckAllSort(sort string) bool {
+	return sort == "" || sort == DeckAllSortActivity
+}
+
 // IsValidDeckListSort は sort が一覧の並びとして知っている値か(空文字 = 既定を含む)を返す。
 func IsValidDeckListSort(sort string) bool {
 	return sort == "" || sort == DeckListSortRecent || sort == DeckListSortMatches

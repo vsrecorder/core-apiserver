@@ -11,6 +11,7 @@ type DeckInterface interface {
 	FindAll(
 		ctx context.Context,
 		uid string,
+		sort string,
 	) ([]*entity.Deck, error)
 
 	// FindSelectableByUserId は記録の一覧の絞り込みで選べるデッキを、ID(ULID)の新しい順に返す。

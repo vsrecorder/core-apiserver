@@ -167,13 +167,36 @@ func test_DeckInfrastructure_FindAll(t *testing.T) {
 
 		expectDeckTagsQuery(mock)
 
-		decks, err := r.FindAll(context.Background(), uid)
+		decks, err := r.FindAll(context.Background(), uid, "")
 
 		require.NoError(t, err)
 		require.Equal(t, 1, len(decks))
 		require.Equal(t, uid, decks[0].UserId)
 		require.True(t, decks[0].PrivateFlg)
 		require.Empty(t, decks[0].PokemonSprites)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	// 最近使った順では、最後に使った日の集計を結合し、登録した日と新しいほうで並べる。お気に入りは先頭のまま
+	t.Run("正常系_最近使った順は最後に使った日を結合して並べる", func(t *testing.T) {
+		r, mock, err := setup4DeckInfrastructure()
+		require.NoError(t, err)
+
+		uid := "CeQ0Oa9g9uRThL11lj4l45VAg8p1"
+
+		// 最後に使った日も取る(選択肢の行に出す)。並びを指定しない取得の SQL には入らない
+		mock.ExpectQuery(`(?s)SELECT.*`+regexp.QuoteMeta(`COALESCE(TO_CHAR(deck_list_sort.last_used_on, 'YYYY-MM-DD'), '') AS list_sort_value FROM "decks"`)+`.*`+regexp.QuoteMeta(
+			`AS deck_list_sort ON deck_list_sort.deck_id = decks.id WHERE decks.user_id = $3 AND decks.archived_at IS NULL AND decks.deleted_at IS NULL ORDER BY user_favorite_decks.created_at IS NULL, GREATEST(deck_list_sort.last_used_on, CAST(decks.created_at AS DATE)) DESC, decks.created_at DESC`,
+		)).WithArgs(
+			uid,
+			uid,
+			uid,
+		).WillReturnRows(sqlmock.NewRows(deckJoinDeckCodeColumns))
+
+		decks, err := r.FindAll(context.Background(), uid, entity.DeckAllSortActivity)
+
+		require.NoError(t, err)
+		require.Equal(t, []*entity.Deck{}, decks)
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
 
@@ -190,7 +213,7 @@ func test_DeckInfrastructure_FindAll(t *testing.T) {
 			uid,
 		).WillReturnRows(sqlmock.NewRows(deckJoinDeckCodeColumns))
 
-		decks, err := r.FindAll(context.Background(), uid)
+		decks, err := r.FindAll(context.Background(), uid, "")
 
 		require.NoError(t, err)
 		require.Equal(t, []*entity.Deck{}, decks)

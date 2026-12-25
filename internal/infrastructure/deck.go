@@ -3,6 +3,8 @@ package infrastructure
 import (
 	"context"
 	"database/sql"
+	"slices"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -355,19 +357,8 @@ func (i *Deck) FindById(
 	return ret, nil
 }
 
-func (i *Deck) FindByUserId(
-	ctx context.Context,
-	uid string,
-	archivedFlg bool,
-	limit int,
-	offset int,
-) ([]*entity.Deck, error) {
-	var deckJoinDeckCodes []*model.DeckJoinDeckCode
-
-	if archivedFlg {
-		tx := i.db.Table(
-			"decks",
-		).Select(`
+// deckListSelect は、デッキの一覧で decks と最新の deck_codes を JOIN して取り出す列(model.DeckJoinDeckCode)。
+const deckListSelect = `
 			decks.id AS deck_id,
 			decks.created_at AS deck_created_at,
 			decks.updated_at AS deck_updated_at,
@@ -386,8 +377,10 @@ func (i *Deck) FindByUserId(
 			deck_codes.code AS deck_code_code,
 			deck_codes.private_code_flg AS deck_code_private_code_flg,
 			deck_codes.memo AS deck_code_memo
-		`,
-		).Joins(`
+		`
+
+// deckListJoins は、デッキごとの最新のデッキコード(利用者のもの)と、お気に入りの JOIN。引数は利用者の ID。
+const deckListJoins = `
 			LEFT JOIN (
 				SELECT DISTINCT ON (deck_id)
 					id,
@@ -406,255 +399,188 @@ func (i *Deck) FindByUserId(
 			LEFT JOIN user_favorite_decks
 				ON user_favorite_decks.deck_id = decks.id
 				AND user_favorite_decks.user_id = decks.user_id
-		`, uid,
-		).Where(
-			"decks.user_id = ? AND decks.archived_at IS NOT NULL AND decks.deleted_at IS NULL", uid,
-		).Order(
-			"decks.created_at DESC",
-		).Limit(
-			limit,
-		).Offset(
-			offset,
-		).Scan(&deckJoinDeckCodes)
+		`
 
-		if tx.Error != nil {
-			logError(ctx, tx.Error)
-			return nil, tx.Error
-		}
-	} else {
-		tx := i.db.Table(
-			"decks",
-		).Select(`
-			decks.id AS deck_id,
-			decks.created_at AS deck_created_at,
-			decks.updated_at AS deck_updated_at,
-			decks.deleted_at AS deck_deleted_at,
-			decks.archived_at AS deck_archived_at,
-			user_favorite_decks.created_at AS deck_favorited_at,
-			decks.user_id AS deck_user_id,
-			decks.name AS deck_name,
-			decks.private_flg AS deck_private_flg,
-			deck_codes.id AS deck_code_id,
-			deck_codes.created_at AS deck_code_created_at,
-			deck_codes.updated_at AS deck_code_updated_at,
-			deck_codes.deleted_at AS deck_code_deleted_at,
-			deck_codes.user_id AS deck_code_user_id,
-			deck_codes.deck_id AS deck_code_deck_id,
-			deck_codes.code AS deck_code_code,
-			deck_codes.private_code_flg AS deck_code_private_code_flg,
-			deck_codes.memo AS deck_code_memo
-		`,
-		).Joins(`
-			LEFT JOIN (
-				SELECT DISTINCT ON (deck_id)
-					id,
-					created_at,
-					updated_at,
-					deleted_at,
-					user_id,
-					deck_id,
-					code,
-					private_code_flg,
-					memo
-				FROM deck_codes
-				WHERE user_id = ? AND deleted_at IS NULL
-				ORDER BY deck_id, created_at DESC, updated_at DESC
-			) AS deck_codes ON decks.id = deck_codes.deck_id
-			LEFT JOIN user_favorite_decks
-				ON user_favorite_decks.deck_id = decks.id
-				AND user_favorite_decks.user_id = decks.user_id
-		`, uid,
-		).Where(
-			"decks.user_id = ? AND decks.archived_at IS NULL AND decks.deleted_at IS NULL", uid,
-		).Order(
-			// お気に入りのデッキを一覧の先頭に置く。カーソル取得側(FindByUserIdOnCursor)は
-			// 従来の並びのままにしてある。2ページ目以降でも先頭に差し込むと、
-			// 本来そのデッキが現れるページとで重複して返ることになるため。
-			"user_favorite_decks.created_at IS NULL, decks.created_at DESC",
-		).Limit(
-			limit,
-		).Offset(
-			offset,
-		).Scan(&deckJoinDeckCodes)
+/*
+ * deckListTagConditions は一覧のタグの条件を返す。
+ *
+ * ACE SPEC のプリセットどうしは「いずれか」(デッキに入る ACE SPEC は1枚なので、「すべて」だと2つ選べば
+ * ほぼ必ず0件になる)、それ以外のタグ(自分のタグなど)は「すべて」が付いたデッキに当たる。
+ * ACE SPEC か否かはタグの表で引く。表に無い ID は「すべて」の側に入れるので、デッキに付いておらず0件になる
+ * (知らない ID で条件が消えて全件が返る、ということは起きない)。1つだけなら、どちらでも意味が同じなので引かない。
+ * 記録の一覧の大会順位(Record.applyRecordListTagCondition)と同じ考え方。
+ */
+func deckListTagConditions(ctx context.Context, db *gorm.DB, tagIds []string) ([]sqlCondition, error) {
+	const hasTag = "EXISTS (SELECT 1 FROM deck_tags dt WHERE dt.deck_id = decks.id AND dt.tag_id = ?)"
 
-		if tx.Error != nil {
-			logError(ctx, tx.Error)
-			return nil, tx.Error
+	if len(tagIds) == 1 {
+		return []sqlCondition{{hasTag, []any{tagIds[0]}}}, nil
+	}
+
+	var aceSpecIds []string
+	if err := db.Table("tags").
+		Where("id IN ? AND preset_flg = true AND preset_category = ?", tagIds, entity.TagPresetCategoryAceSpec).
+		Pluck("id", &aceSpecIds).Error; err != nil {
+		return nil, err
+	}
+
+	var conds []sqlCondition
+	if len(aceSpecIds) > 0 {
+		conds = append(conds, sqlCondition{
+			"EXISTS (SELECT 1 FROM deck_tags dt WHERE dt.deck_id = decks.id AND dt.tag_id IN ?)",
+			[]any{aceSpecIds},
+		})
+	}
+	for _, tagId := range tagIds {
+		if !slices.Contains(aceSpecIds, tagId) {
+			conds = append(conds, sqlCondition{hasTag, []any{tagId}})
 		}
 	}
 
-	if len(deckJoinDeckCodes) == 0 {
-		return []*entity.Deck{}, nil
-	}
-
-	spritesByDeckId, err := findDeckPokemonSpritesByDeckIds(ctx, i.db, deckIdsOf(deckJoinDeckCodes))
-	if err != nil {
-		logError(ctx, err)
-		return nil, err
-	}
-
-	tagsByDeckId, err := findTagsByDeckIds(ctx, i.db, deckIdsOf(deckJoinDeckCodes))
-	if err != nil {
-		logError(ctx, err)
-		return nil, err
-	}
-
-	var ret []*entity.Deck
-
-	for _, djdc := range deckJoinDeckCodes {
-		pokemonSprites := spritesByDeckId[djdc.DeckID]
-
-		deck := entity.NewDeck(
-			djdc.DeckID,
-			djdc.DeckCreatedAt,
-			djdc.DeckArchivedAt.Time,
-			djdc.DeckFavoritedAt.Time,
-			djdc.DeckUserId,
-			djdc.DeckName,
-			djdc.DeckPrivateFlg,
-			entity.NewDeckCode(
-				djdc.DeckCodeID,
-				djdc.DeckCodeCreatedAt,
-				djdc.DeckCodeUserId,
-				djdc.DeckCodeDeckId,
-				djdc.DeckCodeCode,
-				djdc.DeckCodePrivateCodeFlg,
-				djdc.DeckCodeMemo,
-			),
-			pokemonSprites,
-		)
-		deck.Tags = tagsByDeckId[djdc.DeckID]
-		ret = append(ret, deck)
-	}
-
-	// latest_deck_code の付与タグをまとめてロードして載せる。
-	if err := attachLatestDeckCodeTags(ctx, i.db, ret); err != nil {
-		logError(ctx, err)
-		return nil, err
-	}
-
-	return ret, nil
+	return conds, nil
 }
 
-func (i *Deck) FindByUserIdOnCursor(
+/*
+ * deckListUsageCondition は「記録で使ったかどうか」と「使った期間」の条件を返す。条件が無ければ ok=false。
+ *
+ * 使ったデッキは、本人の記録(削除済みを除く)の使用デッキになっているデッキ。期間があれば、その期間の
+ * 記録だけで判定する(期間の条件は記録の一覧と同じ。recordListPeriodConditions)。
+ * 期間だけを指定したときは「その期間に使ったデッキ」、unused と合わせたときは「その期間に使っていないデッキ」。
+ * 記録は持ち主(records.user_id)がデッキの持ち主と同じものだけを数える(2026-09-17 より前は、API を直接
+ * 呼べば他人のデッキを記録に付けられたため)。
+ */
+func deckListUsageCondition(filter *entity.DeckListFilter) (cond sqlCondition, ok bool, err error) {
+	hasPeriod := filter.UsedPeriod.HasPeriod()
+	if filter.UsageStatus == "" && !hasPeriod {
+		return sqlCondition{}, false, nil
+	}
+
+	sql := "EXISTS (SELECT 1 FROM records WHERE records.deck_id = decks.id AND records.user_id = decks.user_id" +
+		" AND records.deleted_at IS NULL"
+	var args []any
+
+	if hasPeriod {
+		periodConds, err := recordListPeriodConditions(filter.UsedPeriod)
+		if err != nil {
+			return sqlCondition{}, false, err
+		}
+		for _, periodCond := range periodConds {
+			sql += " AND " + periodCond.sql
+			args = append(args, periodCond.args...)
+		}
+	}
+	sql += ")"
+
+	if filter.UsageStatus == entity.DeckListUsageStatusUnused {
+		sql = "NOT " + sql
+	}
+
+	return sqlCondition{sql, args}, true, nil
+}
+
+/*
+ * FindByUserIdWithFilter は uid のデッキを、絞り込み(filter)を効かせて新しい順(登録した順)に返す。
+ *
+ * archivedFlg が false なら利用中、true ならアーカイブ済みのデッキ。削除済みは返さない。
+ * cursor がゼロ値なら offset から、そうでなければ登録日時が cursor より前のデッキを返す。
+ * 利用中の一覧を先頭(cursor なし)から取るときだけ、お気に入りのデッキを先頭に置く。カーソルで取る
+ * 2ページ目以降でも先頭に差し込むと、本来そのデッキが現れるページとで重複して返ることになるため。
+ *
+ * user_id の条件は、どの絞り込みを指定しても外さない(一覧は本人のデッキだけを返す)。
+ * 条件は1本の文字列にまとめて渡す。OR を含む条件(対戦環境の例外)は条件の側で括ってある。
+ *
+ * 以前は「利用中かアーカイブ済みか」「カーソルの有無」で分かれた4本のクエリだったが、絞り込みを足すのを機に
+ * 1本にまとめた(記録の一覧の Record.FindByUserIdWithFilter と同じ作り)。
+ */
+func (i *Deck) FindByUserIdWithFilter(
 	ctx context.Context,
 	uid string,
 	archivedFlg bool,
+	filter *entity.DeckListFilter,
 	limit int,
+	offset int,
 	cursor time.Time,
 ) ([]*entity.Deck, error) {
-	var deckJoinDeckCodes []*model.DeckJoinDeckCode
+	db := dbFromContext(ctx, i.db).WithContext(ctx)
+
+	if filter == nil {
+		filter = &entity.DeckListFilter{}
+	}
+
+	var conds []string
+	var args []any
+	add := func(cond sqlCondition) {
+		conds = append(conds, cond.sql)
+		args = append(args, cond.args...)
+	}
+
+	if !cursor.IsZero() {
+		add(sqlCondition{"decks.created_at < ?", []any{cursor}})
+	}
+
+	// user_id を条件から外さないこと(リポジトリのインタフェースのコメント)。
+	add(sqlCondition{"decks.user_id = ?", []any{uid}})
 
 	if archivedFlg {
-		tx := i.db.Table(
-			"decks",
-		).Select(`
-			decks.id AS deck_id,
-			decks.created_at AS deck_created_at,
-			decks.updated_at AS deck_updated_at,
-			decks.deleted_at AS deck_deleted_at,
-			decks.archived_at AS deck_archived_at,
-			user_favorite_decks.created_at AS deck_favorited_at,
-			decks.user_id AS deck_user_id,
-			decks.name AS deck_name,
-			decks.private_flg AS deck_private_flg,
-			deck_codes.id AS deck_code_id,
-			deck_codes.created_at AS deck_code_created_at,
-			deck_codes.updated_at AS deck_code_updated_at,
-			deck_codes.deleted_at AS deck_code_deleted_at,
-			deck_codes.user_id AS deck_code_user_id,
-			deck_codes.deck_id AS deck_code_deck_id,
-			deck_codes.code AS deck_code_code,
-			deck_codes.private_code_flg AS deck_code_private_code_flg,
-			deck_codes.memo AS deck_code_memo
-		`,
-		).Joins(`
-			LEFT JOIN (
-				SELECT DISTINCT ON (deck_id)
-					id,
-					created_at,
-					updated_at,
-					deleted_at,
-					user_id,
-					deck_id,
-					code,
-					private_code_flg,
-					memo
-				FROM deck_codes
-				WHERE user_id = ? AND deleted_at IS NULL
-				ORDER BY deck_id, created_at DESC, updated_at DESC
-			) AS deck_codes ON decks.id = deck_codes.deck_id
-			LEFT JOIN user_favorite_decks
-				ON user_favorite_decks.deck_id = decks.id
-				AND user_favorite_decks.user_id = decks.user_id
-		`, uid,
-		).Where(
-			"decks.created_at < ? AND decks.user_id = ? AND decks.archived_at IS NOT NULL AND decks.deleted_at IS NULL", cursor, uid,
-		).Order(
-			"decks.created_at DESC",
-		).Limit(
-			limit,
-		).Scan(&deckJoinDeckCodes)
-
-		if tx.Error != nil {
-			logError(ctx, tx.Error)
-			return nil, tx.Error
-		}
+		add(sqlCondition{sql: "decks.archived_at IS NOT NULL"})
 	} else {
-		tx := i.db.Table(
-			"decks",
-		).Select(`
-			decks.id AS deck_id,
-			decks.created_at AS deck_created_at,
-			decks.updated_at AS deck_updated_at,
-			decks.deleted_at AS deck_deleted_at,
-			decks.archived_at AS deck_archived_at,
-			user_favorite_decks.created_at AS deck_favorited_at,
-			decks.user_id AS deck_user_id,
-			decks.name AS deck_name,
-			decks.private_flg AS deck_private_flg,
-			deck_codes.id AS deck_code_id,
-			deck_codes.created_at AS deck_code_created_at,
-			deck_codes.updated_at AS deck_code_updated_at,
-			deck_codes.deleted_at AS deck_code_deleted_at,
-			deck_codes.user_id AS deck_code_user_id,
-			deck_codes.deck_id AS deck_code_deck_id,
-			deck_codes.code AS deck_code_code,
-			deck_codes.private_code_flg AS deck_code_private_code_flg,
-			deck_codes.memo AS deck_code_memo
-		`,
-		).Joins(`
-			LEFT JOIN (
-				SELECT DISTINCT ON (deck_id)
-					id,
-					created_at,
-					updated_at,
-					deleted_at,
-					user_id,
-					deck_id,
-					code,
-					private_code_flg,
-					memo
-				FROM deck_codes
-				WHERE user_id = ? AND deleted_at IS NULL
-				ORDER BY deck_id, created_at DESC, updated_at DESC
-			) AS deck_codes ON decks.id = deck_codes.deck_id
-			LEFT JOIN user_favorite_decks
-				ON user_favorite_decks.deck_id = decks.id
-				AND user_favorite_decks.user_id = decks.user_id
-		`, uid,
-		).Where(
-			"decks.created_at < ? AND decks.user_id = ? AND decks.archived_at IS NULL AND decks.deleted_at IS NULL", cursor, uid,
-		).Order(
-			"decks.created_at DESC",
-		).Limit(
-			limit,
-		).Scan(&deckJoinDeckCodes)
+		add(sqlCondition{sql: "decks.archived_at IS NULL"})
+	}
+	add(sqlCondition{sql: "decks.deleted_at IS NULL"})
 
-		if tx.Error != nil {
-			logError(ctx, tx.Error)
-			return nil, tx.Error
+	if len(filter.Keywords) > 0 {
+		cond, keywordArgs := deckKeywordQuery(filter.Keywords)
+		add(sqlCondition{cond, keywordArgs})
+	}
+
+	if len(filter.TagIds) > 0 {
+		tagConds, err := deckListTagConditions(ctx, db, filter.TagIds)
+		if err != nil {
+			logError(ctx, err)
+			return nil, err
 		}
+		for _, cond := range tagConds {
+			add(cond)
+		}
+	}
+
+	usageCond, hasUsageCond, err := deckListUsageCondition(filter)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
+	}
+	if hasUsageCond {
+		add(usageCond)
+	}
+
+	order := "decks.created_at DESC"
+	if !archivedFlg && cursor.IsZero() {
+		// お気に入りのデッキを一覧の先頭に置く。PostgreSQL では false < true のため、JOIN が当たった
+		// (= IS NULL が false の)お気に入りが先に来る。残りは新しい順。
+		order = "user_favorite_decks.created_at IS NULL, decks.created_at DESC"
+	}
+
+	tx := db.Table(
+		"decks",
+	).Select(
+		deckListSelect,
+	).Joins(
+		deckListJoins, uid,
+	).Where(
+		strings.Join(conds, " AND "), args...,
+	).Order(
+		order,
+	).Limit(
+		limit,
+	)
+	if cursor.IsZero() {
+		tx = tx.Offset(offset)
+	}
+
+	var deckJoinDeckCodes []*model.DeckJoinDeckCode
+	if err := tx.Scan(&deckJoinDeckCodes).Error; err != nil {
+		logError(ctx, err)
+		return nil, err
 	}
 
 	if len(deckJoinDeckCodes) == 0 {

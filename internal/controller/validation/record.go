@@ -94,60 +94,17 @@ const recordListStandardRegulationIdMaxLength = 9
 func parseRecordListFilter(ctx *gin.Context) (*entity.RecordListFilter, error) {
 	filter := &entity.RecordListFilter{}
 
-	parseDate := func(value string) (string, error) {
-		if value == "" {
-			return "", nil
-		}
-		date, err := time.Parse(time.DateOnly, value)
-		if err != nil {
-			return "", err
-		}
-		// Go は 0000 年も読めるが、PostgreSQL の DATE は 0 年を持たず、比べる段で 500 になる
-		if date.Year() < 1 {
-			return "", errors.New("date is out of range")
-		}
-		return value, nil
+	if err := parseListPeriod(ctx, filter); err != nil {
+		return nil, err
 	}
 
 	var err error
-	if filter.From, err = parseDate(helper.GetQueryFromDate(ctx)); err != nil {
+	if filter.Keywords, err = parseListKeywords(ctx); err != nil {
 		return nil, err
 	}
-	if filter.To, err = parseDate(helper.GetQueryToDate(ctx)); err != nil {
+
+	if filter.TagIds, err = parseListTagIds(ctx); err != nil {
 		return nil, err
-	}
-	// YYYY-MM-DD どうしは文字列の大小が日付の前後と一致する
-	if filter.From != "" && filter.To != "" && filter.From > filter.To {
-		return nil, errors.New("from_date is after to_date")
-	}
-
-	keywords, ok := entity.ParseRecordListKeywords(helper.GetQueryKeyword(ctx))
-	if !ok {
-		return nil, errors.New("keyword is too long or has too many words")
-	}
-	filter.Keywords = keywords
-
-	// タグはカンマ区切りで複数(ULID はカンマを含まない)。空の要素と重複は除く
-	if raw := helper.GetQueryTagId(ctx); raw != "" {
-		for _, tagId := range strings.Split(raw, ",") {
-			if tagId == "" || slices.Contains(filter.TagIds, tagId) {
-				continue
-			}
-			if len(tagId) > recordListTagIdMaxLength || !entity.IsSafeQueryText(tagId) {
-				return nil, errors.New("invalid tag_id")
-			}
-			filter.TagIds = append(filter.TagIds, tagId)
-		}
-		if len(filter.TagIds) > entity.RecordListTagMaxCount {
-			return nil, errors.New("too many tag_id")
-		}
-	}
-
-	if environmentId := helper.GetQueryEnvironmentId(ctx); environmentId != "" {
-		if len(environmentId) > recordListEnvironmentIdMaxLength || !entity.IsSafeQueryText(environmentId) {
-			return nil, errors.New("invalid environment_id")
-		}
-		filter.EnvironmentId = environmentId
 	}
 
 	switch value := helper.GetQueryDeckStatus(ctx); value {
@@ -174,19 +131,6 @@ func parseRecordListFilter(ctx *gin.Context) (*entity.RecordListFilter, error) {
 		filter.RegulationId = uint(regulationId)
 	}
 
-	season, err := helper.ParseQuerySeason(ctx)
-	if err != nil {
-		return nil, errors.New("invalid season")
-	}
-	filter.Season = season
-
-	if regulationId := helper.GetQueryStandardRegulationId(ctx); regulationId != "" {
-		if len(regulationId) > recordListStandardRegulationIdMaxLength || !entity.IsSafeQueryText(regulationId) {
-			return nil, errors.New("invalid standard_regulation_id")
-		}
-		filter.StandardRegulationId = regulationId
-	}
-
 	if value := helper.GetQueryOfficialTypeId(ctx); value != "" {
 		typeId, err := strconv.ParseUint(value, 10, 32)
 		if err != nil || !entity.IsValidOfficialEventTypeId(uint(typeId)) {
@@ -196,6 +140,97 @@ func parseRecordListFilter(ctx *gin.Context) (*entity.RecordListFilter, error) {
 	}
 
 	return filter, nil
+}
+
+/*
+ * parseListPeriod は一覧の絞り込みの期間(from_date / to_date / environment_id / season /
+ * standard_regulation_id)を読み、filter の期間の項目へ詰める。
+ * 記録の一覧(GET /records)と、デッキの一覧の「使った期間」(GET /decks)が同じ読み方をする。
+ */
+func parseListPeriod(ctx *gin.Context, filter *entity.RecordListFilter) error {
+	parseDate := func(value string) (string, error) {
+		if value == "" {
+			return "", nil
+		}
+		date, err := time.Parse(time.DateOnly, value)
+		if err != nil {
+			return "", err
+		}
+		// Go は 0000 年も読めるが、PostgreSQL の DATE は 0 年を持たず、比べる段で 500 になる
+		if date.Year() < 1 {
+			return "", errors.New("date is out of range")
+		}
+		return value, nil
+	}
+
+	var err error
+	if filter.From, err = parseDate(helper.GetQueryFromDate(ctx)); err != nil {
+		return err
+	}
+	if filter.To, err = parseDate(helper.GetQueryToDate(ctx)); err != nil {
+		return err
+	}
+	// YYYY-MM-DD どうしは文字列の大小が日付の前後と一致する
+	if filter.From != "" && filter.To != "" && filter.From > filter.To {
+		return errors.New("from_date is after to_date")
+	}
+
+	if environmentId := helper.GetQueryEnvironmentId(ctx); environmentId != "" {
+		if len(environmentId) > recordListEnvironmentIdMaxLength || !entity.IsSafeQueryText(environmentId) {
+			return errors.New("invalid environment_id")
+		}
+		filter.EnvironmentId = environmentId
+	}
+
+	season, err := helper.ParseQuerySeason(ctx)
+	if err != nil {
+		return errors.New("invalid season")
+	}
+	filter.Season = season
+
+	if regulationId := helper.GetQueryStandardRegulationId(ctx); regulationId != "" {
+		if len(regulationId) > recordListStandardRegulationIdMaxLength || !entity.IsSafeQueryText(regulationId) {
+			return errors.New("invalid standard_regulation_id")
+		}
+		filter.StandardRegulationId = regulationId
+	}
+
+	return nil
+}
+
+// parseListKeywords は一覧の絞り込みのキーワード(keyword。空白区切りの語)を読む。長すぎる・語が多すぎるならエラー。
+func parseListKeywords(ctx *gin.Context) ([]string, error) {
+	keywords, ok := entity.ParseRecordListKeywords(helper.GetQueryKeyword(ctx))
+	if !ok {
+		return nil, errors.New("keyword is too long or has too many words")
+	}
+
+	return keywords, nil
+}
+
+// parseListTagIds は一覧の絞り込みのタグ(tag_id)を読む。
+// カンマ区切りで複数(ULID はカンマを含まない)。空の要素と重複は除く。多すぎる・形が違えばエラー。
+func parseListTagIds(ctx *gin.Context) ([]string, error) {
+	raw := helper.GetQueryTagId(ctx)
+	if raw == "" {
+		return nil, nil
+	}
+
+	var tagIds []string
+	for _, tagId := range strings.Split(raw, ",") {
+		if tagId == "" || slices.Contains(tagIds, tagId) {
+			continue
+		}
+		if len(tagId) > recordListTagIdMaxLength || !entity.IsSafeQueryText(tagId) {
+			return nil, errors.New("invalid tag_id")
+		}
+		tagIds = append(tagIds, tagId)
+	}
+	if len(tagIds) > entity.RecordListTagMaxCount {
+		return nil, errors.New("too many tag_id")
+	}
+
+	return tagIds, nil
 }
 
 func RecordCreateMiddleware() gin.HandlerFunc {

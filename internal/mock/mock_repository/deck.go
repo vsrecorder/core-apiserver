@@ -100,34 +100,19 @@ func (mr *MockDeckInterfaceMockRecorder) FindById(ctx, id any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindById", reflect.TypeOf((*MockDeckInterface)(nil).FindById), ctx, id)
 }
 
-// FindByUserId mocks base method.
-func (m *MockDeckInterface) FindByUserId(ctx context.Context, uid string, archivedFlg bool, limit, offset int) ([]*entity.Deck, error) {
+// FindByUserIdWithFilter mocks base method.
+func (m *MockDeckInterface) FindByUserIdWithFilter(ctx context.Context, uid string, archivedFlg bool, filter *entity.DeckListFilter, limit, offset int, cursor time.Time) ([]*entity.Deck, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "FindByUserId", ctx, uid, archivedFlg, limit, offset)
+	ret := m.ctrl.Call(m, "FindByUserIdWithFilter", ctx, uid, archivedFlg, filter, limit, offset, cursor)
 	ret0, _ := ret[0].([]*entity.Deck)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
-// FindByUserId indicates an expected call of FindByUserId.
-func (mr *MockDeckInterfaceMockRecorder) FindByUserId(ctx, uid, archivedFlg, limit, offset any) *gomock.Call {
+// FindByUserIdWithFilter indicates an expected call of FindByUserIdWithFilter.
+func (mr *MockDeckInterfaceMockRecorder) FindByUserIdWithFilter(ctx, uid, archivedFlg, filter, limit, offset, cursor any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByUserId", reflect.TypeOf((*MockDeckInterface)(nil).FindByUserId), ctx, uid, archivedFlg, limit, offset)
-}
-
-// FindByUserIdOnCursor mocks base method.
-func (m *MockDeckInterface) FindByUserIdOnCursor(ctx context.Context, uid string, archivedFlg bool, limit int, cursor time.Time) ([]*entity.Deck, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "FindByUserIdOnCursor", ctx, uid, archivedFlg, limit, cursor)
-	ret0, _ := ret[0].([]*entity.Deck)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// FindByUserIdOnCursor indicates an expected call of FindByUserIdOnCursor.
-func (mr *MockDeckInterfaceMockRecorder) FindByUserIdOnCursor(ctx, uid, archivedFlg, limit, cursor any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByUserIdOnCursor", reflect.TypeOf((*MockDeckInterface)(nil).FindByUserIdOnCursor), ctx, uid, archivedFlg, limit, cursor)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByUserIdWithFilter", reflect.TypeOf((*MockDeckInterface)(nil).FindByUserIdWithFilter), ctx, uid, archivedFlg, filter, limit, offset, cursor)
 }
 
 // FindSelectableByUserId mocks base method.

@@ -107,13 +107,14 @@ func TestDeckInfrastructure(t *testing.T) {
 	for scenario, fn := range map[string]func(
 		t *testing.T,
 	){
-		"FindAll":              test_DeckInfrastructure_FindAll,
-		"FindById":             test_DeckInfrastructure_FindById,
-		"FindByUserId":         test_DeckInfrastructure_FindByUserId,
-		"FindByUserIdOnCursor": test_DeckInfrastructure_FindByUserIdOnCursor,
-		"DeleteByUserId":       test_DeckInfrastructure_DeleteByUserId,
-		"Save":                 test_DeckInfrastructure_Save,
-		"Delete":               test_DeckInfrastructure_Delete,
+		"FindAll":                        test_DeckInfrastructure_FindAll,
+		"FindById":                       test_DeckInfrastructure_FindById,
+		"FindByUserIdWithFilter":         test_DeckInfrastructure_FindByUserId,
+		"FindByUserIdWithFilterOnCursor": test_DeckInfrastructure_FindByUserIdOnCursor,
+		"FindByUserIdWithFilterFilters":  test_DeckInfrastructure_FindByUserIdWithFilter,
+		"DeleteByUserId":                 test_DeckInfrastructure_DeleteByUserId,
+		"Save":                           test_DeckInfrastructure_Save,
+		"Delete":                         test_DeckInfrastructure_Delete,
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			fn(t)
@@ -323,7 +324,7 @@ func test_DeckInfrastructure_FindByUserId(t *testing.T) {
 
 		expectDeckTagsQuery(mock)
 
-		decks, err := r.FindByUserId(context.Background(), uid, false, limit, offset)
+		decks, err := r.FindByUserIdWithFilter(context.Background(), uid, false, nil, limit, offset, time.Time{})
 
 		require.NoError(t, err)
 		require.Equal(t, 1, len(decks))
@@ -362,7 +363,7 @@ func test_DeckInfrastructure_FindByUserId(t *testing.T) {
 
 		expectDeckTagsQuery(mock)
 
-		decks, err := r.FindByUserId(context.Background(), uid, true, limit, offset)
+		decks, err := r.FindByUserIdWithFilter(context.Background(), uid, true, nil, limit, offset, time.Time{})
 
 		require.NoError(t, err)
 		require.Equal(t, 1, len(decks))
@@ -386,7 +387,7 @@ func test_DeckInfrastructure_FindByUserId(t *testing.T) {
 			offset,
 		).WillReturnRows(sqlmock.NewRows(deckJoinDeckCodeColumns))
 
-		decks, err := r.FindByUserId(context.Background(), uid, false, limit, offset)
+		decks, err := r.FindByUserIdWithFilter(context.Background(), uid, false, nil, limit, offset, time.Time{})
 
 		require.NoError(t, err)
 		require.Equal(t, []*entity.Deck{}, decks)
@@ -426,7 +427,7 @@ func test_DeckInfrastructure_FindByUserIdOnCursor(t *testing.T) {
 
 		expectDeckTagsQuery(mock)
 
-		decks, err := r.FindByUserIdOnCursor(context.Background(), uid, false, limit, cursor)
+		decks, err := r.FindByUserIdWithFilter(context.Background(), uid, false, nil, limit, 0, cursor)
 
 		require.NoError(t, err)
 		require.Equal(t, 1, len(decks))
@@ -464,7 +465,7 @@ func test_DeckInfrastructure_FindByUserIdOnCursor(t *testing.T) {
 
 		expectDeckTagsQuery(mock)
 
-		decks, err := r.FindByUserIdOnCursor(context.Background(), uid, true, limit, cursor)
+		decks, err := r.FindByUserIdWithFilter(context.Background(), uid, true, nil, limit, 0, cursor)
 
 		require.NoError(t, err)
 		require.Equal(t, 1, len(decks))
@@ -488,10 +489,183 @@ func test_DeckInfrastructure_FindByUserIdOnCursor(t *testing.T) {
 			limit,
 		).WillReturnRows(sqlmock.NewRows(deckJoinDeckCodeColumns))
 
-		decks, err := r.FindByUserIdOnCursor(context.Background(), uid, false, limit, cursor)
+		decks, err := r.FindByUserIdWithFilter(context.Background(), uid, false, nil, limit, 0, cursor)
 
 		require.NoError(t, err)
 		require.Equal(t, []*entity.Deck{}, decks)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+}
+
+// test_DeckInfrastructure_FindByUserIdWithFilter は、絞り込みが WHERE のどんな条件になるかを確かめる。
+// 条件の意味(どのデッキに当たるか)は実DBの TestIntegrationDeckListFilter が確かめる。
+func test_DeckInfrastructure_FindByUserIdWithFilter(t *testing.T) {
+	uid := "CeQ0Oa9g9uRThL11lj4l45VAg8p1"
+	limit := 10
+	offset := 0
+
+	const baseWhere = `WHERE decks.user_id = $2 AND decks.archived_at IS NULL AND decks.deleted_at IS NULL`
+	const tail = ` ORDER BY user_favorite_decks.created_at IS NULL, decks.created_at DESC LIMIT $`
+	const usedExists = `EXISTS (SELECT 1 FROM records WHERE records.deck_id = decks.id AND records.user_id = decks.user_id AND records.deleted_at IS NULL`
+	const hasTag = `EXISTS (SELECT 1 FROM deck_tags dt WHERE dt.deck_id = decks.id AND dt.tag_id = `
+
+	// 1件も返さない結果にして、後続のスプライト・タグの取得を走らせない
+	empty := func() *sqlmock.Rows { return sqlmock.NewRows(deckJoinDeckCodeColumns) }
+
+	t.Run("正常系_キーワードは語ごとの部分一致をまとめて照合する", func(t *testing.T) {
+		r, mock, err := setup4DeckInfrastructure()
+		require.NoError(t, err)
+
+		mock.ExpectQuery(deckJoinDeckCodeQuery(
+			baseWhere+` AND `+deckKeywordHaystackSQL+` ILIKE ALL (CAST(ARRAY[$3, $4] AS text[]))`+tail+`5`,
+		)).WithArgs(
+			// ひらがなはカタカナに寄せ、LIKE の特殊文字はエスケープする
+			uid, uid, "%サーナイト%", `%100\%%`, limit,
+		).WillReturnRows(empty())
+
+		decks, err := r.FindByUserIdWithFilter(context.Background(), uid, false,
+			&entity.DeckListFilter{Keywords: []string{"さーないと", "100%"}}, limit, offset, time.Time{})
+
+		require.NoError(t, err)
+		require.Empty(t, decks)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("正常系_タグが1つならタグの表を引かずにそのタグで絞る", func(t *testing.T) {
+		r, mock, err := setup4DeckInfrastructure()
+		require.NoError(t, err)
+
+		mock.ExpectQuery(deckJoinDeckCodeQuery(
+			baseWhere+` AND `+hasTag+`$3)`+tail+`4`,
+		)).WithArgs(uid, uid, "01KTAG00000000000000000001", limit).WillReturnRows(empty())
+
+		_, err = r.FindByUserIdWithFilter(context.Background(), uid, false,
+			&entity.DeckListFilter{TagIds: []string{"01KTAG00000000000000000001"}}, limit, offset, time.Time{})
+
+		require.NoError(t, err)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("正常系_タグが複数ならACE_SPECはいずれか_ほかはすべてで絞る", func(t *testing.T) {
+		r, mock, err := setup4DeckInfrastructure()
+		require.NoError(t, err)
+
+		aceSpecA := "01KTAG00000000000000000001"
+		aceSpecB := "01KTAG00000000000000000002"
+		own := "01KTAG00000000000000000003"
+
+		mock.ExpectQuery(regexp.QuoteMeta(
+			`SELECT "id" FROM "tags" WHERE id IN ($1,$2,$3) AND preset_flg = true AND preset_category = $4`,
+		)).WithArgs(aceSpecA, own, aceSpecB, entity.TagPresetCategoryAceSpec).
+			WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(aceSpecA).AddRow(aceSpecB))
+
+		mock.ExpectQuery(deckJoinDeckCodeQuery(
+			baseWhere+
+				` AND EXISTS (SELECT 1 FROM deck_tags dt WHERE dt.deck_id = decks.id AND dt.tag_id IN ($3,$4))`+
+				` AND `+hasTag+`$5)`+tail+`6`,
+		)).WithArgs(uid, uid, aceSpecA, aceSpecB, own, limit).WillReturnRows(empty())
+
+		_, err = r.FindByUserIdWithFilter(context.Background(), uid, false,
+			&entity.DeckListFilter{TagIds: []string{aceSpecA, own, aceSpecB}}, limit, offset, time.Time{})
+
+		require.NoError(t, err)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("正常系_記録で使ったデッキ_使っていないデッキで絞る", func(t *testing.T) {
+		for status, prefix := range map[string]string{
+			entity.DeckListUsageStatusUsed:   ``,
+			entity.DeckListUsageStatusUnused: `NOT `,
+		} {
+			r, mock, err := setup4DeckInfrastructure()
+			require.NoError(t, err)
+
+			mock.ExpectQuery(deckJoinDeckCodeQuery(
+				baseWhere+` AND `+prefix+usedExists+`)`+tail+`3`,
+			)).WithArgs(uid, uid, limit).WillReturnRows(empty())
+
+			_, err = r.FindByUserIdWithFilter(context.Background(), uid, false,
+				&entity.DeckListFilter{UsageStatus: status}, limit, offset, time.Time{})
+
+			require.NoError(t, err)
+			require.NoError(t, mock.ExpectationsWereMet())
+		}
+	})
+
+	t.Run("正常系_使った期間だけならその期間の記録で使ったデッキに絞る", func(t *testing.T) {
+		r, mock, err := setup4DeckInfrastructure()
+		require.NoError(t, err)
+
+		mock.ExpectQuery(deckJoinDeckCodeQuery(
+			baseWhere+` AND `+usedExists+
+				` AND records.event_date >= CAST($3 AS DATE) AND records.event_date <= CAST($4 AS DATE))`+tail+`5`,
+		)).WithArgs(uid, uid, "2026-11-01", "2026-11-30", limit).WillReturnRows(empty())
+
+		_, err = r.FindByUserIdWithFilter(context.Background(), uid, false,
+			&entity.DeckListFilter{UsedPeriod: &entity.RecordListFilter{From: "2026-11-01", To: "2026-11-30"}},
+			limit, offset, time.Time{})
+
+		require.NoError(t, err)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("正常系_使っていないデッキと対戦環境ならその環境の記録が無いデッキに絞る", func(t *testing.T) {
+		r, mock, err := setup4DeckInfrastructure()
+		require.NoError(t, err)
+
+		mock.ExpectQuery(deckJoinDeckCodeQuery(
+			baseWhere+` AND NOT `+usedExists+
+				` AND ((records.event_date >= CAST($3 AS DATE) AND records.event_date < CAST($4 AS DATE)`+
+				` AND (records.official_event_id IS NULL OR records.official_event_id NOT IN ($5)))`+
+				` OR records.official_event_id IN ($6)))`+tail+`7`,
+		)).WithArgs(uid, uid, "2026-09-16", "2026-11-27", 9002, 9001, limit).WillReturnRows(empty())
+
+		_, err = r.FindByUserIdWithFilter(context.Background(), uid, false,
+			&entity.DeckListFilter{
+				UsageStatus: entity.DeckListUsageStatusUnused,
+				UsedPeriod: &entity.RecordListFilter{
+					EnvironmentId: "m6a",
+					EnvironmentPeriod: &entity.RecordListEnvironmentPeriod{
+						From: "2026-09-16", To: "2026-11-27",
+						IncludeOfficialEventIds: []uint{9001},
+						ExcludeOfficialEventIds: []uint{9002},
+					},
+				},
+			},
+			limit, offset, time.Time{})
+
+		require.NoError(t, err)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	// 環境の範囲が解決されていないまま条件を落とすと、絞り込んだつもりで全デッキを返すことになる
+	t.Run("異常系_対戦環境の範囲が解決されていなければクエリを流さずエラーにする", func(t *testing.T) {
+		r, mock, err := setup4DeckInfrastructure()
+		require.NoError(t, err)
+
+		_, err = r.FindByUserIdWithFilter(context.Background(), uid, false,
+			&entity.DeckListFilter{UsedPeriod: &entity.RecordListFilter{EnvironmentId: "m7"}},
+			limit, offset, time.Time{})
+
+		require.Error(t, err)
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("正常系_カーソルで取るときも絞り込みを効かせる", func(t *testing.T) {
+		r, mock, err := setup4DeckInfrastructure()
+		require.NoError(t, err)
+
+		cursor := time.Now().Local()
+
+		mock.ExpectQuery(deckJoinDeckCodeQuery(
+			`WHERE decks.created_at < $2 AND decks.user_id = $3 AND decks.archived_at IS NOT NULL AND decks.deleted_at IS NULL`+
+				` AND `+usedExists+`) ORDER BY decks.created_at DESC LIMIT $4`,
+		)).WithArgs(uid, cursor, uid, limit).WillReturnRows(empty())
+
+		_, err = r.FindByUserIdWithFilter(context.Background(), uid, true,
+			&entity.DeckListFilter{UsageStatus: entity.DeckListUsageStatusUsed}, limit, offset, cursor)
+
+		require.NoError(t, err)
 		require.NoError(t, mock.ExpectationsWereMet())
 	})
 }

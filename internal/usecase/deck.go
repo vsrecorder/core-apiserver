@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
@@ -83,21 +84,25 @@ type DeckInterface interface {
 		id string,
 	) (*entity.Deck, error)
 
-	FindByUserId(
+	// FindByUserIdWithFilter は uid のデッキを、絞り込み(filter)を効かせて新しい順に返す。
+	// archivedFlg が false なら利用中、true ならアーカイブ済み。cursor がゼロ値なら offset から取る。
+	// 知らない対戦環境・シーズン・スタンダードレギュレーションで絞ろうとしたら
+	// apperror.ErrEnvironmentNotFound / ErrSeasonNotFound / ErrStandardRegulationNotFound を返す。
+	FindByUserIdWithFilter(
 		ctx context.Context,
 		uid string,
 		archivedFlg bool,
+		filter *entity.DeckListFilter,
 		limit int,
 		offset int,
-	) ([]*entity.Deck, error)
-
-	FindByUserIdOnCursor(
-		ctx context.Context,
-		uid string,
-		archivedFlg bool,
-		limit int,
 		cursor time.Time,
 	) ([]*entity.Deck, error)
+
+	// FindFilterTagsByUserId は、デッキの一覧の絞り込みで選べるタグ(uid のデッキに付いているタグ)を返す。
+	FindFilterTagsByUserId(
+		ctx context.Context,
+		uid string,
+	) ([]*entity.Tag, error)
 
 	Create(
 		ctx context.Context,
@@ -149,6 +154,31 @@ type Deck struct {
 	// deckCode はデッキのスプライトを変えたときに、最新バージョンのスプライトを揃えるために使う
 	// (deck_sprite_sync.go)。
 	deckCode repository.DeckCodeInterface
+	// listPeriod は、一覧を「使った期間」(対戦環境・シーズン・スタンダードレギュレーション)で絞るときに、
+	// その期間を解決するために使う(WithDeckListPeriod)。渡されていなければ、これらの期間での絞り込みは
+	// エラーにする(条件を落として全件を返すと、絞り込んだつもりで全デッキを見ることになるため)。
+	listPeriod *recordListPeriodRepos
+}
+
+// DeckOption は NewDeck に任意の依存を渡す。
+type DeckOption func(*Deck)
+
+// WithDeckListPeriod は、一覧の「使った期間」のうち対戦環境・シーズン・スタンダードレギュレーションを
+// 解決するための依存を渡す(記録の一覧と同じ解決。record_list_period.go)。
+func WithDeckListPeriod(
+	environmentRepo repository.EnvironmentInterface,
+	officialEventEnvironmentRepo repository.OfficialEventEnvironmentInterface,
+	championshipSeriesRepo repository.ChampionshipSeriesInterface,
+	standardRegulationRepo repository.StandardRegulationInterface,
+) DeckOption {
+	return func(u *Deck) {
+		u.listPeriod = &recordListPeriodRepos{
+			environment:              environmentRepo,
+			officialEventEnvironment: officialEventEnvironmentRepo,
+			championshipSeries:       championshipSeriesRepo,
+			standardRegulation:       standardRegulationRepo,
+		}
+	}
 }
 
 func NewDeck(
@@ -160,17 +190,24 @@ func NewDeck(
 	badgeEvaluation BadgeEvaluationInterface,
 	deckCodePost repository.DeckCodePostInterface,
 	deckCode repository.DeckCodeInterface,
+	opts ...DeckOption,
 ) DeckInterface {
-	return &Deck{
-		repository,
-		deckAsset,
-		userFavoriteDeck,
-		tag,
-		transactionManager,
-		badgeEvaluation,
-		deckCodePost,
-		deckCode,
+	u := &Deck{
+		repository:         repository,
+		deckAsset:          deckAsset,
+		userFavoriteDeck:   userFavoriteDeck,
+		tag:                tag,
+		transactionManager: transactionManager,
+		badgeEvaluation:    badgeEvaluation,
+		deckCodePost:       deckCodePost,
+		deckCode:           deckCode,
 	}
+
+	for _, opt := range opts {
+		opt(u)
+	}
+
+	return u
 }
 
 // unpublishDeckCodePosts はデッキの公開中の投稿(みんなの公開デッキ)を取り下げる。
@@ -254,15 +291,43 @@ func (u *Deck) FindById(
 	return deck, nil
 }
 
-func (u *Deck) FindByUserId(
+/*
+ * FindByUserIdWithFilter は uid のデッキを、絞り込み(filter)を効かせて新しい順に返す。
+ *
+ * 「使った期間」(filter.UsedPeriod)のシーズン・スタンダードレギュレーション・対戦環境は、記録の一覧と同じ
+ * 期間に解決してからリポジトリへ渡す(呼び出し元の filter は書き換えない)。
+ */
+func (u *Deck) FindByUserIdWithFilter(
 	ctx context.Context,
 	uid string,
 	archivedFlg bool,
+	filter *entity.DeckListFilter,
 	limit int,
 	offset int,
+	cursor time.Time,
 ) ([]*entity.Deck, error) {
-	decks, err := u.repository.FindByUserId(ctx, uid, archivedFlg, limit, offset)
+	if filter != nil && filter.UsedPeriod.HasPeriod() {
+		period := filter.UsedPeriod
+		needsResolve := period.Season != "" || period.StandardRegulationId != "" || period.EnvironmentId != ""
+		if needsResolve {
+			if u.listPeriod == nil {
+				err := errors.New("deck list period resolver is not configured")
+				logError(ctx, err)
+				return nil, err
+			}
 
+			resolved, err := u.listPeriod.resolve(ctx, period)
+			if err != nil {
+				return nil, err
+			}
+
+			copied := *filter
+			copied.UsedPeriod = resolved
+			filter = &copied
+		}
+	}
+
+	decks, err := u.repository.FindByUserIdWithFilter(ctx, uid, archivedFlg, filter, limit, offset, cursor)
 	if err != nil {
 		logError(ctx, err)
 		return nil, err
@@ -271,21 +336,18 @@ func (u *Deck) FindByUserId(
 	return decks, nil
 }
 
-func (u *Deck) FindByUserIdOnCursor(
+// FindFilterTagsByUserId は、デッキの一覧の絞り込みで選べるタグ(uid のデッキに付いているタグ)を返す。
+func (u *Deck) FindFilterTagsByUserId(
 	ctx context.Context,
 	uid string,
-	archivedFlg bool,
-	limit int,
-	cursor time.Time,
-) ([]*entity.Deck, error) {
-	decks, err := u.repository.FindByUserIdOnCursor(ctx, uid, archivedFlg, limit, cursor)
-
+) ([]*entity.Tag, error) {
+	tags, err := u.tag.FindAttachedToDecksByUserId(ctx, uid)
 	if err != nil {
 		logError(ctx, err)
 		return nil, err
 	}
 
-	return decks, nil
+	return tags, nil
 }
 
 func (u *Deck) Create(

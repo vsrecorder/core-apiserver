@@ -1,6 +1,8 @@
 package validation
 
 import (
+	"errors"
+
 	"github.com/gin-gonic/gin"
 
 	"github.com/vsrecorder/core-apiserver/internal/controller/apierror"
@@ -35,11 +37,61 @@ func DeckGetMiddleware() gin.HandlerFunc {
 			return
 		}
 
+		filter, err := parseDeckListFilter(ctx)
+		if err != nil {
+			apierror.ErrBadRequest.JSON(ctx, err)
+			return
+		}
+
 		helper.SetLimit(ctx, limit)
 		helper.SetOffset(ctx, offset)
 		helper.SetCursor(ctx, cursor)
 		helper.SetArchived(ctx, archived)
+		helper.SetDeckListFilter(ctx, filter)
 	}
+}
+
+/*
+ * parseDeckListFilter は GET /decks の絞り込みを読む。
+ *
+ *   - keyword: 空白区切りの語(すべてを含むデッキ)。長すぎる・語が多すぎるなら 400
+ *   - tag_id: デッキに付いているタグ。カンマ区切りで最大 10 個(ACE SPEC どうしは「いずれか」、ほかは「すべて」)
+ *   - usage_status: 記録で使ったかどうか(used / unused)。ほかの値なら 400
+ *   - from_date / to_date / environment_id / season / standard_regulation_id: 使った期間。
+ *     その期間の記録で使ったデッキ(usage_status=unused なら、その期間に使っていないデッキ)。
+ *     読み方と 400 にする値は記録の一覧(GET /records)の期間と同じ
+ *
+ * 知らない値を「絞り込まない」に丸めない。丸めると、利用者は絞り込んだつもりで全件を見ることになるため。
+ */
+func parseDeckListFilter(ctx *gin.Context) (*entity.DeckListFilter, error) {
+	filter := &entity.DeckListFilter{}
+
+	var err error
+	if filter.Keywords, err = parseListKeywords(ctx); err != nil {
+		return nil, err
+	}
+
+	if filter.TagIds, err = parseListTagIds(ctx); err != nil {
+		return nil, err
+	}
+
+	switch value := helper.GetQueryUsageStatus(ctx); value {
+	case "":
+	case entity.DeckListUsageStatusUsed, entity.DeckListUsageStatusUnused:
+		filter.UsageStatus = value
+	default:
+		return nil, errors.New("invalid usage_status")
+	}
+
+	period := &entity.RecordListFilter{}
+	if err := parseListPeriod(ctx, period); err != nil {
+		return nil, err
+	}
+	if period.HasPeriod() {
+		filter.UsedPeriod = period
+	}
+
+	return filter, nil
 }
 
 func DeckCreateMiddleware() gin.HandlerFunc {

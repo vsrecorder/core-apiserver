@@ -2,7 +2,6 @@ package usecase
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"time"
 
@@ -263,24 +262,12 @@ func (u *Record) FindByUserIdWithFilter(
 	cursorEventDate time.Time,
 	cursorCreatedAt time.Time,
 ) ([]*entity.Record, error) {
-	if filter != nil && (filter.Season != "" || filter.StandardRegulationId != "") {
-		resolved, err := u.resolveRecordListPeriod(ctx, filter)
-		if err != nil {
-			return nil, err
-		}
-		filter = resolved
-	}
-
-	if filter != nil && filter.EnvironmentId != "" {
-		resolved, err := u.resolveRecordListEnvironment(ctx, filter)
-		if err != nil {
-			return nil, err
-		}
-		filter = resolved
+	filter, err := u.recordListPeriodRepos().resolve(ctx, filter)
+	if err != nil {
+		return nil, err
 	}
 
 	records, err := u.repository.FindByUserIdWithFilter(ctx, uid, filter, limit, offset, cursorEventDate, cursorCreatedAt)
-
 	if err != nil {
 		logError(ctx, err)
 		return nil, err
@@ -289,92 +276,14 @@ func (u *Record) FindByUserIdWithFilter(
 	return records, nil
 }
 
-/*
- * resolveRecordListPeriod は、一覧の絞り込みのシーズン・スタンダードレギュレーションを、それぞれの
- * 期間(統計の season / standard_regulation_id と同じ from_date〜to_date)に解決し、From / To を狭める。
- * 日付の指定(From / To)と同時に指定されていれば、すべての期間の交差になる。交差が空なら From > To になり、
- * リポジトリは0件を返す。呼び出し元の filter は書き換えず、範囲を詰めた写しを返す。
- * 知らないシーズン・レギュレーションなら apperror.ErrSeasonNotFound / ErrStandardRegulationNotFound を返す。
- */
-func (u *Record) resolveRecordListPeriod(
-	ctx context.Context,
-	filter *entity.RecordListFilter,
-) (*entity.RecordListFilter, error) {
-	resolved := *filter
-
-	// from は含む日、toExclusive は含まない日(翌日0時)。From / To はどちらも含む日で持つ
-	narrow := func(from time.Time, toExclusive time.Time) {
-		fromDate := from.Format(time.DateOnly)
-		toDate := toExclusive.AddDate(0, 0, -1).Format(time.DateOnly)
-		// YYYY-MM-DD どうしは文字列の大小が日付の前後と一致する
-		if resolved.From == "" || fromDate > resolved.From {
-			resolved.From = fromDate
-		}
-		if resolved.To == "" || toDate < resolved.To {
-			resolved.To = toDate
-		}
+// recordListPeriodRepos は、一覧の期間(対戦環境・シーズン・スタンダードレギュレーション)の解決に使うリポジトリの束を返す。
+func (u *Record) recordListPeriodRepos() recordListPeriodRepos {
+	return recordListPeriodRepos{
+		environment:              u.environmentRepo,
+		officialEventEnvironment: u.officialEventEnvironmentRepo,
+		championshipSeries:       u.championshipSeriesRepo,
+		standardRegulation:       u.standardRegulationRepo,
 	}
-
-	if filter.Season != "" {
-		from, to, err := seasonRange(ctx, u.championshipSeriesRepo, filter.Season, timeNow())
-		if err != nil {
-			if errors.Is(err, apperror.ErrRecordNotFound) {
-				return nil, apperror.ErrSeasonNotFound
-			}
-			return nil, err
-		}
-		narrow(from, to)
-	}
-
-	if filter.StandardRegulationId != "" {
-		reg, err := u.standardRegulationRepo.FindById(ctx, filter.StandardRegulationId)
-		if err != nil {
-			if errors.Is(err, apperror.ErrRecordNotFound) {
-				return nil, apperror.ErrStandardRegulationNotFound
-			}
-			logError(ctx, err)
-			return nil, err
-		}
-		// to_date は含む日なので、翌日を含まない上限にする(統計の StatPeriodFor と同じ)
-		from := time.Date(reg.FromDate.Year(), reg.FromDate.Month(), reg.FromDate.Day(), 0, 0, 0, 0, time.Local)
-		to := time.Date(reg.ToDate.Year(), reg.ToDate.Month(), reg.ToDate.Day(), 0, 0, 0, 0, time.Local).AddDate(0, 0, 1)
-		narrow(from, to)
-	}
-
-	return &resolved, nil
-}
-
-/*
- * resolveRecordListEnvironment は、一覧の絞り込みの対戦環境を、環境別の成績と同じ範囲に解決する
- * (buildStatPeriod: いまの環境は終了日で区切らない・開催日と環境がずれる公式イベントの例外を効かせる)。
- * 呼び出し元の filter は書き換えず、範囲を詰めた写しを返す。
- * 知らない環境なら apperror.ErrEnvironmentNotFound を返す。
- */
-func (u *Record) resolveRecordListEnvironment(
-	ctx context.Context,
-	filter *entity.RecordListFilter,
-) (*entity.RecordListFilter, error) {
-	period, err := buildStatPeriod(ctx, u.environmentRepo, u.officialEventEnvironmentRepo, filter.EnvironmentId, time.Time{}, time.Time{})
-	if err != nil {
-		if errors.Is(err, apperror.ErrRecordNotFound) {
-			return nil, apperror.ErrEnvironmentNotFound
-		}
-		return nil, err
-	}
-
-	// period.From / To は環境の暦日の 0 時(time.Local)。日付だけを渡す
-	envPeriod := &entity.RecordListEnvironmentPeriod{
-		From:                    period.From.Format(time.DateOnly),
-		IncludeOfficialEventIds: period.IncludeOfficialEventIds,
-		ExcludeOfficialEventIds: period.ExcludeOfficialEventIds,
-	}
-	if !period.To.IsZero() {
-		envPeriod.To = period.To.Format(time.DateOnly)
-	}
-
-	resolved := *filter
-	resolved.EnvironmentPeriod = envPeriod
-	return &resolved, nil
 }
 
 func (u *Record) FindByOfficialEventId(

@@ -84,6 +84,38 @@ func (i *Tag) FindPresets(
 	return ret, nil
 }
 
+// FindAttachedToDecksByUserId は uid のデッキ(利用中・アーカイブ済み。削除済みを除く)に付いているタグを返す。
+// プリセット(ACE SPEC)を先に id 昇順(≒収録順)で、そのあとに自分のタグを新しい順で並べる。
+// 付与できるのは自分のタグかプリセットだけだが、念のためここでも同じ条件で絞る。
+func (i *Tag) FindAttachedToDecksByUserId(
+	ctx context.Context,
+	uid string,
+) ([]*entity.Tag, error) {
+	var tagModels []*model.Tag
+
+	db := dbFromContext(ctx, i.db).WithContext(ctx)
+	attached := db.Table("deck_tags").
+		Select("deck_tags.tag_id").
+		Joins("JOIN decks ON decks.id = deck_tags.deck_id").
+		Where("decks.user_id = ? AND decks.deleted_at IS NULL", uid)
+
+	if tx := db.
+		Where("tags.id IN (?)", attached).
+		Where("(tags.user_id = ? OR tags.preset_flg = ?)", uid, true).
+		Order("tags.preset_flg DESC, CASE WHEN tags.preset_flg THEN tags.id END ASC, tags.created_at DESC, tags.id DESC").
+		Find(&tagModels); tx.Error != nil {
+		logError(ctx, tx.Error)
+		return nil, tx.Error
+	}
+
+	ret := make([]*entity.Tag, 0, len(tagModels))
+	for _, m := range tagModels {
+		ret = append(ret, entity.NewTag(m.ID, m.CreatedAt, m.UpdatedAt, m.UserId, m.Name, m.Color, m.PresetFlg, m.PresetCategory, m.TextColor))
+	}
+
+	return ret, nil
+}
+
 func (i *Tag) FindById(
 	ctx context.Context,
 	id string,

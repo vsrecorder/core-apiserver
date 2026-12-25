@@ -53,6 +53,9 @@ func (c *Deck) RegisterRoute(relativePath string) {
 	// 他人のデッキを見せる機能を作るときは、ここを開け直すのではなく、返す項目を明示的に絞った
 	// 専用の API を別に用意すること(みんなの公開デッキは deck_code_posts がそれにあたる)。
 	//
+	// 絞り込み(キーワード・タグ・記録で使ったかどうか・使った期間)は validation.DeckGetMiddleware が読み、
+	// どれを指定しても本人のデッキだけを返す(entity.DeckListFilter)。
+	//
 	r.GET(
 		"",
 		authentication.RequiredAuthenticationMiddleware(),
@@ -69,6 +72,12 @@ func (c *Deck) RegisterRoute(relativePath string) {
 		"/selectable",
 		authentication.RequiredAuthenticationMiddleware(),
 		c.GetSelectable,
+	)
+	// 一覧の絞り込みで選べるタグ(本人のデッキに付いているタグ)。ログインしていなければ 401
+	r.GET(
+		"/tags",
+		authentication.RequiredAuthenticationMiddleware(),
+		c.GetFilterTags,
 	)
 	r.GET(
 		"/:id",
@@ -148,45 +157,48 @@ func (c *Deck) GetSelectable(ctx *gin.Context) {
 }
 
 func (c *Deck) GetByUserId(ctx *gin.Context) {
-	if uid := helper.GetUID(ctx); uid != "" {
-		archived := helper.GetArchived(ctx)
-		limit := helper.GetLimit(ctx)
-		offset := helper.GetOffset(ctx)
-		cursor := helper.GetCursor(ctx)
+	uid := helper.GetUID(ctx)
+	if uid == "" {
+		return
+	}
 
-		if !cursor.IsZero() {
-			decks, err := c.usecase.FindByUserIdOnCursor(ctx.Request.Context(), uid, archived, limit, cursor)
-			if err != nil {
-				apierror.ErrInternalServerError.JSON(ctx, err)
-				return
-			}
+	archived := helper.GetArchived(ctx)
+	limit := helper.GetLimit(ctx)
+	offset := helper.GetOffset(ctx)
+	cursor := helper.GetCursor(ctx)
+	filter := helper.GetDeckListFilter(ctx)
 
-			for _, deck := range decks {
-				if deck.LatestDeckCode.PrivateCodeFlg && uid != deck.LatestDeckCode.UserId {
-					deck.LatestDeckCode.Code = ""
-				}
-			}
+	decks, err := c.usecase.FindByUserIdWithFilter(ctx.Request.Context(), uid, archived, filter, limit, offset, cursor)
+	if err != nil {
+		// 知らない対戦環境・シーズン・レギュレーションで絞ろうとした(入力の誤り)
+		if errors.Is(err, apperror.ErrEnvironmentNotFound) || errors.Is(err, apperror.ErrSeasonNotFound) ||
+			errors.Is(err, apperror.ErrStandardRegulationNotFound) {
+			apierror.ErrBadRequest.JSON(ctx, err)
+			return
+		}
+		apierror.ErrInternalServerError.JSON(ctx, err)
+		return
+	}
 
-			res := presenter.NewDeckGetByUserIdResponse(archived, limit, offset, cursor, decks)
-
-			ctx.JSON(http.StatusOK, res)
-		} else {
-			decks, err := c.usecase.FindByUserId(ctx.Request.Context(), uid, archived, limit, offset)
-			if err != nil {
-				apierror.ErrInternalServerError.JSON(ctx, err)
-				return
-			}
-
-			for _, deck := range decks {
-				if deck.LatestDeckCode.PrivateCodeFlg && uid != deck.LatestDeckCode.UserId {
-					deck.LatestDeckCode.Code = ""
-				}
-			}
-			res := presenter.NewDeckGetByUserIdResponse(archived, limit, offset, cursor, decks)
-
-			ctx.JSON(http.StatusOK, res)
+	for _, deck := range decks {
+		if deck.LatestDeckCode.PrivateCodeFlg && uid != deck.LatestDeckCode.UserId {
+			deck.LatestDeckCode.Code = ""
 		}
 	}
+
+	ctx.JSON(http.StatusOK, presenter.NewDeckGetByUserIdResponse(archived, limit, offset, cursor, decks))
+}
+
+// GetFilterTags は、デッキの一覧の絞り込みで選べるタグ(本人のデッキに付いているタグ)を返す。
+func (c *Deck) GetFilterTags(ctx *gin.Context) {
+	uid := helper.GetUID(ctx)
+	tags, err := c.usecase.FindFilterTagsByUserId(ctx.Request.Context(), uid)
+	if err != nil {
+		apierror.ErrInternalServerError.JSON(ctx, err)
+		return
+	}
+
+	ctx.JSON(http.StatusOK, presenter.NewTagGetResponse(tags))
 }
 
 func (c *Deck) GetById(ctx *gin.Context) {

@@ -117,8 +117,28 @@ authentication → authorization → validation → ハンドラ
   暦日に直すと、レポートの数字と一覧の件数が食い違う。
   `tag_id` はカンマ区切りで最大 10 個。大会順位のプリセット（`preset_category = 'placement'`）どうしは
   「いずれか」、それ以外は「すべて」が付いた記録に当たる（順位は記録に1つなので、「すべて」だと必ず0件になる）。
-  `season`・`standard_regulation_id` は usecase（`resolveRecordListPeriod`）が統計と同じ from_date〜to_date に
-  解決し、`From`/`To` を狭める（ほかの期間と同時なら交差）。リポジトリはこの2つを見ない。知らない値は 400。
+  `season`・`standard_regulation_id` は usecase（`usecase/record_list_period.go` の `recordListPeriodRepos.resolve`）が
+  統計と同じ from_date〜to_date に解決し、`From`/`To` を狭める（ほかの期間と同時なら交差）。リポジトリは
+  この2つを見ない。知らない値は 400。
+- デッキの一覧の絞り込み（`keyword`・`tag_id`・`usage_status`・`from_date`・`to_date`・`environment_id`・
+  `season`・`standard_regulation_id`）は `entity.DeckListFilter` にまとめ、`Deck.FindByUserIdWithFilter` の
+  1か所で SQL にする（利用中かどうか・カーソルの有無で分かれていた4本を 2026-12-25 に1本へ統合した。
+  条件が無いときの SQL は統合前と同じ）。`user_id` の条件はどの絞り込みでも外さない。
+  - `usage_status` は記録で使ったかどうか（`used` / `unused`）。本人の未削除の記録の使用デッキ
+    （`records.deck_id`）になっているかを `EXISTS` で見る（対戦の有無は見ない。対戦を入れていない記録でも
+    「使った」）。期間の項目はこの判定に使う記録を絞るもので、`unused` と合わせると「その期間に
+    使っていないデッキ」になる。期間だけが来たら `used` として読む。期間の読み方・解決は記録の一覧と
+    同じものを使う（`validation.parseListPeriod`・`recordListPeriodRepos.resolve`・
+    `infrastructure.recordListPeriodConditions`）。片方だけ直すと、同じ期間で記録の一覧とデッキの一覧が食い違う。
+  - `tag_id` はデッキのタグ（`deck_tags`）。カンマ区切りで最大 10 個。ACE SPEC のプリセット
+    （`preset_category = 'acespec'`）どうしは「いずれか」、それ以外は「すべて」が付いたデッキに当たる
+    （ACE SPEC はデッキに1枚なので、「すべて」だと必ず0件になる）。バージョン（`deck_code_tags`）は見ない
+    （デッキと最新バージョンのタグは同期している）。
+  - キーワードの探し先（デッキ名・スプライトのポケモン名・本人の未削除のバージョンのメモとデッキコード）は
+    `infrastructure/deck_keyword.go`。ひらがな・カタカナ、大文字・小文字は区別しない。記録のような言い換えは無い。
+  - 画面の選択肢に出すタグは `GET /decks/tags`（`Tag.FindAttachedToDecksByUserId`。本人の未削除のデッキに
+    付いているタグだけ）。
+  - 意味の確認は実DBの `TestIntegrationDeckListFilter` で行う。
 
 ### エラーの扱い
 

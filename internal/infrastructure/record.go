@@ -157,6 +157,45 @@ func recordListEnvironmentCondition(period *entity.RecordListEnvironmentPeriod) 
 	return "((" + cond + ") OR records.official_event_id IN (?))", append(args, period.IncludeOfficialEventIds)
 }
 
+// sqlCondition は WHERE に AND でつなぐ条件1つ(プレースホルダ付きの SQL と、その引数)。
+type sqlCondition struct {
+	sql  string
+	args []any
+}
+
+/*
+ * recordListPeriodConditions は、記録の一覧の期間の条件(対戦した日の範囲・対戦環境)を返す。
+ * どの条件も列を records. で修飾しているので、records を引く副問い合わせにもそのまま使える
+ * (デッキの一覧の「使った期間」が使う。Deck.FindByUserIdWithFilter)。
+ *
+ * シーズン・スタンダードレギュレーションは usecase が From / To に解決して渡すので、ここでは見ない。
+ */
+func recordListPeriodConditions(filter *entity.RecordListFilter) ([]sqlCondition, error) {
+	var conds []sqlCondition
+
+	// 日付は文字列を DATE に直して比べる。time.Time で渡すと、接続のタイムゾーンしだいで
+	// 暦日が1日ずれる(event_date は時刻を持たない DATE。mcp_record.go と同じ)。
+	if filter.From != "" {
+		conds = append(conds, sqlCondition{"records.event_date >= CAST(? AS DATE)", []any{filter.From}})
+	}
+
+	if filter.To != "" {
+		conds = append(conds, sqlCondition{"records.event_date <= CAST(? AS DATE)", []any{filter.To}})
+	}
+
+	if filter.EnvironmentId != "" {
+		// 環境の範囲は usecase が環境の表と例外の表から解決して渡す。解決されていないまま
+		// 環境の条件を落とすと、絞り込んだつもりで全期間を返すことになるのでエラーにする
+		if filter.EnvironmentPeriod == nil {
+			return nil, errors.New("environment period is not resolved")
+		}
+		cond, args := recordListEnvironmentCondition(filter.EnvironmentPeriod)
+		conds = append(conds, sqlCondition{cond, args})
+	}
+
+	return conds, nil
+}
+
 // recordListOrder は記録の一覧の並び。buildCursorCondition と対になっている。
 const recordListOrder = "event_date DESC NULLS LAST, created_at DESC"
 
@@ -243,30 +282,16 @@ func (i *Record) FindByUserIdWithFilter(
 		tx = tx.Where("records.ignore_stats_flg = ?", true)
 	}
 
-	// 日付は文字列を DATE に直して比べる。time.Time で渡すと、接続のタイムゾーンしだいで
-	// 暦日が1日ずれる(event_date は時刻を持たない DATE。mcp_record.go と同じ)。
-	if filter.From != "" {
-		tx = tx.Where("records.event_date >= CAST(? AS DATE)", filter.From)
+	periodConds, err := recordListPeriodConditions(filter)
+	if err != nil {
+		logError(ctx, err)
+		return nil, err
 	}
-
-	if filter.To != "" {
-		tx = tx.Where("records.event_date <= CAST(? AS DATE)", filter.To)
-	}
-
-	if filter.EnvironmentId != "" {
-		// 環境の範囲は usecase が環境の表と例外の表から解決して渡す。解決されていないまま
-		// 環境の条件を落とすと、絞り込んだつもりで全期間を返すことになるのでエラーにする
-		if filter.EnvironmentPeriod == nil {
-			err := errors.New("environment period is not resolved")
-			logError(ctx, err)
-			return nil, err
-		}
-		cond, args := recordListEnvironmentCondition(filter.EnvironmentPeriod)
-		tx = tx.Where(cond, args...)
+	for _, cond := range periodConds {
+		tx = tx.Where(cond.sql, cond.args...)
 	}
 
 	if len(filter.TagIds) > 0 {
-		var err error
 		if tx, err = i.applyRecordListTagCondition(ctx, db, tx, filter.TagIds); err != nil {
 			return nil, err
 		}

@@ -18,8 +18,8 @@ type RecordInterface interface {
 	// cursorCreatedAt がゼロでなければカーソル(直前のページの最後の記録)の続きを返し、
 	// offset は使わない。ゼロなら先頭から offset 件を飛ばして返す。
 	//
-	// filter.DeckId で絞るときも uid の記録に限る。デッキIDは公開デッキ一覧やみんなの公開デッキから
-	// 誰でも取得できるため、deck_id だけで絞ると他人の非公開記録(メモ等)まで読めてしまう。
+	// filter.DeckId で絞るときも uid の記録に限る。デッキIDは公開記録などから
+	// 他人にも知られうるため、deck_id だけで絞ると他人の非公開記録(メモ等)まで読めてしまう。
 	FindByUserIdWithFilter(
 		ctx context.Context,
 		uid string,

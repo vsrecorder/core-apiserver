@@ -363,7 +363,7 @@ func (i *Record) FindByTonamelEventId(
 }
 
 // デッキ・デッキコードで絞る一覧には必ず user_id を含める。deck_id / deck_code_id は
-// 公開デッキ一覧やみんなの公開デッキから誰でも知り得る値なので、それだけで絞ると
+// 公開記録などから他人にも知られうる値なので、それだけで絞ると
 // 他人の非公開記録まで返してしまう(認可は上位層ではなくクエリで完結させる)。
 func (i *Record) FindByDeckCodeId(
 	ctx context.Context,

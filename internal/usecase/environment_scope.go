@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
+	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 	"github.com/vsrecorder/core-apiserver/internal/domain/repository"
 )
 
@@ -60,7 +61,6 @@ func buildStatPeriod(
 	// 現在の環境(今日が属する、開始日が最新の環境)は終了日で区切らない。環境テーブルは
 	// 次の環境が登録されるまで更新されないことがあり、終了日を過ぎてからの記録は、環境の
 	// 判定(FindByDate は開始日だけを見る)ではこの環境になるのに、統計からは外れていた。
-	// みんなの公開デッキの一覧(DeckCodePost.resolveEnvironment)と同じ扱いにそろえる。
 	// 問い合わせが増えるのは、今日が終了日を過ぎているときだけ。
 	if !timeNow().Before(envTo) {
 		current, err := environmentRepo.FindByDate(ctx, timeNow())
@@ -107,4 +107,16 @@ func buildStatPeriod(
 	period.ExcludeOfficialEventIds = exclude
 
 	return period, nil
+}
+
+// environmentPeriod は環境の期間を [from_date 0時, to_date の翌日 0時) の半開区間で返す。
+// DATE 型の値はドライバが UTC の 0 時として返すため、年月日だけを取り出して
+// ローカル(JST)の 0 時に組み直す(既存の PeriodDateRange と同じ扱い)。
+func environmentPeriod(env *entity.Environment) (time.Time, time.Time) {
+	fy, fm, fd := env.FromDate.Date()
+	ty, tm, td := env.ToDate.Date()
+	from := time.Date(fy, fm, fd, 0, 0, 0, 0, time.Local)
+	to := time.Date(ty, tm, td, 0, 0, 0, 0, time.Local).AddDate(0, 0, 1)
+
+	return from, to
 }

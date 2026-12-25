@@ -17,7 +17,7 @@ import (
  * 対戦が混ざる、参照が残ることで相手がデッキを削除できなくなる、といった実害がある。
  *
  * 他人のものは「存在しない」(apperror.ErrRecordNotFound)として扱い、IDの存在を
- * 教えない(DeckCodePost.Publish と同じ方針)。未指定(空文字)は参照なしなので通す。
+ * 教えない。未指定(空文字)は参照なしなので通す。
  */
 
 func verifyDeckOwnership(

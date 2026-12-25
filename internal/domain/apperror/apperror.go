@@ -103,18 +103,6 @@ var (
 	// 存在しない場合に返す(入力の誤り。HTTP では 400)。
 	ErrStandardRegulationNotFound = errors.New("standard regulation not found")
 
-	// ErrDeckArchived はアーカイブ済みのデッキに対して、公開など
-	// 利用中のデッキにしかできない操作をしようとした場合に返す。HTTP では 409 に対応する。
-	ErrDeckArchived = errors.New("deck is archived")
-
-	// ErrRepublishTooSoon は同じデッキコードを短い間隔で公開し直そうとした場合に返す
-	// (みんなの公開デッキへの掲載)。HTTP では 429 に対応する。
-	ErrRepublishTooSoon = errors.New("republish too soon")
-
-	// ErrDeckCodePostHidden は運営が非表示にした投稿のデッキコードを公開し直そうとした場合に返す
-	// (取り下げて別の投稿として作り直しても表示に戻せないようにする)。HTTP では 403 に対応する。
-	ErrDeckCodePostHidden = errors.New("deck code post is hidden")
-
 	// ErrTooManyResults は条件に合う件数が、1度に返せる上限を超えた場合に返す。
 	// 一部だけを返すと呼び出し側が欠けに気づけないため、絞り込みを促すエラーにする。
 	// HTTP では 400 Bad Request に対応する。

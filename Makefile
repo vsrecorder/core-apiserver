@@ -65,7 +65,7 @@ integration-test:
 	docker exec -i vsrecorder-test-db psql -q -v ON_ERROR_STOP=1 -U vsrecorder -d vsrecorder_test < db/schema.sql \
 		|| { docker rm -f -v vsrecorder-test-db >/dev/null; exit 1; }
 	TZ=Asia/Tokyo VSRECORDER_TEST_DATABASE_URL="host=localhost port=15432 user=vsrecorder password=vsrecorder dbname=vsrecorder_test sslmode=disable TimeZone=Asia/Tokyo" \
-		go test -p 1 -count=1 -v -run TestIntegration ./internal/infrastructure/ ./cmd/backfill-acespec-tags/ ./cmd/backfill-user-environment-badges/ ./cmd/check-deleted-users-data/ ./cmd/purge-deleted-user-data/ ./cmd/hide-deck-code-post/ ./cmd/backfill-deck-code-post-acespec/ ./cmd/export-kizuna/ ./cmd/close-deck-code-posts/ ./cmd/notify-announcement/ ; \
+		go test -p 1 -count=1 -v -run TestIntegration ./internal/infrastructure/ ./cmd/backfill-acespec-tags/ ./cmd/backfill-user-environment-badges/ ./cmd/check-deleted-users-data/ ./cmd/purge-deleted-user-data/ ./cmd/export-kizuna/ ./cmd/notify-announcement/ ; \
 		status=$$?; docker rm -f -v vsrecorder-test-db >/dev/null; exit $$status
 
 .PHONY: run
@@ -142,7 +142,7 @@ mockgen:
 	mockgen -source=./internal/domain/repository/shop.go -destination=./internal/mock/mock_repository/shop.go
 	mockgen -source=./internal/domain/repository/site_stat.go -destination=./internal/mock/mock_repository/site_stat.go
 	mockgen -source=./internal/domain/repository/user_gym.go -destination=./internal/mock/mock_repository/user_gym.go
-	mockgen -source=./internal/domain/repository/deck_code_post.go -destination=./internal/mock/mock_repository/deck_code_post.go
+	mockgen -source=./internal/domain/repository/deck_card.go -destination=./internal/mock/mock_repository/deck_card.go
 
 	mockgen -source=./internal/usecase/record.go -destination=./internal/mock/mock_usecase/record.go
 	mockgen -source=./internal/usecase/user.go -destination=./internal/mock/mock_usecase/user.go
@@ -175,7 +175,6 @@ mockgen:
 	mockgen -source=./internal/usecase/environment_badge_evaluation.go -destination=./internal/mock/mock_usecase/environment_badge_evaluation.go
 	mockgen -source=./internal/usecase/championsleague_result.go -destination=./internal/mock/mock_usecase/championsleague_result.go
 	mockgen -source=./internal/usecase/championsleague_schedule.go -destination=./internal/mock/mock_usecase/championsleague_schedule.go
-	mockgen -source=./internal/usecase/deck_code_post.go -destination=./internal/mock/mock_usecase/deck_code_post.go
 	mockgen -source=./internal/usecase/cityleague_result.go -destination=./internal/mock/mock_usecase/cityleague_result.go
 	mockgen -source=./internal/usecase/calendar.go -destination=./internal/mock/mock_usecase/calendar.go
 	mockgen -source=./internal/usecase/championship_series.go -destination=./internal/mock/mock_usecase/championship_series.go

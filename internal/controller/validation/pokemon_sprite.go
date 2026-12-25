@@ -1,6 +1,8 @@
 package validation
 
 import (
+	"regexp"
+
 	"github.com/vsrecorder/core-apiserver/internal/controller/dto"
 )
 
@@ -8,6 +10,9 @@ import (
 // 表示枠は position 1 / 2 の2つ(deck_pokemon_sprites / deck_code_pokemon_sprites /
 // match_pokemon_sprites の主キーは position)。
 const MaxPokemonSpritesPerEntity = 2
+
+// pokemonSpriteIdPattern は pokemon_sprites.id("0887" / "0006_mega_x" など。128文字以内)の形。
+var pokemonSpriteIdPattern = regexp.MustCompile(`^[0-9A-Za-z_.-]{1,128}$`)
 
 /*
  * validatePokemonSprites はデッキ・対戦結果のスプライト指定を検証する。

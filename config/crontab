@@ -98,11 +98,6 @@ TZ=Asia/Tokyo
 #   購読者にはアプリ内通知に加えて push を送る(B1_EXECUTION_STEPS.md Step 2-2)。
 #   鍵を配布したら3本とも再ビルドしてから次の実行を待つこと。
 
-# ※ みんなの公開デッキは 2026-12-25 に提供を終了した。毎日 21:00 のいいねのまとめ通知
-#   (notify-deck-code-post-likes)と 10分ごとの公式アカウントの自動いいね(auto-like-deck-code-posts)は
-#   ここから外してある。本番の crontab にこの 2 行が残っていたら消すこと(残っていても、公開中の
-#   投稿が無いので何もせずに終わる)。経緯は adr/deck-code-posts.md の「提供の終了」。
-
 # ── FirebaseとDBのユーザー突合(cmd/check-firebase-users)──
 # 30分ごと。Firebase Authentication のユーザーと、DBの有効なユーザー(deleted_at IS NULL)を
 # 突合し、差異があれば Slack へ通知する。読み取り専用で、FirebaseにもDBにも書き込まない。

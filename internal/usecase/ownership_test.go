@@ -177,7 +177,7 @@ func TestDeckCodeUsecase_Create_RejectsOthersDeck(t *testing.T) {
 		mockDeckRepository.EXPECT().FindById(context.Background(), deckId).Return(deck, deckErr)
 		// 所有者検証で落ちるため、アップロード(deckAsset)・保存(repository)・タグ(tag)は呼ばれない
 
-		return NewDeckCode(mockRepository, mockDeckRepository, mockDeckAsset, mockTagRepository, spyDeckCodeBadgeEvaluation{called: new(bool)}, stubTransactionManager{}, nil)
+		return NewDeckCode(mockRepository, mockDeckRepository, mockDeckAsset, mockTagRepository, spyDeckCodeBadgeEvaluation{called: new(bool)}, stubTransactionManager{})
 	}
 
 	t.Run("異常系_他人のデッキへの作成はErrRecordNotFoundでアップロードも保存もしない", func(t *testing.T) {

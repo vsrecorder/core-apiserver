@@ -154,6 +154,9 @@ func MatchGetSummariesMiddleware() gin.HandlerFunc {
 	}
 }
 
+// ulidLength は ULID の文字数(クエリで受け取る ID の検証に使う)。
+const ulidLength = 26
+
 const (
 	// matchNextTriesDefaultLimit / matchNextTriesMaxLimit は GET /matches/next_tries の件数の既定と上限。
 	matchNextTriesDefaultLimit = 3

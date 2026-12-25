@@ -98,7 +98,6 @@ func (i *User) Delete(
 
 // normalizeUserImageURL はプロバイダから受け取ったアイコンURLを、大きいサイズを指す形に直す。
 // X(Twitter)の "_normal"(48px)と Google の "=s96-c"(96px)の指定を外す。
-// ユーザの読み取りと、投稿者・いいねした人のアイコン(みんなの公開デッキ)で共通に使う。
 func normalizeUserImageURL(imageURL string) string {
 	return strings.Replace(strings.Replace(imageURL, "_normal", "", -1), "=s96-c", "", -1)
 }

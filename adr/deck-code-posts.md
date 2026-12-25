@@ -3,6 +3,43 @@
 公開したデッキコードを、ログイン不要のタイムラインと個別ページで共有する機能。
 2026-09-04 の企画で決めた事項と、実装上の判断をまとめる。
 
+**この機能は 2026-12-25 に提供を終了した。** 下の「方針」以降は提供していたあいだの仕様で、
+残っているコードとテーブルを読むための記録として置いてある。
+
+## 提供の終了(2026-12-25)
+
+運営者の判断で提供を終了した。直前 4 週間(11/27〜12/24)の利用は、人の訪問が約 80 回(1 日 3 回弱)、
+公開中の投稿が 67 件(28 人)、取り込みが累計 1 件だった。
+
+終了のときにやったこと:
+
+- **API を外した。** `/deck_code_posts`・`/users/:id/deck_code_posts`・`/decks/:id/deck_code_posts` を
+  `cmd/core-apiserver/main.go` で登録しない(どれも 404 になる)。webapp も入口・ページ・BFF を外し、
+  `/shared_decks` 配下は終了の案内だけを返す。
+- **公開中の投稿をすべて取り下げた。** `cmd/close-deck-code-posts`。投稿者が自分で取り下げたときと
+  同じ形(いいねを消して `unpublished_at` を入れる)にそろえた。運営が非表示にした投稿も取り下げた。
+  デッキ・デッキコード・対戦記録は投稿の参照先で、何も変えていない。
+- **利用者へアプリ内通知で知らせた。** `cmd/notify-announcement`(カテゴリ `announcement`)。
+- **cron から 2 本を外した。** いいねのまとめ通知(`notify-deck-code-post-likes`)と公式アカウントの
+  自動いいね(`auto-like-deck-code-posts`)。公開中の投稿が無いので、残っていても何もせずに終わる。
+
+残してあるもの(後片付けでまとめて消す):
+
+- **テーブル 3 つとその行。** `deck_code_posts`・`deck_code_post_likes`・`deck_code_post_imports`。
+  取り下げた投稿の行は残っている。
+- **退会時の削除。** `usecase.User` の `DeckCodePost.DeleteByUserId` と、`cmd/check-deleted-users-data` /
+  `cmd/purge-deleted-user-data` の specs。行が残っているあいだは、退会した人の投稿を消すために要る。
+  テーブルを消すまで外さないこと。
+- **デッキの操作に連動した取り下げ。** `usecase.Deck.Archive/Delete`・`usecase.DeckCode.Delete` の
+  `UnpublishByDeckId/ByDeckCodeId`。対象が無いので何も起きない。
+- **API の実装とバッチ。** `internal/controller/deck_code_post.go` 以下の各層と、`cmd` の 5 本
+  (`close-deck-code-posts`・`notify-deck-code-post-likes`・`auto-like-deck-code-posts`・
+  `hide-deck-code-post`・`backfill-deck-code-post-acespec`)。登録していない・cron に無いだけで、
+  コードは動く形のまま。バッチを消すのは、本番の crontab から 2 行を消したあとにする
+  (先に消すと、cron が無いバイナリを 10 分ごとに叩く)。
+- **届いている通知。** カテゴリ `like` の通知は利用者の通知一覧に残り、リンク先は
+  `/shared_decks/{id}?d=…`。webapp はその URL でも終了の案内を出す。
+
 ## 方針
 
 - **他人の通信を媒介しない設計にする。** コメント・返信・DM・メンション・自由記述(ひとこと)は

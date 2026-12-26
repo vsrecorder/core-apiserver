@@ -137,6 +137,7 @@ adr/                   # アーキテクチャ・デシジョン・レコード
 | [`check-firebase-users`](cmd/check-firebase-users/) | Firebase Authentication 上のユーザーと、DB (`users`) の有効なユーザー (`deleted_at IS NULL`) を突合し、差異（Firebaseのみ存在＝退会済み／登録未完了、DBのみ存在）を検出します。読み取り専用で一切書き込みません。`-notify-slack` を指定すると差異があったときだけ `SLACK_WEBHOOK_URL` へ通知します（30分ごとに定期実行。[config/crontab](config/crontab) 参照）。 |
 | [`check-deleted-users-data`](cmd/check-deleted-users-data/) | 退会したユーザー (`deleted_at IS NOT NULL`) が作成したデータが残っていないかを検算し、削除漏れ (NG) / 未対応 (WARN) / 参照 (INFO) に分類して表示します。既定は確認のみで、`-delete` を指定したときに限り退会処理と揃えた方法で削除します。 |
 | [`check-push-health`](cmd/check-push-health/) | Web Push が届いているかを、`push_deliveries` からプッシュサービス（Apple / FCM など）別に点検します。設定の誤りは「Android には届くのに iOS だけ届かない」という形で静かに起きるため、毎日見ています。`-days` で点検する日数を、`-notify-slack` で異常時の Slack 通知を指定します（毎日 22:00 に定期実行）。 |
+| [`check-schema`](cmd/check-schema/) | DB の構造（テーブル・列・制約・索引など）が `db/schema.sql` と同じかを確かめます。スキーマの変更は手で各 DB へ流すため、流し忘れを見つけるのに使います。使い捨ての PostgreSQL コンテナに `db/schema.sql` を流して比べ（Docker が必要、`make check-schema`）、不足・相違があれば終了コード1を返します。DB にだけあるテーブルや名前だけの違いは、`-strict` を付けたときだけ失敗にします。本番は `-dump` で構造の一覧だけを書き出し、作業機で `-catalog` に渡して比べます。 |
 | [`list-deleted-users`](cmd/list-deleted-users/) | 退会したユーザー (`deleted_at IS NOT NULL`) の情報を、登録日・退会日・利用日数とあわせて退会日の新しい順に一覧表示します。`-user-id` / `-since` / `-until` / `-limit` フラグで絞り込めます。`purge-deleted-user-data` でデータを物理削除済みのユーザー (`purged_at IS NOT NULL`) は既定で一覧から除外し、`-include-purged` で表示できます。読み取り専用で一切書き込みません。 |
 
 ### Web Push の鍵・配信の確認ツール

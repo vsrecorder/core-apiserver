@@ -19,6 +19,7 @@ make run               # go run cmd/core-apiserver/main.go
 make build             # cmd配下の全コマンドを bin/ へビルド（cronが叩くバイナリもこれで揃う）
 make mockgen           # domain/repository・usecase のインタフェースからモックを再生成
 make integration-test  # 使い捨てPostgresを起動しdb/schema.sqlを適用してTestIntegration*を実行
+make check-schema      # .env の指すDBの構造が db/schema.sql と同じかを確かめる（読み取りのみ・Dockerが必要）
 ```
 
 単体で実行する場合:
@@ -411,6 +412,10 @@ cd ~/vsrecorder/core-apiserver && git pull --ff-only && make deploy
   別名を付けておく（`docker tag vsrecorder/core-apiserver:latest vsrecorder/core-apiserver:rollback-<コミット>`）。
   切り戻すときは、その別名を `latest` に付け直して `make swap` を実行する（pull はしない）。`bin/` のバッチと `db/` は戻らないので、必要なら別に戻す。
 - `db/schema.sql` は稼働中のDBには流さない。スキーマの変更は、デプロイの**前に**手で本番へ流す。
+- 手で流す方式なので、流し忘れは、その表や制約に触る操作をするまで気づけない（2026-12-26 に、開発DBに
+  `user_acquisitions` が無くて退会が 500 になった）。開発DBは `make check-schema` で `db/schema.sql` と
+  比べられる。本番は、本番機で `bin/check-schema -dump > catalog.json`（構造の一覧だけを書き出す。
+  読み取りのみ）を実行し、作業機で `go run ./cmd/check-schema -catalog catalog.json` と比べる。
 
 ## 設計判断の記録
 

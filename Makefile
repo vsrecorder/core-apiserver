@@ -65,8 +65,18 @@ integration-test:
 	docker exec -i vsrecorder-test-db psql -q -v ON_ERROR_STOP=1 -U vsrecorder -d vsrecorder_test < db/schema.sql \
 		|| { docker rm -f -v vsrecorder-test-db >/dev/null; exit 1; }
 	TZ=Asia/Tokyo VSRECORDER_TEST_DATABASE_URL="host=localhost port=15432 user=vsrecorder password=vsrecorder dbname=vsrecorder_test sslmode=disable TimeZone=Asia/Tokyo" \
-		go test -p 1 -count=1 -v -run TestIntegration ./internal/infrastructure/ ./cmd/backfill-acespec-tags/ ./cmd/backfill-user-environment-badges/ ./cmd/check-deleted-users-data/ ./cmd/purge-deleted-user-data/ ./cmd/export-kizuna/ ./cmd/notify-announcement/ ; \
+		go test -p 1 -count=1 -v -run TestIntegration ./internal/infrastructure/ ./cmd/backfill-acespec-tags/ ./cmd/backfill-user-environment-badges/ ./cmd/check-deleted-users-data/ ./cmd/purge-deleted-user-data/ ./cmd/export-kizuna/ ./cmd/notify-announcement/ ./cmd/check-schema/ ; \
 		status=$$?; docker rm -f -v vsrecorder-test-db >/dev/null; exit $$status
+
+# check-schema は、.env の指す DB の構造が db/schema.sql と同じかを確かめる(DB へは書き込まない)。
+# スキーマの変更は手で各 DB へ流すので、流し忘れがあっても、その表に触る操作をするまで気づけない
+# (2026-12-26 に、開発 DB に user_acquisitions が無くて退会が 500 になった)。schema.sql を変えた
+# ブランチへ切り替えたときや、DB へ DDL を流したあとに実行する。Docker が要る。
+# 不足・相違があれば終了コード 1。DB にだけあるテーブルなどは知らせるだけ(失敗にするなら ARGS=-strict)。
+# 本番の比べ方などは cmd/check-schema/main.go の冒頭を参照。
+.PHONY: check-schema
+check-schema:
+	go run ./cmd/check-schema $(ARGS)
 
 .PHONY: run
 run:

@@ -14,13 +14,14 @@ import (
 
 // 記録の一覧の絞り込み(FindByUserIdWithFilter)を、実DBで確かめる。
 //
-// sqlmock では分からないこと: キーワードがイベント名・会場・対戦・ゲームのメモまで届くか。
+// sqlmock では分からないこと: キーワードがイベント名・会場・対戦・ゲームのメモ・相手のデッキのポケモン名まで届くか。
+// 語から作った正規表現が PostgreSQL でそのとおりに効くか(表記のゆれの吸収、記号の扱い)。
 // translate() でひらがなとカタカナの違いが本当に消えるか。ILIKE のエスケープが PostgreSQL で効くか。
 // 期間の両端が暦日のまま含まれるか。削除済みの対戦や他人の記録が混ざらないか。
 // 絞り込んだままカーソルで続きを辿れるか。
 func TestIntegrationRecordListFilter(t *testing.T) {
 	db := setupIntegrationDB(
-		t, "games", "record_tags", "matches", "records", "tags",
+		t, "games", "record_tags", "match_pokemon_sprites", "matches", "records", "tags",
 		"decks", "unofficial_events", "tonamel_events", "official_events",
 	)
 
@@ -92,6 +93,13 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 		('mat-f-oth', now(), now(), NULL,  'rec-f-oth', ?, false, false, false, true,  'サーナイトex', 'ワンキル')`,
 		uid, uid, uid, other)
 	exec(`UPDATE matches SET ignore_stats_flg = true WHERE id = 'mat-f1'`)
+	// 相手のデッキのアイコン。mat-f1(表記は「サーナイトex」)にガブリアス、削除済みの対戦にミュウツー、
+	// 他人の記録の対戦にカイリュー
+	exec(`INSERT INTO pokemon_sprites (id, name) VALUES
+		('rlf-it-0445', 'ガブリアス'), ('rlf-it-0150', 'ミュウツー'), ('rlf-it-0149', 'カイリュー'), ('rlf-it-0143', 'カビゴン')
+		ON CONFLICT (id) DO NOTHING`)
+	exec(`INSERT INTO match_pokemon_sprites (match_id, position, pokemon_sprite_id) VALUES
+		('mat-f1', 1, 'rlf-it-0445'), ('mat-f4del', 1, 'rlf-it-0150'), ('mat-f-oth', 1, 'rlf-it-0149')`)
 	exec(`INSERT INTO games (id, created_at, updated_at, match_id, user_id, memo) VALUES
 		('gm-f3', now(), now(), 'mat-f3', ?, 'リザードン対策を入れる')`, uid)
 
@@ -207,6 +215,45 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 		}
 	})
 
+	t.Run("正常系_キーワードは相手のデッキのアイコンのポケモン名にも当たる", func(t *testing.T) {
+		for keyword, want := range map[string][]string{
+			"ガブリアス":   {"rec-f1"}, // 表記は「サーナイトex」だけ
+			"がぶりあす":   {"rec-f1"},
+			"ミュウツー":   {}, // 削除済みの対戦のアイコン
+			"カイリュー":   {}, // 他人の記録の対戦のアイコン
+			"カビゴン":    {}, // どの対戦にも付いていないポケモン
+			"exガブリアス": {}, // 表記とポケモン名をまたいでは当たらない
+			"ガブリアスCL": {}, // ポケモン名とメモをまたいでも当たらない
+		} {
+			require.Equal(t, want, ids(&entity.RecordListFilter{Keywords: []string{keyword}}), keyword)
+		}
+		// 語ごとに別の項目(ポケモン名と表記、ポケモン名と大会名)に当たってもよい
+		require.Equal(t, []string{"rec-f1"}, ids(&entity.RecordListFilter{Keywords: []string{"ガブリアス", "サーナイト"}}))
+		require.Equal(t, []string{"rec-f1"}, ids(&entity.RecordListFilter{Keywords: []string{"ガブリアス", "ジムバトル"}}))
+		require.Equal(t, []string{}, ids(&entity.RecordListFilter{Keywords: []string{"ガブリアス", "ドラパルト"}}))
+	})
+
+	t.Run("正常系_キーワードは全角と半角_半角カタカナの違いを区別しない", func(t *testing.T) {
+		for keyword, want := range map[string][]string{
+			"サーナイトｅｘ":  {"rec-f1"}, // 全角の英字で、半角の表記に当たる
+			"サーナイトＥＸ":  {"rec-f1"},
+			"ｻｰﾅｲﾄex":  {"rec-f1"}, // 半角カタカナで、全角の表記に当たる
+			"ｶﾞﾌﾞﾘｱｽ":  {"rec-f1"}, // 濁点つきの半角カタカナ(ポケモン名)
+			"ﾄﾞﾗﾊﾟﾙﾄ":  {"rec-f3"}, // 半濁点つき
+			"ﾜﾝｷﾙ":     {"rec-f3"}, // 対戦のメモ
+			"ホール４":     {"rec-f2"}, // 全角の数字で、半角の数字(会場「…展示ホール4・5・6」)に当たる
+			"4･5･6":    {"rec-f2"}, // 半角の中黒で、全角の中黒に当たる
+			"２０２７":     {"rec-f2"}, // 大会名「チャンピオンズリーグ2027 千葉」
+			"ｾﾞｯﾀｲﾆﾅｲ": {},
+			"９９９":      {},
+			"．":        {}, // 全角の記号も、正規表現としては効かない
+			"％":        {},
+			"＊":        {},
+		} {
+			require.Equal(t, want, ids(&entity.RecordListFilter{Keywords: []string{keyword}}), keyword)
+		}
+	})
+
 	t.Run("正常系_CLとチャンピオンズリーグは同じものとして当たる", func(t *testing.T) {
 		// rec-f2 は大会名「チャンピオンズリーグ2027 千葉」、rec-f1 は対戦のメモに「CL」
 		for _, keyword := range []string{"CL", "cl", "ＣＬ", "チャンピオンズリーグ", "ちゃんぴおんずりーぐ"} {
@@ -303,7 +350,10 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 		exec(`INSERT INTO matches (id, created_at, updated_at, record_id, user_id, bo3_flg, qualifying_round_flg, final_tournament_flg,
 		                           victory_flg, opponents_deck_info, memo) VALUES
 			('mat-f2-oth', now(), now(), 'rec-f2', ?, false, false, false, true, 'ヨソデッキ', 'ヨソモノ'),
-			('mat-f6',     now(), now(), 'rec-f6', ?, false, false, false, true, '', 'ひらがなのめも')`, other, uid)
+			('mat-f6',     now(), now(), 'rec-f6', ?, false, false, false, true, '', 'ひらがなのめも'),
+			('mat-f7',     now(), now(), 'rec-f7', ?, false, false, false, true, 'ﾊﾟｵｼﾞｱﾝｅｘ', '勝率５０％（仮）')`, other, uid, uid)
+		// 自分の記録に付いた他人の対戦のアイコン
+		exec(`INSERT INTO match_pokemon_sprites (match_id, position, pokemon_sprite_id) VALUES ('mat-f2-oth', 1, 'rlf-it-0143')`)
 		exec(`INSERT INTO games (id, created_at, updated_at, deleted_at, match_id, user_id, memo) VALUES
 			('gm-f1-oth', now(), now(), NULL,  'mat-f1', ?, 'ヨソゲーム'),
 			('gm-f1-del', now(), now(), now(), 'mat-f1', ?, 'ケシタゲーム')`, other, uid)
@@ -315,9 +365,16 @@ func TestIntegrationRecordListFilter(t *testing.T) {
 			"ケシタゲーム": {},         // 削除済みのゲームのメモ
 			"ヨソの大会":  {},         // 他人の自由形式イベント
 			"ケシタ大会":  {},         // 削除済みの自由形式イベント
+			"カビゴン":   {},         // 他人の対戦のアイコン
 			"メモ":     {"rec-f6"}, // 列がひらがなでも、カタカナの語で当たる
-			"_":      {},         // 1文字のワイルドカードとしては効かない
-			`\`:      {},         // エスケープ文字そのものも文字どおりに扱う
+			// 列が半角カタカナ・全角の英数字や記号でも、ふつうの書き方の語で当たる
+			"パオジアンex": {"rec-f7"},
+			"ぱおじあんEX": {"rec-f7"},
+			"ﾊﾟｵｼﾞｱﾝ": {"rec-f7"},
+			"50%":     {"rec-f7"},
+			"(仮)":     {"rec-f7"},
+			"_":       {}, // 1文字のワイルドカードとしては効かない
+			`\`:       {}, // エスケープ文字そのものも文字どおりに扱う
 		} {
 			require.Equal(t, want, ids(&entity.RecordListFilter{Keywords: []string{keyword}}), keyword)
 		}

@@ -53,8 +53,9 @@ type RecordListFilter struct {
 	Season               string
 	StandardRegulationId string
 	// Keywords はキーワード。すべての語を含む記録に当たる(AND)。
-	// 探す先はイベント名・店舗名・会場・記録のメモ・その記録の対戦のメモ・ゲームのメモ・相手デッキ。
-	// 大文字小文字と、ひらがな・カタカナの違いは区別しない。
+	// 探す先はイベント名・店舗名・会場・記録のメモ・その記録の対戦のメモ・ゲームのメモ・相手デッキ
+	// (表記と、アイコンのポケモン名)。
+	// 英字の大文字小文字、ひらがな・カタカナ、全角・半角(半角カタカナを含む)の違いは区別しない。
 	Keywords []string
 	// TagIds は記録に付いているタグ(最大 RecordListTagMaxCount 個)。
 	// 大会順位のプリセット(TagPresetCategoryPlacement)どうしは「いずれか」、それ以外のタグは

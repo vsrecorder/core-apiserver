@@ -535,15 +535,15 @@ func test_DeckInfrastructure_FindByUserIdWithFilter(t *testing.T) {
 	// 1件も返さない結果にして、後続のスプライト・タグの取得を走らせない
 	empty := func() *sqlmock.Rows { return sqlmock.NewRows(deckJoinDeckCodeColumns) }
 
-	t.Run("正常系_キーワードは語ごとの部分一致をまとめて照合する", func(t *testing.T) {
+	t.Run("正常系_キーワードは語ごとの正規表現をまとめて照合する", func(t *testing.T) {
 		r, mock, err := setup4DeckInfrastructure()
 		require.NoError(t, err)
 
 		mock.ExpectQuery(deckJoinDeckCodeQuery(
-			baseWhere+` AND `+deckKeywordHaystackSQL+` ILIKE ALL (CAST(ARRAY[$3, $4] AS text[]))`+tail+`5`,
+			baseWhere+` AND `+deckKeywordHaystackSQL+` ~* ALL (CAST(ARRAY[$3, $4] AS text[]))`+tail+`5`,
 		)).WithArgs(
-			// ひらがなはカタカナに寄せ、LIKE の特殊文字はエスケープする
-			uid, uid, "%サーナイト%", `%100\%%`, limit,
+			// 語は、表記のゆれを吸収する正規表現に直して渡す(記号はそのままの文字として扱う)
+			uid, uid, keywordPattern("さーないと"), `(?:1|１)(?:0|０)(?:0|０)(?:\%|％)`, limit,
 		).WillReturnRows(empty())
 
 		decks, err := r.FindByUserIdWithFilter(context.Background(), uid, false,

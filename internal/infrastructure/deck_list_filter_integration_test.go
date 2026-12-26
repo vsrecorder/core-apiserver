@@ -153,11 +153,27 @@ func TestIntegrationDeckListFilter(t *testing.T) {
 		require.Empty(t, inUse(&entity.DeckListFilter{Keywords: []string{"exサーナイト"}}))
 	})
 
-	t.Run("正常系_キーワードのLIKEの特殊文字はそのままの文字として探す", func(t *testing.T) {
+	t.Run("正常系_キーワードは全角と半角_半角カタカナの違いを区別しない", func(t *testing.T) {
+		// 全角の英字で半角の名前に、半角カタカナで全角の名前・ポケモンの名前に当たる
+		require.Equal(t, []string{"dk-1"}, inUse(&entity.DeckListFilter{Keywords: []string{"サーナイトｅｘ"}}))
+		require.Equal(t, []string{"dk-1"}, inUse(&entity.DeckListFilter{Keywords: []string{"ｻｰﾅｲﾄＥＸ"}}))
+		require.Equal(t, []string{"dk-2"}, inUse(&entity.DeckListFilter{Keywords: []string{"ﾄﾞﾗﾊﾟﾙﾄ"}}))
+		// 全角の数字・記号で、半角の名前(「勝率100%デッキ」)に当たる
+		require.Equal(t, []string{"dk-4"}, inUse(&entity.DeckListFilter{Keywords: []string{"１００％"}}))
+		// 全角のデッキコード
+		require.Equal(t, []string{"dk-1"}, inUse(&entity.DeckListFilter{Keywords: []string{"ＸＹＣＣ８Ｙ"}}))
+		require.Empty(t, inUse(&entity.DeckListFilter{Keywords: []string{"ｾﾞｯﾀｲﾆﾅｲ"}}))
+	})
+
+	t.Run("正常系_キーワードの記号はそのままの文字として探す", func(t *testing.T) {
 		require.Equal(t, []string{"dk-4"}, inUse(&entity.DeckListFilter{Keywords: []string{"100%"}}))
 		// % が「何にでも当たる」になっていれば全件が返る
 		require.Empty(t, inUse(&entity.DeckListFilter{Keywords: []string{"%_%"}}))
 		require.Empty(t, inUse(&entity.DeckListFilter{Keywords: []string{`\`}}))
+		// 正規表現の記号も、そのままの文字として探す(「何にでも当たる」になっていれば全件が返る)
+		for _, keyword := range []string{".", ".*", "[ア-ン]", "(", ")", "|", "^", "$", "+", "?", "{1}", "＊", "．"} {
+			require.Empty(t, inUse(&entity.DeckListFilter{Keywords: []string{keyword}}), keyword)
+		}
 	})
 
 	t.Run("正常系_キーワードは削除済みのバージョンと他人のバージョンを探さない", func(t *testing.T) {

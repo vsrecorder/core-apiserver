@@ -103,9 +103,9 @@ authentication → authorization → validation → ハンドラ
   `official_type_id`・`regulation_id`・`deck_status`・`environment_id`・`season`・`standard_regulation_id`）は `entity.RecordListFilter` にまとめ、`Record.FindByUserIdWithFilter` の1か所で
   SQL にする（カーソルの有無・デッキの有無で分かれていた4本を 2026-12-12 に1本へ統合した）。
   条件を足すときもここへ足す。`user_id` の条件はどの絞り込みでも外さない。キーワードの探し先
-  （イベント名・会場・対戦とゲームのメモ・相手デッキ）は `infrastructure/record_keyword.go`。
+  （イベント名・会場・対戦とゲームのメモ・相手デッキの表記と、そのアイコンのポケモン名）は `infrastructure/record_keyword.go`。
   「CL」と「チャンピオンズリーグ」のような言い換えは同じファイルの `recordKeywordAliases` に足す
-  （語全体が一致したときだけ言い換え、そのときは ILIKE ではなく語ごとの正規表現で照合する）。
+  （語全体が一致したときだけ言い換える）。
   意味の確認は実DBの `TestIntegrationRecordListFilter` で行う。
   使用デッキの候補は `GET /decks/selectable`（`Deck.FindSelectableByUserId`。本人のデッキすべてと、記録に
   残っている削除済みのデッキ。記録の無いデッキも返る。デッキの使用状況は対戦から数えるので候補には
@@ -120,6 +120,10 @@ authentication → authorization → validation → ハンドラ
   `season`・`standard_regulation_id` は usecase（`usecase/record_list_period.go` の `recordListPeriodRepos.resolve`）が
   統計と同じ from_date〜to_date に解決し、`From`/`To` を狭める（ほかの期間と同時なら交差）。リポジトリは
   この2つを見ない。知らない値は 400。
+- 一覧のキーワード（記録・デッキ）の表記のゆれ（ひらがな・カタカナ、全角・半角、半角カタカナ、英字の大文字・小文字）は、
+  **語の側**を1文字ごとの正規表現に直して吸収する（`infrastructure/keyword_pattern.go`）。探す先を `translate()` などで
+  変換しない（素の照合の約15倍重い。2026-12-26 に、探す先の変換をやめて正規表現へ移した）。探す先に項目を足すときは、
+  記録・デッキ1件につき1本の文字列にまとめる形を保ち、足したあとの速さを測る（測り方と数字は同じファイルのコメント）。
 - デッキの一覧の絞り込み（`keyword`・`tag_id`・`usage_status`・`from_date`・`to_date`・`environment_id`・
   `season`・`standard_regulation_id`）は `entity.DeckListFilter` にまとめ、`Deck.FindByUserIdWithFilter` の
   1か所で SQL にする（利用中かどうか・カーソルの有無で分かれていた4本を 2026-12-25 に1本へ統合した。
@@ -135,7 +139,7 @@ authentication → authorization → validation → ハンドラ
     （ACE SPEC はデッキに1枚なので、「すべて」だと必ず0件になる）。バージョン（`deck_code_tags`）は見ない
     （デッキと最新バージョンのタグは同期している）。
   - キーワードの探し先（デッキ名・スプライトのポケモン名・本人の未削除のバージョンのメモとデッキコード）は
-    `infrastructure/deck_keyword.go`。ひらがな・カタカナ、大文字・小文字は区別しない。記録のような言い換えは無い。
+    `infrastructure/deck_keyword.go`。表記のゆれの扱いは記録の一覧と同じ（`keyword_pattern.go`）。記録のような言い換えは無い。
   - 画面の選択肢に出すタグは `GET /decks/tags`（`Tag.FindAttachedToDecksByUserId`。本人の未削除のデッキに
     付いているタグだけ）。
   - 意味の確認は実DBの `TestIntegrationDeckListFilter` で行う。

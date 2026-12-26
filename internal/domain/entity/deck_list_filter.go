@@ -71,7 +71,7 @@ type DeckListSortCursor struct {
 type DeckListFilter struct {
 	// Keywords はキーワード。すべての語を含むデッキに当たる(AND)。
 	// 探す先はデッキ名・デッキのポケモン(スプライト)の名前・バージョンのメモ・デッキコード。
-	// 大文字小文字と、ひらがな・カタカナの違いは区別しない。語の区切りと上限は記録の一覧と同じ
+	// 英字の大文字小文字、ひらがな・カタカナ、全角・半角(半角カタカナを含む)の違いは区別しない。語の区切りと上限は記録の一覧と同じ
 	// (ParseRecordListKeywords)。
 	Keywords []string
 	// TagIds はデッキに付いているタグ(最大 DeckListTagMaxCount 個)。

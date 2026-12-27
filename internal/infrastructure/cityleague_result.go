@@ -165,7 +165,8 @@ type cityleagueResultShopRow struct {
 	Address        string
 	Url            string
 	EventShopName  string
-	// いちばん新しいイベントの住所(都道府県から始まる)。店舗マスタに無い店舗の都道府県・住所を埋めるのに使う
+	// いちばん新しいイベントの住所(都道府県から始まる)。そのまま返すほか、店舗マスタに無い店舗の
+	// 都道府県・住所を埋めるのにも使う
 	EventAddress string
 	EventCount   int
 	FirstDate    time.Time
@@ -183,6 +184,7 @@ func newCityleagueResultShopEntity(row *cityleagueResultShopRow) *entity.Citylea
 		row.Address,
 		row.Url,
 		row.EventShopName,
+		row.EventAddress,
 		row.Listed,
 		row.EventCount,
 		row.FirstDate,
@@ -193,8 +195,9 @@ func newCityleagueResultShopEntity(row *cityleagueResultShopRow) *entity.Citylea
 // shopsOfEvents は、イベント単位に畳んだ結果(official_event_id・event_date)を店舗ごとに数える問い合わせを返す。
 //
 // 店舗名・住所・URL は店舗マスタ(shops)の今の値。イベントの側の店舗名(official_events.shop_name)は
-// 開催当時の表記のままなので、いちばん新しいイベントのものを event_shop_name として別に返す
-// (同じイベントの住所 event_address は、店舗マスタに無い店舗を fillUnlistedShops で埋めるのに使う)。
+// 開催当時の表記のままなので、いちばん新しいイベントのものを event_shop_name として別に返す。
+// 同じイベントの住所 event_address も返す(店舗の外の会場で開いた・移転したときは店舗マスタの住所と
+// 食い違う。店舗マスタに無い店舗を fillUnlistedShops で埋めるのにも使う)。
 // id = 0 は「株式会社ポケモン」(大型大会の主催者)で、店舗ではないので除く(Shop.Find と同じ)。
 func (i *CityleagueResult) shopsOfEvents(events *gorm.DB) *gorm.DB {
 	return i.db.Table("(?) AS events", events).

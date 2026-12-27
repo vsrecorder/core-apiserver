@@ -65,6 +65,7 @@ func newCityleagueResultShopResponse(shop *entity.CityleagueResultShop) *dto.Cit
 		Address:        shop.Address,
 		URL:            shop.URL,
 		EventShopName:  shop.EventShopName,
+		EventAddress:   shop.EventAddress,
 		Listed:         shop.Listed,
 		EventCount:     shop.EventCount,
 		FirstDate:      localDate(shop.FirstDate),

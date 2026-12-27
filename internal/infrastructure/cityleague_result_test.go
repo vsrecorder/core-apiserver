@@ -450,6 +450,8 @@ func test_CityleagueResultInfrastructure_FindShops(t *testing.T) {
 
 	require.Equal(t, "カードショップ東京 新店", ret[0].ShopName)
 	require.Equal(t, "カードショップ東京 旧店", ret[0].EventShopName)
+	// いちばん新しいイベントの住所は、店舗マスタの住所と食い違っていてもそのまま返す
+	require.Equal(t, "東京都千代田区0-0", ret[0].EventAddress)
 	require.True(t, ret[0].Listed)
 	require.Equal(t, "千代田区1-1", ret[0].Address)
 	require.Equal(t, "https://example.com/tokyo", ret[0].URL)

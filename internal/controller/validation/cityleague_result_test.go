@@ -58,6 +58,103 @@ func TestCityleagueResultValidation(t *testing.T) {
 		})
 	})
 
+	// 優勝者(1イベント1行)は期間を必ず指定させ、幅にも上限を置く
+	t.Run("CityleagueResultGetWinnersMiddleware", func(t *testing.T) {
+		const layout = "2006-01-02"
+		fromDate := time.Date(2026, 7, 1, 0, 0, 0, 0, time.Local)
+		query := func(toDate time.Time) string {
+			return "from_date=" + fromDate.Format(layout) + "&to_date=" + toDate.Format(layout)
+		}
+
+		t.Run("正常系_期間とleague_typeをコンテキストに設定する", func(t *testing.T) {
+			ctx, w := newValidationGETContext(t, "league_type=1&from_date=2026-07-01&to_date=2026-07-31")
+
+			CityleagueResultGetWinnersMiddleware()(ctx)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.False(t, ctx.IsAborted())
+			require.Equal(t, uint(1), helper.GetLeagueType(ctx))
+			require.Equal(t, fromDate, helper.GetFromDate(ctx))
+			require.Equal(t, time.Date(2026, 7, 31, 0, 0, 0, 0, time.Local), helper.GetToDate(ctx))
+		})
+
+		t.Run("正常系_1日だけの期間を受け付ける", func(t *testing.T) {
+			ctx, w := newValidationGETContext(t, query(fromDate))
+
+			CityleagueResultGetWinnersMiddleware()(ctx)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.False(t, ctx.IsAborted())
+		})
+
+		t.Run("正常系_上限ちょうどの期間指定を受け付ける", func(t *testing.T) {
+			ctx, w := newValidationGETContext(t, query(fromDate.AddDate(0, 0, cityleagueResultWinnersRangeMaxDays)))
+
+			CityleagueResultGetWinnersMiddleware()(ctx)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.False(t, ctx.IsAborted())
+		})
+
+		t.Run("異常系_上限を超える期間指定なら400を返す", func(t *testing.T) {
+			ctx, w := newValidationGETContext(t, query(fromDate.AddDate(0, 0, cityleagueResultWinnersRangeMaxDays+1)))
+
+			CityleagueResultGetWinnersMiddleware()(ctx)
+
+			require.Equal(t, http.StatusBadRequest, w.Code)
+			require.True(t, ctx.IsAborted())
+		})
+
+		t.Run("異常系_期間未指定なら400を返す", func(t *testing.T) {
+			ctx, w := newValidationGETContext(t, "league_type=1")
+
+			CityleagueResultGetWinnersMiddleware()(ctx)
+
+			require.Equal(t, http.StatusBadRequest, w.Code)
+			require.True(t, ctx.IsAborted())
+		})
+
+		t.Run("異常系_from_dateのみ指定なら400を返す", func(t *testing.T) {
+			ctx, w := newValidationGETContext(t, "from_date=2026-07-01")
+
+			CityleagueResultGetWinnersMiddleware()(ctx)
+
+			require.Equal(t, http.StatusBadRequest, w.Code)
+		})
+
+		t.Run("異常系_to_dateのみ指定なら400を返す", func(t *testing.T) {
+			ctx, w := newValidationGETContext(t, "to_date=2026-07-31")
+
+			CityleagueResultGetWinnersMiddleware()(ctx)
+
+			require.Equal(t, http.StatusBadRequest, w.Code)
+		})
+
+		t.Run("異常系_from_dateがto_dateより後なら400を返す", func(t *testing.T) {
+			ctx, w := newValidationGETContext(t, "from_date=2026-07-31&to_date=2026-07-01")
+
+			CityleagueResultGetWinnersMiddleware()(ctx)
+
+			require.Equal(t, http.StatusBadRequest, w.Code)
+		})
+
+		t.Run("異常系_日付の形式が不正なら400を返す", func(t *testing.T) {
+			ctx, w := newValidationGETContext(t, "from_date=20260701&to_date=2026-07-31")
+
+			CityleagueResultGetWinnersMiddleware()(ctx)
+
+			require.Equal(t, http.StatusBadRequest, w.Code)
+		})
+
+		t.Run("異常系_league_typeが不正なら400を返す", func(t *testing.T) {
+			ctx, w := newValidationGETContext(t, "league_type=abc&from_date=2026-07-01&to_date=2026-07-31")
+
+			CityleagueResultGetWinnersMiddleware()(ctx)
+
+			require.Equal(t, http.StatusBadRequest, w.Code)
+		})
+	})
+
 	t.Run("CityleagueResultGetByDateMiddleware", func(t *testing.T) {
 		t.Run("正常系_league_typeとdateをコンテキストに設定する", func(t *testing.T) {
 			ctx, w := newValidationGETContext(t, "league_type=4&date=2026-07-18")

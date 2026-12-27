@@ -2472,6 +2472,91 @@ func TestIntegrationCityleagueResultFindEvents(t *testing.T) {
 	require.Equal(t, ids[:3], resultIds)
 }
 
+// 期間内のイベントの優勝者(1位)だけを返す FindWinners。
+// 結合する players の列名・期間の両端・並びは、生成された SQL の文字列だけでは確かめられないので実DBで見る。
+func TestIntegrationCityleagueResultFindWinners(t *testing.T) {
+	db := setupIntegrationDB(t, "cityleague_results", "official_events", "players")
+
+	firstDate := time.Date(2026, 4, 11, 0, 0, 0, 0, time.Local)
+	lastDate := time.Date(2026, 4, 12, 0, 0, 0, 0, time.Local)
+	outsideDate := time.Date(2026, 4, 13, 0, 0, 0, 0, time.Local)
+
+	// 名前を持つのは 1000000001 だけ。1000000003 は players に行が無い(名前の取り込みの遅れ)
+	require.NoError(t, db.Exec(
+		`INSERT INTO players (id, name, latest_event_date) VALUES (?, ?, ?)`, "1000000001", "ソラ", lastDate,
+	).Error)
+
+	for _, e := range []struct {
+		id         uint
+		leagueType uint
+		date       time.Time
+		winnerId   string
+		deckCode   string
+	}{
+		{952760, 1, firstDate, "1000000001", "kVVFvV-Vn0Idc-fvvFwk"},
+		{952762, 1, lastDate, "1000000003", "QnQgLn-2nEdSg-nHLQnL"},
+		{952761, 3, lastDate, "1000000001", "gnNLgN-UMY2lR-nLgnNQ"},
+		{952763, 1, outsideDate, "1000000001", "8c8Y8x-MWb9Sg-c8a4KD"},
+	} {
+		require.NoError(t, db.Exec(
+			`INSERT INTO official_events (id, title, address, date) VALUES (?, ?, ?, ?)`,
+			e.id, "シティリーグ2026", "東京都", e.date,
+		).Error)
+		require.NoError(t, db.Create(&model.CityleagueResult{
+			CityleagueScheduleId: "2026s4",
+			OfficialEventId:      e.id,
+			LeagueType:           e.leagueType,
+			EventDate:            e.date,
+			PlayerId:             e.winnerId,
+			Rank:                 1,
+			DeckCode:             e.deckCode,
+		}).Error)
+		// 2位は返さない
+		require.NoError(t, db.Create(&model.CityleagueResult{
+			CityleagueScheduleId: "2026s4",
+			OfficialEventId:      e.id,
+			LeagueType:           e.leagueType,
+			EventDate:            e.date,
+			PlayerId:             "1000000002",
+			Rank:                 2,
+			DeckCode:             "2nd-deck-code",
+		}).Error)
+	}
+
+	r := NewCityleagueResult(db)
+
+	// 期間は両端を含み、開催日の新しい順・イベントID順に並ぶ
+	winners, err := r.FindWinners(context.Background(), 0, firstDate, lastDate)
+	require.NoError(t, err)
+	require.Len(t, winners, 3)
+
+	require.Equal(t, uint(952761), winners[0].OfficialEventId)
+	require.Equal(t, "2026s4", winners[0].CityleagueScheduleId)
+	require.Equal(t, "ソラ", winners[0].PlayerName)
+	require.Equal(t, "gnNLgN-UMY2lR-nLgnNQ", winners[0].DeckCode)
+
+	// players に行が無くても、優勝そのものは落とさない(名前は空文字)
+	require.Equal(t, uint(952762), winners[1].OfficialEventId)
+	require.Equal(t, "", winners[1].PlayerName)
+	require.Equal(t, "QnQgLn-2nEdSg-nHLQnL", winners[1].DeckCode)
+
+	require.Equal(t, uint(952760), winners[2].OfficialEventId)
+	require.Equal(t, "ソラ", winners[2].PlayerName)
+
+	// リーグで絞れる
+	winners, err = r.FindWinners(context.Background(), 3, firstDate, lastDate)
+	require.NoError(t, err)
+	require.Len(t, winners, 1)
+	require.Equal(t, uint(952761), winners[0].OfficialEventId)
+
+	// 結果の無い期間は、エラーではなく空のスライス
+	empty := time.Date(2026, 5, 1, 0, 0, 0, 0, time.Local)
+	winners, err = r.FindWinners(context.Background(), 0, empty, empty)
+	require.NoError(t, err)
+	require.NotNil(t, winners)
+	require.Empty(t, winners)
+}
+
 // シティリーグのシーズン(cityleague_schedule_id)で絞り込む FindByCityleagueScheduleId。
 // 以前は存在しない列(cityleague_id)を条件にしていて必ず SQL エラーになっていた。
 // sqlmock は生成された SQL の文字列しか見ないため、列の有無は実DBで確かめる。

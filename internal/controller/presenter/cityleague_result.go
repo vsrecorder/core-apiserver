@@ -35,6 +35,27 @@ func NewCityleagueResultGetEventsResponse(
 	}
 }
 
+func NewCityleagueResultGetWinnersResponse(
+	count int,
+	cityleagueResultWinners []*entity.CityleagueResultWinner,
+) *dto.CityleagueResultGetWinnersResponse {
+	winners := []*dto.CityleagueResultWinnerResponse{}
+
+	for _, cityleagueResultWinner := range cityleagueResultWinners {
+		winners = append(winners, &dto.CityleagueResultWinnerResponse{
+			OfficialEventId:      cityleagueResultWinner.OfficialEventId,
+			CityleagueScheduleId: cityleagueResultWinner.CityleagueScheduleId,
+			PlayerName:           cityleagueResultWinner.PlayerName,
+			DeckCode:             cityleagueResultWinner.DeckCode,
+		})
+	}
+
+	return &dto.CityleagueResultGetWinnersResponse{
+		Count:   count,
+		Winners: winners,
+	}
+}
+
 func NewCityleagueResultGetByDateResponse(
 	leagueType uint,
 	date time.Time,

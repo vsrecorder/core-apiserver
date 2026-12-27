@@ -98,6 +98,62 @@ func (i *CityleagueResult) FindEvents(
 	return ret, nil
 }
 
+// cityleagueResultWinnerRow は FindWinners の結果を受けるスキャン用の行。
+type cityleagueResultWinnerRow struct {
+	OfficialEventId      uint
+	CityleagueScheduleId string
+	PlayerName           string
+	DeckCode             string
+}
+
+func (i *CityleagueResult) FindWinners(
+	ctx context.Context,
+	leagueType uint,
+	fromDate time.Time,
+	toDate time.Time,
+) ([]*entity.CityleagueResultWinner, error) {
+	// 1位の行だけを event_date の索引(idx_cityleague_results_event_date)で期間から引く。
+	// 名前は players が持ち、取り込みが遅れて行が無いこともあるので LEFT JOIN にする(名前は空文字)。
+	// 同じイベントに1位が2行あっても(取り込みの不整合)並びがぶれないよう、player_id まで並べる
+	query := i.db.Table("cityleague_results").
+		Select(
+			"cityleague_results.official_event_id AS official_event_id,"+
+				"cityleague_results.cityleague_schedule_id AS cityleague_schedule_id,"+
+				"COALESCE(players.name, '') AS player_name,"+
+				"cityleague_results.deck_code AS deck_code",
+		).
+		Joins("LEFT JOIN players ON players.id = cityleague_results.player_id").
+		Where("cityleague_results.rank = ?", 1).
+		Where(
+			"cityleague_results.event_date >= ? AND cityleague_results.event_date <= ?",
+			fromDate, toDate,
+		)
+
+	if leagueType != 0 {
+		query = query.Where("cityleague_results.league_type = ?", leagueType)
+	}
+
+	var rows []*cityleagueResultWinnerRow
+	if tx := query.Order(
+		"cityleague_results.event_date DESC, cityleague_results.official_event_id ASC, cityleague_results.player_id ASC",
+	).Scan(&rows); tx.Error != nil {
+		logError(ctx, tx.Error)
+		return nil, tx.Error
+	}
+
+	ret := []*entity.CityleagueResultWinner{}
+	for _, row := range rows {
+		ret = append(ret, entity.NewCityleagueResultWinner(
+			row.OfficialEventId,
+			row.CityleagueScheduleId,
+			row.PlayerName,
+			row.DeckCode,
+		))
+	}
+
+	return ret, nil
+}
+
 // playerCityleagueResultRow は FindByPlayerId の結合結果を受けるスキャン用の行。
 // official_events(+shops・prefectures)を結合するため、cityleague_results の
 // モデルだけでは受けきれない。

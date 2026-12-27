@@ -55,6 +55,34 @@ func NewCityleagueResultEvent(
 	}
 }
 
+// CityleagueResultWinner は、イベント1件の優勝者(1位)を表す。
+//
+// 月・シーズン・環境ごとのまとめ(webapp のハブ)は、数百件のイベントの各行に優勝者を添える。
+// 入賞者つきの結果(CityleagueResult)は1イベント16人ぶんあり、期間も31日までしか引けないので、
+// 優勝者だけを1回で引けるようにこの形を別に持つ。
+type CityleagueResultWinner struct {
+	OfficialEventId uint
+	// デッキの種類(バトラボの分類)が付くシーズンかどうかを、受け取った側が見分けるのに使う
+	CityleagueScheduleId string
+	// players に行が無いとき(名前の取り込みの遅れ)は空文字
+	PlayerName string
+	DeckCode   string
+}
+
+func NewCityleagueResultWinner(
+	officialEventId uint,
+	cityleagueScheduleId string,
+	playerName string,
+	deckCode string,
+) *CityleagueResultWinner {
+	return &CityleagueResultWinner{
+		OfficialEventId:      officialEventId,
+		CityleagueScheduleId: cityleagueScheduleId,
+		PlayerName:           playerName,
+		DeckCode:             deckCode,
+	}
+}
+
 // PlayerCityleagueResult は「あるプレイヤーIDの入賞1件」を、開催イベントの情報込みで表す。
 //
 // イベント単位でまとめる CityleagueResult と違い、入賞1件を1要素として扱う。

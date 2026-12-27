@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	CityleagueResultsPath      = "/cityleague_results"
-	CityleagueResultEventsPath = "/events"
+	CityleagueResultsPath       = "/cityleague_results"
+	CityleagueResultEventsPath  = "/events"
+	CityleagueResultWinnersPath = "/winners"
 )
 
 type CityleagueResult struct {
@@ -49,6 +50,11 @@ func (c *CityleagueResult) RegisterRoute(relativePath string) {
 		validation.CityleagueResultGetEventsMiddleware(),
 		c.GetEvents,
 	)
+	r.GET(
+		CityleagueResultWinnersPath,
+		validation.CityleagueResultGetWinnersMiddleware(),
+		c.GetWinners,
+	)
 }
 
 // GetEvents は結果が登録されているイベントを、入賞者を含めずに返す。
@@ -66,6 +72,25 @@ func (c *CityleagueResult) GetEvents(ctx *gin.Context) {
 	}
 
 	res := presenter.NewCityleagueResultGetEventsResponse(len(cityleagueResultEvents), cityleagueResultEvents)
+
+	ctx.JSON(http.StatusOK, res)
+}
+
+// GetWinners は期間内のイベントの優勝者(1位)だけを返す。
+// webapp の月・シーズン・環境ごとのまとめが、数百件のイベントの各行に優勝デッキを添えるために使う。
+// 入賞者つきの "" のハンドラは31日までしか引けず、イベントごとに引くと数百回の往復になる。
+func (c *CityleagueResult) GetWinners(ctx *gin.Context) {
+	leagueType := helper.GetLeagueType(ctx)
+	fromDate := helper.GetFromDate(ctx)
+	toDate := helper.GetToDate(ctx)
+
+	cityleagueResultWinners, err := c.usecase.FindWinners(ctx.Request.Context(), leagueType, fromDate, toDate)
+	if err != nil {
+		apierror.ErrInternalServerError.JSON(ctx, err)
+		return
+	}
+
+	res := presenter.NewCityleagueResultGetWinnersResponse(len(cityleagueResultWinners), cityleagueResultWinners)
 
 	ctx.JSON(http.StatusOK, res)
 }

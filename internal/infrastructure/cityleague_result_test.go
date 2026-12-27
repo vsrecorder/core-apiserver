@@ -43,6 +43,9 @@ func TestCityleagueResultInfrastructure(t *testing.T) {
 		"FindEventsWithLeagueType":            test_CityleagueResultInfrastructure_FindEventsWithLeagueType,
 		"FindEventsWithTerm":                  test_CityleagueResultInfrastructure_FindEventsWithTerm,
 		"FindEventsReturnsEmptySlice":         test_CityleagueResultInfrastructure_FindEventsReturnsEmptySlice,
+		"FindWinners":                         test_CityleagueResultInfrastructure_FindWinners,
+		"FindWinnersWithLeagueType":           test_CityleagueResultInfrastructure_FindWinnersWithLeagueType,
+		"FindWinnersReturnsEmptySlice":        test_CityleagueResultInfrastructure_FindWinnersReturnsEmptySlice,
 		"FindByPlayerId":                      test_CityleagueResultInfrastructure_FindByPlayerId,
 		"FindByPlayerIdWithoutTerm":           test_CityleagueResultInfrastructure_FindByPlayerIdWithoutTerm,
 		"FindByPlayerIdReturnsEmptySlice":     test_CityleagueResultInfrastructure_FindByPlayerIdReturnsEmptySlice,
@@ -52,6 +55,91 @@ func TestCityleagueResultInfrastructure(t *testing.T) {
 			fn(t)
 		})
 	}
+}
+
+const cityleagueResultWinnersSelect = `SELECT cityleague_results.official_event_id AS official_event_id,cityleague_results.cityleague_schedule_id AS cityleague_schedule_id,COALESCE(players.name, '') AS player_name,cityleague_results.deck_code AS deck_code FROM "cityleague_results" LEFT JOIN players ON players.id = cityleague_results.player_id WHERE cityleague_results.rank = $1 AND (cityleague_results.event_date >= $2 AND cityleague_results.event_date <= $3)`
+
+const cityleagueResultWinnersOrder = ` ORDER BY cityleague_results.event_date DESC, cityleague_results.official_event_id ASC, cityleague_results.player_id ASC`
+
+// 期間内の1位の行を、players の名前と合わせて返す。
+func test_CityleagueResultInfrastructure_FindWinners(t *testing.T) {
+	r, mock, err := setup4CityleagueResultInfrastructure()
+	require.NoError(t, err)
+
+	fromDate, err := time.Parse(time.RFC3339, "2026-12-05T00:00:00Z")
+	require.NoError(t, err)
+	toDate, err := time.Parse(time.RFC3339, "2027-01-17T00:00:00Z")
+	require.NoError(t, err)
+
+	rows := sqlmock.NewRows([]string{"official_event_id", "cityleague_schedule_id", "player_name", "deck_code"}).
+		AddRow(uint(1170115), "2027s2", "ソラ", "kVVFvV-Vn0Idc-fvvFwk").
+		// players に行が無いプレイヤーは、名前が空文字で返る
+		AddRow(uint(1170116), "2027s2", "", "QnQgLn-2nEdSg-nHLQnL")
+
+	mock.ExpectQuery(regexp.QuoteMeta(
+		cityleagueResultWinnersSelect+cityleagueResultWinnersOrder,
+	)).WithArgs(1, fromDate, toDate).WillReturnRows(rows)
+
+	ret, err := r.FindWinners(context.Background(), 0, fromDate, toDate)
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+
+	require.Len(t, ret, 2)
+	require.Equal(t, uint(1170115), ret[0].OfficialEventId)
+	require.Equal(t, "2027s2", ret[0].CityleagueScheduleId)
+	require.Equal(t, "ソラ", ret[0].PlayerName)
+	require.Equal(t, "kVVFvV-Vn0Idc-fvvFwk", ret[0].DeckCode)
+	require.Equal(t, uint(1170116), ret[1].OfficialEventId)
+	require.Equal(t, "", ret[1].PlayerName)
+}
+
+// leagueType が指定された場合、league_type でも絞り込む。
+func test_CityleagueResultInfrastructure_FindWinnersWithLeagueType(t *testing.T) {
+	r, mock, err := setup4CityleagueResultInfrastructure()
+	require.NoError(t, err)
+
+	fromDate, err := time.Parse(time.RFC3339, "2026-12-05T00:00:00Z")
+	require.NoError(t, err)
+	toDate, err := time.Parse(time.RFC3339, "2027-01-17T00:00:00Z")
+	require.NoError(t, err)
+
+	rows := sqlmock.NewRows([]string{"official_event_id", "cityleague_schedule_id", "player_name", "deck_code"}).
+		AddRow(uint(1170115), "2027s2", "ソラ", "kVVFvV-Vn0Idc-fvvFwk")
+
+	mock.ExpectQuery(regexp.QuoteMeta(
+		cityleagueResultWinnersSelect+` AND cityleague_results.league_type = $4`+cityleagueResultWinnersOrder,
+	)).WithArgs(1, fromDate, toDate, uint(1)).WillReturnRows(rows)
+
+	ret, err := r.FindWinners(context.Background(), 1, fromDate, toDate)
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+
+	require.Len(t, ret, 1)
+	require.Equal(t, uint(1170115), ret[0].OfficialEventId)
+}
+
+// 該当が無い場合は、エラーではなく空のスライスを返す。
+func test_CityleagueResultInfrastructure_FindWinnersReturnsEmptySlice(t *testing.T) {
+	r, mock, err := setup4CityleagueResultInfrastructure()
+	require.NoError(t, err)
+
+	fromDate, err := time.Parse(time.RFC3339, "2026-12-05T00:00:00Z")
+	require.NoError(t, err)
+	toDate, err := time.Parse(time.RFC3339, "2027-01-17T00:00:00Z")
+	require.NoError(t, err)
+
+	rows := sqlmock.NewRows([]string{"official_event_id", "cityleague_schedule_id", "player_name", "deck_code"})
+
+	mock.ExpectQuery(regexp.QuoteMeta(
+		cityleagueResultWinnersSelect+cityleagueResultWinnersOrder,
+	)).WithArgs(1, fromDate, toDate).WillReturnRows(rows)
+
+	ret, err := r.FindWinners(context.Background(), 0, fromDate, toDate)
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+
+	require.NotNil(t, ret)
+	require.Empty(t, ret)
 }
 
 // leagueType が 0 かつ期間の指定が無い場合、絞り込み条件を付けずに全イベントを返す。

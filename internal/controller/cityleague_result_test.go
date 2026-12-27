@@ -35,8 +35,9 @@ func TestCityleagueResultController(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	for scenario, fn := range map[string]func(t *testing.T){
-		"GetEvents": test_CityleagueResultController_GetEvents,
-		"GetByTerm": test_CityleagueResultController_GetByTerm,
+		"GetEvents":  test_CityleagueResultController_GetEvents,
+		"GetWinners": test_CityleagueResultController_GetWinners,
+		"GetByTerm":  test_CityleagueResultController_GetByTerm,
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			fn(t)
@@ -157,6 +158,114 @@ func test_CityleagueResultController_GetEvents(t *testing.T) {
 
 		w := httptest.NewRecorder()
 		req, _ := http.NewRequest(http.MethodGet, "/cityleague_results/events", nil)
+		r.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusInternalServerError, w.Code)
+	})
+}
+
+// 期間内のイベントの優勝者だけを返す。期間は必須で、幅に上限がある。
+func test_CityleagueResultController_GetWinners(t *testing.T) {
+	r := gin.Default()
+	_, mockUsecase := setup4TestCityleagueResultController(t, r)
+
+	// helper のクエリパースは日付をローカルタイム（JST）として解釈するため、期待値もそれに合わせる
+	fromDate := time.Date(2026, 12, 5, 0, 0, 0, 0, time.Local)
+	toDate := time.Date(2027, 1, 17, 0, 0, 0, 0, time.Local)
+
+	t.Run("正常系_期間内の優勝者を返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindWinners(
+			gomock.Any(),
+			uint(0),
+			fromDate,
+			toDate,
+		).Return([]*entity.CityleagueResultWinner{
+			entity.NewCityleagueResultWinner(uint(1170115), "2027s2", "ソラ", "kVVFvV-Vn0Idc-fvvFwk"),
+			// 名前の取り込みが遅れているプレイヤーは、名前が空のまま返す
+			entity.NewCityleagueResultWinner(uint(1170116), "2027s2", "", "QnQgLn-2nEdSg-nHLQnL"),
+		}, nil)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(
+			http.MethodGet,
+			"/cityleague_results/winners?from_date=2026-12-05&to_date=2027-01-17",
+			nil,
+		)
+		r.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+
+		var res dto.CityleagueResultGetWinnersResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+
+		require.Equal(t, 2, res.Count)
+		require.Len(t, res.Winners, 2)
+		require.Equal(t, uint(1170115), res.Winners[0].OfficialEventId)
+		require.Equal(t, "2027s2", res.Winners[0].CityleagueScheduleId)
+		require.Equal(t, "ソラ", res.Winners[0].PlayerName)
+		require.Equal(t, "kVVFvV-Vn0Idc-fvvFwk", res.Winners[0].DeckCode)
+		require.Equal(t, "", res.Winners[1].PlayerName)
+
+		// プレイヤーID は返さない(名前だけで足りる)
+		require.NotContains(t, w.Body.String(), "player_id")
+	})
+
+	t.Run("正常系_league_typeで絞り込める", func(t *testing.T) {
+		mockUsecase.EXPECT().FindWinners(
+			gomock.Any(),
+			uint(1),
+			fromDate,
+			toDate,
+		).Return([]*entity.CityleagueResultWinner{}, nil)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(
+			http.MethodGet,
+			"/cityleague_results/winners?league_type=1&from_date=2026-12-05&to_date=2027-01-17",
+			nil,
+		)
+		r.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		// 該当が無いときは null ではなく空の配列で返す
+		require.JSONEq(t, `{"count":0,"winners":[]}`, w.Body.String())
+	})
+
+	// gomock は期待していない呼び出しでテストを落とす。EXPECT を置かないことで「届かない」を確かめる
+	t.Run("異常系_期間未指定は400を返し、ユースケースを呼ばない", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodGet, "/cityleague_results/winners", nil)
+		r.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("異常系_全期間の指定は400を返し、ユースケースを呼ばない", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(
+			http.MethodGet,
+			"/cityleague_results/winners?from_date=2015-01-01&to_date=2030-01-01",
+			nil,
+		)
+		r.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("異常系_ユースケースがエラーを返した場合は500を返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindWinners(
+			gomock.Any(),
+			uint(0),
+			fromDate,
+			toDate,
+		).Return(nil, errors.New("unexpected error"))
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(
+			http.MethodGet,
+			"/cityleague_results/winners?from_date=2026-12-05&to_date=2027-01-17",
+			nil,
+		)
 		r.ServeHTTP(w, req)
 
 		require.Equal(t, http.StatusInternalServerError, w.Code)

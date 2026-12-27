@@ -15,6 +15,7 @@ import (
 // mock_repositoryにCityleagueResult用のモックが存在しないため手書きする。
 type stubCityleagueResultRepository struct {
 	events  []*entity.CityleagueResultEvent
+	winners []*entity.CityleagueResultWinner
 	result  *entity.CityleagueResult
 	results []*entity.CityleagueResult
 	err     error
@@ -22,6 +23,10 @@ type stubCityleagueResultRepository struct {
 
 func (s stubCityleagueResultRepository) FindEvents(ctx context.Context, leagueType uint, fromDate time.Time, toDate time.Time) ([]*entity.CityleagueResultEvent, error) {
 	return s.events, s.err
+}
+
+func (s stubCityleagueResultRepository) FindWinners(ctx context.Context, leagueType uint, fromDate time.Time, toDate time.Time) ([]*entity.CityleagueResultWinner, error) {
+	return s.winners, s.err
 }
 
 func (s stubCityleagueResultRepository) FindByOfficialEventId(ctx context.Context, officialEventId uint) (*entity.CityleagueResult, error) {
@@ -51,6 +56,16 @@ func TestCityleagueResultUsecase(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Equal(t, events, ret)
+	})
+
+	t.Run("正常系_FindWinnersは優勝者の一覧をそのまま返す", func(t *testing.T) {
+		winners := []*entity.CityleagueResultWinner{{}}
+		usecase := NewCityleagueResult(stubCityleagueResultRepository{winners: winners})
+
+		ret, err := usecase.FindWinners(context.Background(), 4, now, now)
+
+		require.NoError(t, err)
+		require.Equal(t, winners, ret)
 	})
 
 	t.Run("正常系_FindByOfficialEventIdは指定イベントの結果を返す", func(t *testing.T) {
@@ -97,6 +112,9 @@ func TestCityleagueResultUsecase(t *testing.T) {
 		usecase := NewCityleagueResult(stubCityleagueResultRepository{err: errors.New("")})
 
 		_, err := usecase.FindEvents(context.Background(), 4, now, now)
+		require.Error(t, err)
+
+		_, err = usecase.FindWinners(context.Background(), 4, now, now)
 		require.Error(t, err)
 
 		_, err = usecase.FindByOfficialEventId(context.Background(), 606466)

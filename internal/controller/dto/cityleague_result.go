@@ -35,6 +35,19 @@ type CityleagueResultGetEventsResponse struct {
 	Events []*CityleagueResultEventResponse `json:"events"`
 }
 
+// CityleagueResultWinnerResponse は、イベント1件の優勝者(1位)。
+type CityleagueResultWinnerResponse struct {
+	OfficialEventId      uint   `json:"official_event_id"`
+	CityleagueScheduleId string `json:"cityleague_schedule_id"`
+	PlayerName           string `json:"player_name"`
+	DeckCode             string `json:"deck_code"`
+}
+
+type CityleagueResultGetWinnersResponse struct {
+	Count   int                               `json:"count"`
+	Winners []*CityleagueResultWinnerResponse `json:"winners"`
+}
+
 type CityleagueResultGetResponse struct {
 	LeagueType   uint                   `json:"league_type"`
 	FromDate     time.Time              `json:"from_date"`

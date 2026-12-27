@@ -61,6 +61,56 @@ func CityleagueResultGetEventsMiddleware() gin.HandlerFunc {
 	}
 }
 
+// cityleagueResultWinnersRangeMaxDays は、優勝者(1イベント1行)を1度に引ける期間の最大日数。
+//
+// webapp が月・シーズン・環境ごとのまとめに使う。シーズンは長くて2か月ほど(2023〜2027 シーズンで
+// 最長 64 日)、環境も数か月。1年ぶんでも 3,000 行・0.4MB ほどで、入賞者つきの結果(31日まで)より
+// ずっと軽いが、行は毎シーズン増え続けるので全期間は引かせない。
+const cityleagueResultWinnersRangeMaxDays = 366
+
+func CityleagueResultGetWinnersMiddleware() gin.HandlerFunc {
+	return func(ctx *gin.Context) {
+		leagueType, err := helper.ParseQueryLeagueType(ctx)
+		if err != nil {
+			apierror.ErrBadRequest.JSON(ctx, err)
+			return
+		}
+
+		fromDate, err := helper.ParseQueryFromDate(ctx)
+		if err != nil {
+			apierror.ErrBadRequest.JSON(ctx, err)
+			return
+		}
+
+		toDate, err := helper.ParseQueryToDate(ctx)
+		if err != nil {
+			apierror.ErrBadRequest.JSON(ctx, err)
+			return
+		}
+
+		// 期間は必ず指定する(/events と違い、全期間は引かせない)
+		if fromDate.IsZero() || toDate.IsZero() {
+			apierror.ErrBadRequest.JSON(ctx)
+			return
+		}
+
+		// fromDate > toDate の場合
+		if fromDate.After(toDate) {
+			apierror.ErrBadRequest.JSON(ctx)
+			return
+		}
+
+		if toDate.Sub(fromDate) > cityleagueResultWinnersRangeMaxDays*24*time.Hour {
+			apierror.ErrBadRequest.JSON(ctx)
+			return
+		}
+
+		helper.SetLeagueType(ctx, leagueType)
+		helper.SetFromDate(ctx, fromDate)
+		helper.SetToDate(ctx, toDate)
+	}
+}
+
 func CityleagueResultGetByDateMiddleware() gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		leagueType, err := helper.ParseQueryLeagueType(ctx)

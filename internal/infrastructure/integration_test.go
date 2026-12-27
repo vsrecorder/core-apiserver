@@ -2678,6 +2678,8 @@ func TestIntegrationCityleagueResultShops(t *testing.T) {
 	require.Equal(t, "https://example.com/tokyo", shops[0].URL)
 	// いちばん新しいイベント(同じ日ならイベントIDの大きいほう)の表記。結果の無い 952804 は見ない
 	require.Equal(t, "カードショップ東京 旧店", shops[0].EventShopName)
+	// 住所も同じイベントのもの(店舗マスタの住所「千代田区1-1」とは別に、開催当時の表記のまま返す)
+	require.Equal(t, "東京都千代田区0-0", shops[0].EventAddress)
 	// 入賞者の行の数ではなく、イベントの数
 	require.Equal(t, 3, shops[0].EventCount)
 	require.Equal(t, "2026-04-11", shops[0].FirstDate.Format("2006-01-02"))

@@ -104,6 +104,9 @@ type CityleagueResultShop struct {
 	// いちばん新しいイベントに付いていた店舗名。イベントの側は開催当時の表記のままなので、
 	// 店舗マスタの名前(ShopName)と食い違うことがある(移転・改称)
 	EventShopName string
+	// いちばん新しいイベントの住所(「千葉県習志野市…」のように都道府県から始まる、開催当時の表記)。
+	// 店舗マスタの住所(Address)と食い違うことがある(店舗の外の会場での開催・移転)
+	EventAddress string
 	// 店舗マスタに名前のある店舗か。公式サイトの店舗一覧から外れた店舗は、行は残るが名前・都道府県・
 	// 住所が空になる(2026-12 時点で、結果のある 252 店舗のうち 8 店舗)
 	Listed bool
@@ -122,6 +125,7 @@ func NewCityleagueResultShop(
 	address string,
 	url string,
 	eventShopName string,
+	eventAddress string,
 	listed bool,
 	eventCount int,
 	firstDate time.Time,
@@ -135,6 +139,7 @@ func NewCityleagueResultShop(
 		Address:        address,
 		URL:            url,
 		EventShopName:  eventShopName,
+		EventAddress:   eventAddress,
 		Listed:         listed,
 		EventCount:     eventCount,
 		FirstDate:      firstDate,

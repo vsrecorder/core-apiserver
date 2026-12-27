@@ -59,6 +59,9 @@ type CityleagueResultShopResponse struct {
 	URL     string `json:"url"`
 	// いちばん新しいイベントに付いていた店舗名(開催当時の表記)
 	EventShopName string `json:"event_shop_name"`
+	// いちばん新しいイベントの住所(都道府県から始まる、開催当時の表記)。店舗の外の会場で開いたときや
+	// 移転したときは、店舗の住所(prefecture_name + address)と食い違う
+	EventAddress string `json:"event_address"`
 	// 店舗マスタに名前のある店舗か。false の店舗は、名前・都道府県・住所をイベントの表記から埋めてある
 	Listed     bool      `json:"listed"`
 	EventCount int       `json:"event_count"`

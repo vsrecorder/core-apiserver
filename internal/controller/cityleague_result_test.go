@@ -343,7 +343,7 @@ func test_CityleagueResultController_GetShops(t *testing.T) {
 		mockUsecase.EXPECT().FindShops(gomock.Any()).Return([]*entity.CityleagueResultShop{
 			entity.NewCityleagueResultShop(
 				uint(10377), "秋葉原チェルモ", uint(13), "東京都", "台東区上野6-3-15", "http://example.com/",
-				"秋葉原チェルモ", true, 160, firstDate, lastDate,
+				"秋葉原チェルモ", "東京都台東区上野6-3-15", true, 160, firstDate, lastDate,
 			),
 		}, nil)
 
@@ -365,6 +365,7 @@ func test_CityleagueResultController_GetShops(t *testing.T) {
 		require.Equal(t, "台東区上野6-3-15", res.Shops[0].Address)
 		require.Equal(t, "http://example.com/", res.Shops[0].URL)
 		require.Equal(t, "秋葉原チェルモ", res.Shops[0].EventShopName)
+		require.Equal(t, "東京都台東区上野6-3-15", res.Shops[0].EventAddress)
 		require.True(t, res.Shops[0].Listed)
 		require.Equal(t, 160, res.Shops[0].EventCount)
 		require.True(t, firstDate.Equal(res.Shops[0].FirstDate))
@@ -405,7 +406,7 @@ func test_CityleagueResultController_GetShopEvents(t *testing.T) {
 		mockUsecase.EXPECT().FindShopEvents(gomock.Any(), uint(10377)).Return(
 			entity.NewCityleagueResultShop(
 				uint(10377), "秋葉原チェルモ", uint(13), "東京都", "台東区上野6-3-15", "",
-				"秋葉原チェルモ", true, 2, eventDate, eventDate,
+				"秋葉原チェルモ", "東京都台東区上野6-3-15", true, 2, eventDate, eventDate,
 			),
 			[]*entity.CityleagueResultShopEvent{
 				entity.NewCityleagueResultShopEvent(uint(1170115), "2027s2", uint(1), eventDate, "ソラ", "kVVFvV-Vn0Idc-fvvFwk"),

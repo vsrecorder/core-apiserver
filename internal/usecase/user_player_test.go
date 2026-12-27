@@ -59,7 +59,7 @@ func setup4UserPlayerUsecase(t *testing.T) (
 
 func TestUserPlayerUsecase(t *testing.T) {
 	uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
-	playerId := "1234567890123456"
+	playerId := "1234567890"
 
 	t.Run("FindByUserId", func(t *testing.T) {
 		t.Run("正常系_指定ユーザの紐付けを返す", func(t *testing.T) {
@@ -125,17 +125,17 @@ func TestUserPlayerUsecase(t *testing.T) {
 			mockRepository.EXPECT().FindByUserId(context.Background(), uid).Return(nil, apperror.ErrRecordNotFound)
 			mockRepository.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
-			ret, err := usecase.Create(context.Background(), NewUserPlayerCreateParam(uid, "0000000000000000"))
+			ret, err := usecase.Create(context.Background(), NewUserPlayerCreateParam(uid, "0000000000"))
 
 			require.NoError(t, err)
-			require.Equal(t, "0000000000000000", ret.PlayerId)
+			require.Equal(t, "0000000000", ret.PlayerId)
 		})
 
 		t.Run("正常系_1ヶ月経過後の変更は旧紐付けを削除してから作成する", func(t *testing.T) {
 			mockRepository, usecase := setup4UserPlayerUsecase(t)
 
 			// 2ヶ月前の紐付け(別のplayer_id)が存在する
-			existing := entity.NewUserPlayer("01HD7Y3K8D6FDHMHTZ2GT41TN1", time.Now().Local().AddDate(0, -2, 0), uid, "9999999999999999")
+			existing := entity.NewUserPlayer("01HD7Y3K8D6FDHMHTZ2GT41TN1", time.Now().Local().AddDate(0, -2, 0), uid, "9999999999")
 
 			mockRepository.EXPECT().FindByUserId(context.Background(), uid).Return(existing, nil)
 			mockRepository.EXPECT().Delete(gomock.Any(), existing.ID).Return(nil)
@@ -164,7 +164,7 @@ func TestUserPlayerUsecase(t *testing.T) {
 			mockRepository, usecase := setup4UserPlayerUsecase(t)
 
 			// 直近に別のplayer_idを紐付けたばかり
-			existing := entity.NewUserPlayer("01HD7Y3K8D6FDHMHTZ2GT41TN1", time.Now().Local(), uid, "9999999999999999")
+			existing := entity.NewUserPlayer("01HD7Y3K8D6FDHMHTZ2GT41TN1", time.Now().Local(), uid, "9999999999")
 
 			mockRepository.EXPECT().FindByUserId(context.Background(), uid).Return(existing, nil)
 
@@ -172,6 +172,25 @@ func TestUserPlayerUsecase(t *testing.T) {
 
 			require.ErrorIs(t, err, apperror.ErrLocked)
 			require.Nil(t, ret)
+		})
+
+		// 形を確かめる前に登録された、形の合わないプレイヤーID(桁の打ち間違い・別のIDの貼り付け)は
+		// シティリーグ結果と結び付かない。1ヶ月待たせず、すぐ入れ直せる。
+		t.Run("正常系_形の合わないプレイヤーIDは紐付けから1ヶ月未満でも入れ直せる", func(t *testing.T) {
+			for _, malformed := range []string{"123456789", "12345678901", "AbCdEfGh12345678", "ab"} {
+				mockRepository, usecase := setup4UserPlayerUsecase(t)
+
+				existing := entity.NewUserPlayer("01HD7Y3K8D6FDHMHTZ2GT41TN1", time.Now().Local(), uid, malformed)
+
+				mockRepository.EXPECT().FindByUserId(context.Background(), uid).Return(existing, nil)
+				mockRepository.EXPECT().Delete(gomock.Any(), existing.ID).Return(nil)
+				mockRepository.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
+
+				ret, err := usecase.Create(context.Background(), NewUserPlayerCreateParam(uid, playerId))
+
+				require.NoError(t, err, malformed)
+				require.Equal(t, playerId, ret.PlayerId, malformed)
+			}
 		})
 
 		t.Run("異常系_リポジトリのエラーをそのまま返す", func(t *testing.T) {

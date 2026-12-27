@@ -154,6 +154,9 @@ var (
 	// ErrDeckCodeHasRecords は紐づく Record があり DeckCode を削除できない場合(409)。
 	ErrDeckCodeHasRecords = New(http.StatusConflict, errors.New("cannot delete deckcode with records"))
 
+	// ErrUserPlayerInvalidFormat はプレイヤーIDが半角数字10桁でない場合(400)。
+	ErrUserPlayerInvalidFormat = New(http.StatusBadRequest, errors.New("player_id must be 10 digits"))
+
 	// ErrUserPlayerLocked は紐付けから1ヶ月経過しておらず変更できない場合(409)。
 	ErrUserPlayerLocked = New(http.StatusConflict, errors.New("cannot change player_id within 1 month of linking"))
 

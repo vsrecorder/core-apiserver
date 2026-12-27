@@ -8,6 +8,7 @@ import (
 	"github.com/vsrecorder/core-apiserver/internal/controller/apierror"
 	"github.com/vsrecorder/core-apiserver/internal/controller/dto"
 	"github.com/vsrecorder/core-apiserver/internal/controller/helper"
+	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 	"github.com/vsrecorder/core-apiserver/internal/ratelimit"
 )
 
@@ -26,8 +27,10 @@ func UserPlayerCreateMiddleware() gin.HandlerFunc {
 			return
 		}
 
-		if req.PlayerId == "" || len(req.PlayerId) > 16 {
-			apierror.ErrBadRequest.JSON(ctx)
+		// 形(半角数字10桁)だけを確かめる。画面でも同じ確認をしているので、
+		// ここに届くのは画面を通らない要求か、古い版の画面からの要求。
+		if !entity.IsValidPlayerId(req.PlayerId) {
+			apierror.ErrUserPlayerInvalidFormat.JSON(ctx)
 			return
 		}
 

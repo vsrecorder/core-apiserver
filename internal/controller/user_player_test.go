@@ -82,7 +82,7 @@ func setup4TestUserPlayerControllerWithMocks(t *testing.T, u usecase.UserPlayerI
 
 func TestUserPlayerController(t *testing.T) {
 	uid := "zor5SLfEfwfZ90yRVXzlxBEFARy2"
-	playerId := "1234567890123456"
+	playerId := "1234567890"
 
 	newUserPlayer := func() *entity.UserPlayer {
 		return entity.NewUserPlayer("01HD7Y3K8D6FDHMHTZ2GT41TN2", time.Now().Local(), uid, playerId)
@@ -169,7 +169,7 @@ func TestUserPlayerController(t *testing.T) {
 			c, secretKey := setup4TestUserPlayerController(t, stubUserPlayerUsecase{created: newUserPlayer()}, true)
 
 			w := httptest.NewRecorder()
-			req := newCreateRequest(t, "6000000000000001")
+			req := newCreateRequest(t, "6000000001")
 			setJWTAuthHeader(t, req, "ctrl-create-ok-user", secretKey)
 			c.router.ServeHTTP(w, req)
 
@@ -180,7 +180,7 @@ func TestUserPlayerController(t *testing.T) {
 			c, secretKey := setup4TestUserPlayerController(t, stubUserPlayerUsecase{createErr: apperror.ErrLocked}, true)
 
 			w := httptest.NewRecorder()
-			req := newCreateRequest(t, "6000000000000002")
+			req := newCreateRequest(t, "6000000002")
 			setJWTAuthHeader(t, req, "ctrl-create-locked-user", secretKey)
 			c.router.ServeHTTP(w, req)
 
@@ -191,7 +191,7 @@ func TestUserPlayerController(t *testing.T) {
 			c, _ := setup4TestUserPlayerController(t, stubUserPlayerUsecase{}, true)
 
 			w := httptest.NewRecorder()
-			req := newCreateRequest(t, "6000000000000003")
+			req := newCreateRequest(t, "6000000003")
 			c.router.ServeHTTP(w, req)
 
 			require.Equal(t, http.StatusUnauthorized, w.Code)
@@ -201,7 +201,7 @@ func TestUserPlayerController(t *testing.T) {
 			c, secretKey := setup4TestUserPlayerController(t, stubUserPlayerUsecase{}, false)
 
 			w := httptest.NewRecorder()
-			req := newCreateRequest(t, "6000000000000004")
+			req := newCreateRequest(t, "6000000004")
 			setJWTAuthHeader(t, req, "ctrl-create-disabled-user", secretKey)
 			c.router.ServeHTTP(w, req)
 
@@ -212,7 +212,7 @@ func TestUserPlayerController(t *testing.T) {
 			c, secretKey := setup4TestUserPlayerController(t, stubUserPlayerUsecase{createErr: errors.New("")}, true)
 
 			w := httptest.NewRecorder()
-			req := newCreateRequest(t, "6000000000000006")
+			req := newCreateRequest(t, "6000000006")
 			setJWTAuthHeader(t, req, "ctrl-create-error-user", secretKey)
 			c.router.ServeHTTP(w, req)
 

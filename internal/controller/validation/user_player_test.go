@@ -21,7 +21,7 @@ func TestUserPlayerValidation(t *testing.T) {
 
 	t.Run("UserPlayerCreateMiddleware", func(t *testing.T) {
 		t.Run("正常系_player_idを受理してコンテキストに設定する", func(t *testing.T) {
-			expected := dto.UserPlayerCreateRequest{PlayerId: "3000000000000001"}
+			expected := dto.UserPlayerCreateRequest{PlayerId: "3000000001"}
 
 			b, err := json.Marshal(expected)
 			require.NoError(t, err)
@@ -33,7 +33,7 @@ func TestUserPlayerValidation(t *testing.T) {
 
 			require.Equal(t, http.StatusOK, w.Code)
 			require.Equal(t, expected, helper.GetUserPlayerCreateRequest(ctx))
-			require.Equal(t, "3000000000000001", helper.GetPlayerId(ctx))
+			require.Equal(t, "3000000001", helper.GetPlayerId(ctx))
 		})
 
 		t.Run("異常系_JSONとして不正なボディなら400を返す", func(t *testing.T) {
@@ -57,21 +57,35 @@ func TestUserPlayerValidation(t *testing.T) {
 			require.Equal(t, http.StatusBadRequest, w.Code)
 		})
 
-		t.Run("異常系_player_idが16桁を超えたら400を返す", func(t *testing.T) {
-			b, err := json.Marshal(dto.UserPlayerCreateRequest{PlayerId: strings.Repeat("1", 17)})
-			require.NoError(t, err)
+		// プレイヤーIDは半角数字10桁。形の合わないものは登録の前に弾く
+		// (実在するか・本人のものかは確かめない)。
+		t.Run("異常系_player_idが半角数字10桁でなければ400を返す", func(t *testing.T) {
+			for name, playerId := range map[string]string{
+				"9桁":            "123456789",
+				"11桁":           "12345678901",
+				"16桁":           strings.Repeat("1", 16),
+				"全角数字":          "１２３４５６７８９０",
+				"英字が混ざる":        "12345abcde",
+				"ハイフンが混ざる":      "12345-6789",
+				"前後に空白":         " 1234567890",
+				"バトレコのユーザIDの先頭": "AbCdEfGh12345678",
+			} {
+				b, err := json.Marshal(dto.UserPlayerCreateRequest{PlayerId: playerId})
+				require.NoError(t, err)
 
-			ctx, w := newValidationJSONContext(t, string(b))
-			helper.SetUID(ctx, "create-long-user")
+				ctx, w := newValidationJSONContext(t, string(b))
+				helper.SetUID(ctx, "create-format-user")
 
-			UserPlayerCreateMiddleware()(ctx)
+				UserPlayerCreateMiddleware()(ctx)
 
-			require.Equal(t, http.StatusBadRequest, w.Code)
+				require.Equal(t, http.StatusBadRequest, w.Code, name)
+				require.Contains(t, w.Body.String(), "player_id must be 10 digits", name)
+			}
 		})
 
 		// 同じ player_id を別ユーザーが登録することは許容する
 		t.Run("正常系_他ユーザーと同じplayer_idでも受理する", func(t *testing.T) {
-			shared := "5000000000000001"
+			shared := "5000000001"
 
 			for _, uid := range []string{"create-dup-user-a", "create-dup-user-b"} {
 				b, err := json.Marshal(dto.UserPlayerCreateRequest{PlayerId: shared})
@@ -91,7 +105,7 @@ func TestUserPlayerValidation(t *testing.T) {
 
 			for i := 0; i < 10; i++ {
 				b, err := json.Marshal(dto.UserPlayerCreateRequest{
-					PlayerId: fmt.Sprintf("40000000000000%02d", i),
+					PlayerId: fmt.Sprintf("40000000%02d", i),
 				})
 				require.NoError(t, err)
 
@@ -103,7 +117,7 @@ func TestUserPlayerValidation(t *testing.T) {
 				require.Equal(t, http.StatusOK, w.Code)
 			}
 
-			b, err := json.Marshal(dto.UserPlayerCreateRequest{PlayerId: "4000000000000099"})
+			b, err := json.Marshal(dto.UserPlayerCreateRequest{PlayerId: "4000000099"})
 			require.NoError(t, err)
 
 			ctx, w := newValidationJSONContext(t, string(b))

@@ -2557,6 +2557,214 @@ func TestIntegrationCityleagueResultFindWinners(t *testing.T) {
 	require.Empty(t, winners)
 }
 
+// 結果のあるイベントを店舗ごとに数える FindShops と、店舗ごとのイベントを優勝者つきで返す FindShopEvents。
+// 結合の当たり方・件数・並び・1位の行が無いイベントの扱いは、生成された SQL の文字列だけでは確かめられないので実DBで見る。
+func TestIntegrationCityleagueResultShops(t *testing.T) {
+	db := setupIntegrationDB(t, "cityleague_results", "official_events", "players")
+
+	// 都道府県は db/schema.sql の初期データ(13 東京都・27 大阪府)を使う。
+	// 9101 は店舗マスタの名前が、イベントの側の表記(開催当時の名前)と違う
+	for _, s := range []struct {
+		id           uint
+		name         string
+		prefectureId uint
+		address      any
+		url          any
+	}{
+		{9101, "カードショップ東京 新店", 13, "千代田区1-1", "https://example.com/tokyo"},
+		{9102, "カードショップ東京2", 13, nil, nil},
+		{9103, "カードショップ大阪", 27, "大阪市1-1", nil},
+		// 結果のあるイベントが無い店舗は、一覧に出ない
+		{9104, "結果の無い店", 13, nil, nil},
+		// 公式サイトの店舗一覧から外れた店舗。行は残るが、名前・住所が空で都道府県が 0(不明)になる
+		{9105, "", 0, nil, nil},
+		{9106, "", 0, nil, nil},
+	} {
+		require.NoError(t, db.Exec(
+			`INSERT INTO shops (id, name, term, prefecture_id, address, url) VALUES (?, ?, 1, ?, ?, ?)
+			 ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, prefecture_id = EXCLUDED.prefecture_id,
+			   address = EXCLUDED.address, url = EXCLUDED.url`,
+			s.id, s.name, s.prefectureId, s.address, s.url,
+		).Error)
+	}
+
+	require.NoError(t, db.Exec(
+		`INSERT INTO players (id, name, latest_event_date) VALUES (?, ?, ?)`,
+		"1000000001", "ソラ", time.Date(2026, 12, 12, 0, 0, 0, 0, time.Local),
+	).Error)
+
+	day := func(month time.Month, d int) time.Time {
+		return time.Date(2026, month, d, 0, 0, 0, 0, time.Local)
+	}
+
+	for _, e := range []struct {
+		id         uint
+		shopId     uint
+		shopName   string
+		scheduleId string
+		leagueType uint
+		date       time.Time
+		// 空なら1位の行を入れない(2位だけのイベント)
+		winnerId string
+		deckCode string
+		// 結果を入れないイベント(開催予定)
+		noResult bool
+		address  string
+	}{
+		{952801, 9101, "カードショップ東京 旧店", "2026s3", 1, day(4, 11), "1000000001", "kVVFvV-Vn0Idc-fvvFwk", false, "東京都千代田区0-0"},
+		{952803, 9101, "カードショップ東京 旧店", "2026s4", 3, day(12, 12), "1000000003", "QnQgLn-2nEdSg-nHLQnL", false, "東京都千代田区0-0"},
+		{952802, 9101, "カードショップ東京 移転前", "2026s4", 1, day(12, 12), "", "", false, "東京都千代田区0-0"},
+		{952804, 9101, "カードショップ東京 新店", "2026s4", 1, day(12, 26), "", "", true, "東京都千代田区1-1"},
+		{952805, 9102, "カードショップ東京2", "2026s4", 1, day(12, 5), "1000000001", "gnNLgN-UMY2lR-nLgnNQ", false, "東京都港区2-2"},
+		{952806, 9103, "カードショップ大阪", "2026s4", 2, day(12, 6), "1000000001", "8c8Y8x-MWb9Sg-c8a4KD", false, "大阪府大阪市1-1"},
+		{952807, 9104, "結果の無い店", "2026s4", 1, day(12, 26), "", "", true, "東京都港区3-3"},
+		// 店舗一覧から外れた店舗。いちばん新しいイベントの表記から、名前・都道府県・住所を埋める
+		{952808, 9105, "閉じた店 旧表記", "2026s3", 1, day(4, 12), "1000000001", "old-shop-deck-1", false, "大阪府堺市9-9"},
+		{952809, 9105, "閉じた店", "2026s4", 1, day(12, 13), "1000000001", "old-shop-deck-2", false, "大阪府　堺市1-2-3"},
+		// イベントの住所が都道府県から始まらない店舗は、都道府県が分からないまま(最後に並ぶ)
+		{952810, 9106, "住所の変わった店", "2026s4", 1, day(12, 13), "1000000001", "unknown-pref-deck", false, "オンライン開催"},
+	} {
+		require.NoError(t, db.Exec(
+			`INSERT INTO official_events (id, title, address, date, shop_id, shop_name) VALUES (?, ?, ?, ?, ?, ?)`,
+			e.id, "シティリーグ2026", e.address, e.date, e.shopId, e.shopName,
+		).Error)
+
+		if e.noResult {
+			continue
+		}
+
+		if e.winnerId != "" {
+			require.NoError(t, db.Create(&model.CityleagueResult{
+				CityleagueScheduleId: e.scheduleId,
+				OfficialEventId:      e.id,
+				LeagueType:           e.leagueType,
+				EventDate:            e.date,
+				PlayerId:             e.winnerId,
+				Rank:                 1,
+				DeckCode:             e.deckCode,
+			}).Error)
+		}
+		// 2位。優勝者としては返さず、イベントの数にも二重に数えない
+		require.NoError(t, db.Create(&model.CityleagueResult{
+			CityleagueScheduleId: e.scheduleId,
+			OfficialEventId:      e.id,
+			LeagueType:           e.leagueType,
+			EventDate:            e.date,
+			PlayerId:             "1000000002",
+			Rank:                 2,
+			DeckCode:             "2nd-deck-code",
+		}).Error)
+	}
+
+	r := NewCityleagueResult(db)
+
+	// 都道府県順(分からない店舗は最後)・件数の多い順・店舗ID順。結果のあるイベントが無い店舗(9104)は出ない
+	shops, err := r.FindShops(context.Background())
+	require.NoError(t, err)
+	require.Len(t, shops, 5)
+
+	shopIds := []uint{}
+	for _, shop := range shops {
+		shopIds = append(shopIds, shop.ShopId)
+	}
+	// 大阪府(27)の中は件数の多い 9105 が先。9105 の都道府県は、埋めたあとの値で並ぶ
+	require.Equal(t, []uint{9101, 9102, 9105, 9103, 9106}, shopIds)
+
+	require.Equal(t, uint(9101), shops[0].ShopId)
+	require.Equal(t, "カードショップ東京 新店", shops[0].ShopName)
+	require.Equal(t, uint(13), shops[0].PrefectureId)
+	require.Equal(t, "東京都", shops[0].PrefectureName)
+	require.Equal(t, "千代田区1-1", shops[0].Address)
+	require.Equal(t, "https://example.com/tokyo", shops[0].URL)
+	// いちばん新しいイベント(同じ日ならイベントIDの大きいほう)の表記。結果の無い 952804 は見ない
+	require.Equal(t, "カードショップ東京 旧店", shops[0].EventShopName)
+	// 入賞者の行の数ではなく、イベントの数
+	require.Equal(t, 3, shops[0].EventCount)
+	require.Equal(t, "2026-04-11", shops[0].FirstDate.Format("2006-01-02"))
+	require.Equal(t, "2026-12-12", shops[0].LastDate.Format("2006-01-02"))
+
+	require.Equal(t, uint(9102), shops[1].ShopId)
+	// 住所・URL の無い店舗は空文字
+	require.Equal(t, "", shops[1].Address)
+	require.Equal(t, "", shops[1].URL)
+	require.Equal(t, 1, shops[1].EventCount)
+
+	require.True(t, shops[0].Listed)
+	require.True(t, shops[1].Listed)
+
+	// 店舗一覧から外れた店舗: 名前はいちばん新しいイベントの表記、都道府県と住所はその住所から
+	require.Equal(t, "閉じた店", shops[2].ShopName)
+	require.Equal(t, "閉じた店", shops[2].EventShopName)
+	require.False(t, shops[2].Listed)
+	require.Equal(t, uint(27), shops[2].PrefectureId)
+	require.Equal(t, "大阪府", shops[2].PrefectureName)
+	require.Equal(t, "堺市1-2-3", shops[2].Address)
+	require.Equal(t, 2, shops[2].EventCount)
+
+	require.Equal(t, "大阪府", shops[3].PrefectureName)
+	require.True(t, shops[3].Listed)
+
+	// 住所から都道府県が求められない店舗は、0 のまま
+	require.Equal(t, "住所の変わった店", shops[4].ShopName)
+	require.False(t, shops[4].Listed)
+	require.Equal(t, uint(0), shops[4].PrefectureId)
+	require.Equal(t, "", shops[4].Address)
+
+	// 店舗一覧から外れた店舗も、店舗を指定して引ける(埋め方は一覧と同じ)
+	unlisted, unlistedEvents, err := r.FindShopEvents(context.Background(), 9105)
+	require.NoError(t, err)
+	require.Equal(t, shops[2], unlisted)
+	require.Len(t, unlistedEvents, 2)
+	require.Equal(t, uint(952809), unlistedEvents[0].OfficialEventId)
+
+	// 店舗ごとのイベント。開催日の新しい順・イベントID順
+	shop, events, err := r.FindShopEvents(context.Background(), 9101)
+	require.NoError(t, err)
+	require.Equal(t, shops[0], shop)
+	require.Len(t, events, 3)
+
+	// 1位の行が無いイベントも落とさない(優勝者は空)
+	require.Equal(t, uint(952802), events[0].OfficialEventId)
+	require.Equal(t, "2026s4", events[0].CityleagueScheduleId)
+	require.Equal(t, uint(1), events[0].LeagueType)
+	require.Equal(t, "2026-12-12", events[0].EventDate.Format("2006-01-02"))
+	require.Equal(t, "", events[0].PlayerName)
+	require.Equal(t, "", events[0].DeckCode)
+
+	// players に行が無い優勝者は、名前だけ空
+	require.Equal(t, uint(952803), events[1].OfficialEventId)
+	require.Equal(t, uint(3), events[1].LeagueType)
+	require.Equal(t, "", events[1].PlayerName)
+	require.Equal(t, "QnQgLn-2nEdSg-nHLQnL", events[1].DeckCode)
+
+	require.Equal(t, uint(952801), events[2].OfficialEventId)
+	require.Equal(t, "2026s3", events[2].CityleagueScheduleId)
+	require.Equal(t, "ソラ", events[2].PlayerName)
+	require.Equal(t, "kVVFvV-Vn0Idc-fvvFwk", events[2].DeckCode)
+
+	// 同じイベントに1位が2行あっても、イベントは1行(プレイヤーIDの小さいほう)
+	require.NoError(t, db.Create(&model.CityleagueResult{
+		CityleagueScheduleId: "2026s3",
+		OfficialEventId:      952801,
+		LeagueType:           1,
+		EventDate:            day(4, 11),
+		PlayerId:             "1000000000",
+		Rank:                 1,
+		DeckCode:             "another-1st-deck",
+	}).Error)
+	_, events, err = r.FindShopEvents(context.Background(), 9101)
+	require.NoError(t, err)
+	require.Len(t, events, 3)
+	require.Equal(t, uint(952801), events[2].OfficialEventId)
+	require.Equal(t, "another-1st-deck", events[2].DeckCode)
+
+	// 結果のあるイベントが無い店舗・存在しない店舗は、見つからない扱い
+	_, _, err = r.FindShopEvents(context.Background(), 9104)
+	require.ErrorIs(t, err, apperror.ErrRecordNotFound)
+	_, _, err = r.FindShopEvents(context.Background(), 99999)
+	require.ErrorIs(t, err, apperror.ErrRecordNotFound)
+}
+
 // シティリーグのシーズン(cityleague_schedule_id)で絞り込む FindByCityleagueScheduleId。
 // 以前は存在しない列(cityleague_id)を条件にしていて必ず SQL エラーになっていた。
 // sqlmock は生成された SQL の文字列しか見ないため、列の有無は実DBで確かめる。

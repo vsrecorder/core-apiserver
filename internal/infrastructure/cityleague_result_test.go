@@ -13,6 +13,7 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
+	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
 	"github.com/vsrecorder/core-apiserver/internal/domain/repository"
 )
 
@@ -46,6 +47,10 @@ func TestCityleagueResultInfrastructure(t *testing.T) {
 		"FindWinners":                         test_CityleagueResultInfrastructure_FindWinners,
 		"FindWinnersWithLeagueType":           test_CityleagueResultInfrastructure_FindWinnersWithLeagueType,
 		"FindWinnersReturnsEmptySlice":        test_CityleagueResultInfrastructure_FindWinnersReturnsEmptySlice,
+		"FindShops":                           test_CityleagueResultInfrastructure_FindShops,
+		"FindShopsReturnsEmptySlice":          test_CityleagueResultInfrastructure_FindShopsReturnsEmptySlice,
+		"FindShopEvents":                      test_CityleagueResultInfrastructure_FindShopEvents,
+		"FindShopEventsNotFound":              test_CityleagueResultInfrastructure_FindShopEventsNotFound,
 		"FindByPlayerId":                      test_CityleagueResultInfrastructure_FindByPlayerId,
 		"FindByPlayerIdWithoutTerm":           test_CityleagueResultInfrastructure_FindByPlayerIdWithoutTerm,
 		"FindByPlayerIdReturnsEmptySlice":     test_CityleagueResultInfrastructure_FindByPlayerIdReturnsEmptySlice,
@@ -393,4 +398,154 @@ func test_CityleagueResultInfrastructure_FindByPlayerIdWithNullOfficialEvent(t *
 	require.Empty(t, ret[0].ShopName)
 	require.Empty(t, ret[0].PrefectureName)
 	require.Empty(t, ret[0].EnvironmentTitle)
+}
+
+// 店舗の行の列。SQL の全文は実DBの統合テスト(TestIntegrationCityleagueResultShops)で確かめるので、
+// ここでは問い合わせを見分けられる断片だけを見て、受け取ったあとの組み立て(埋め直し・並べ替え・重複の除去)を確かめる
+var cityleagueResultShopColumns = []string{
+	"shop_id", "shop_name", "prefecture_id", "prefecture_name", "address", "url",
+	"event_shop_name", "event_address", "event_count", "first_date", "last_date",
+}
+
+const (
+	cityleagueResultShopsQuery      = `shops.id AS shop_id, shops.name AS shop_name`
+	cityleagueResultShopEventsQuery = `LEFT JOIN cityleague_results AS winners`
+	cityleagueResultPrefecturesSQL  = `SELECT id, name FROM "prefectures" WHERE id > 0 ORDER BY id ASC`
+)
+
+// 店舗一覧から外れた店舗を埋め直したうえで、都道府県順(分からない店舗は最後)・件数の多い順・店舗ID順に並べる。
+func test_CityleagueResultInfrastructure_FindShops(t *testing.T) {
+	r, mock, err := setup4CityleagueResultInfrastructure()
+	require.NoError(t, err)
+
+	firstDate, err := time.Parse(time.RFC3339, "2022-10-13T00:00:00Z")
+	require.NoError(t, err)
+	lastDate, err := time.Parse(time.RFC3339, "2026-12-24T00:00:00Z")
+	require.NoError(t, err)
+
+	// SQL は並べ替えないので、わざと並びを崩して返す
+	rows := sqlmock.NewRows(cityleagueResultShopColumns).
+		AddRow(uint(9106), "", uint(0), "不明", "", "", "住所の変わった店", "オンライン開催", 1, firstDate, lastDate).
+		AddRow(uint(9103), "カードショップ大阪", uint(27), "大阪府", "大阪市1-1", "", "カードショップ大阪", "大阪府大阪市1-1", 1, firstDate, lastDate).
+		AddRow(uint(9105), "", uint(0), "不明", "", "", "閉じた店", "大阪府　堺市1-2-3", 2, firstDate, lastDate).
+		AddRow(uint(9102), "カードショップ東京2", uint(13), "東京都", "", "", "カードショップ東京2", "東京都港区2-2", 1, firstDate, lastDate).
+		AddRow(uint(9101), "カードショップ東京 新店", uint(13), "東京都", "千代田区1-1", "https://example.com/tokyo", "カードショップ東京 旧店", "東京都千代田区0-0", 3, firstDate, lastDate)
+
+	mock.ExpectQuery(regexp.QuoteMeta(cityleagueResultShopsQuery)).WillReturnRows(rows)
+	mock.ExpectQuery(regexp.QuoteMeta(cityleagueResultPrefecturesSQL)).WillReturnRows(
+		sqlmock.NewRows([]string{"id", "name"}).AddRow(uint(13), "東京都").AddRow(uint(27), "大阪府"),
+	)
+
+	ret, err := r.FindShops(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+
+	require.Len(t, ret, 5)
+
+	ids := []uint{}
+	for _, shop := range ret {
+		ids = append(ids, shop.ShopId)
+	}
+	require.Equal(t, []uint{9101, 9102, 9105, 9103, 9106}, ids)
+
+	require.Equal(t, "カードショップ東京 新店", ret[0].ShopName)
+	require.Equal(t, "カードショップ東京 旧店", ret[0].EventShopName)
+	require.True(t, ret[0].Listed)
+	require.Equal(t, "千代田区1-1", ret[0].Address)
+	require.Equal(t, "https://example.com/tokyo", ret[0].URL)
+	require.Equal(t, 3, ret[0].EventCount)
+	require.Equal(t, firstDate, ret[0].FirstDate)
+	require.Equal(t, lastDate, ret[0].LastDate)
+
+	// 店舗一覧から外れた店舗: 名前はイベントの表記、都道府県と住所はイベントの住所から
+	require.Equal(t, "閉じた店", ret[2].ShopName)
+	require.False(t, ret[2].Listed)
+	require.Equal(t, uint(27), ret[2].PrefectureId)
+	require.Equal(t, "大阪府", ret[2].PrefectureName)
+	require.Equal(t, "堺市1-2-3", ret[2].Address)
+
+	// イベントの住所が都道府県から始まらなければ、都道府県は 0 のまま
+	require.Equal(t, "住所の変わった店", ret[4].ShopName)
+	require.Equal(t, uint(0), ret[4].PrefectureId)
+	require.Equal(t, "不明", ret[4].PrefectureName)
+	require.Equal(t, "", ret[4].Address)
+}
+
+// 結果が1件も無ければ、エラーではなく空のスライスを返す(都道府県も引かない)。
+func test_CityleagueResultInfrastructure_FindShopsReturnsEmptySlice(t *testing.T) {
+	r, mock, err := setup4CityleagueResultInfrastructure()
+	require.NoError(t, err)
+
+	mock.ExpectQuery(regexp.QuoteMeta(cityleagueResultShopsQuery)).
+		WillReturnRows(sqlmock.NewRows(cityleagueResultShopColumns))
+
+	ret, err := r.FindShops(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+
+	require.NotNil(t, ret)
+	require.Empty(t, ret)
+}
+
+// 店舗と、そのイベントを優勝者つきで返す。同じイベントの1位が2行あっても、イベントは1行にする。
+func test_CityleagueResultInfrastructure_FindShopEvents(t *testing.T) {
+	r, mock, err := setup4CityleagueResultInfrastructure()
+	require.NoError(t, err)
+
+	firstDate, err := time.Parse(time.RFC3339, "2026-04-11T00:00:00Z")
+	require.NoError(t, err)
+	lastDate, err := time.Parse(time.RFC3339, "2026-12-12T00:00:00Z")
+	require.NoError(t, err)
+
+	// 店舗マスタに載っている店舗だけなら、都道府県は引かない
+	mock.ExpectQuery(regexp.QuoteMeta(cityleagueResultShopsQuery)).WithArgs(uint(9101)).WillReturnRows(
+		sqlmock.NewRows(cityleagueResultShopColumns).
+			AddRow(uint(9101), "カードショップ東京", uint(13), "東京都", "千代田区1-1", "", "カードショップ東京", "東京都千代田区1-1", 3, firstDate, lastDate),
+	)
+	mock.ExpectQuery(regexp.QuoteMeta(cityleagueResultShopEventsQuery)).WithArgs(uint(9101), 1).WillReturnRows(
+		sqlmock.NewRows([]string{"official_event_id", "cityleague_schedule_id", "league_type", "event_date", "player_name", "deck_code"}).
+			// 1位の行が無いイベントは、優勝者が空で返る
+			AddRow(uint(952802), "2026s4", uint(1), lastDate, "", "").
+			AddRow(uint(952803), "2026s4", uint(3), lastDate, "ソラ", "QnQgLn-2nEdSg-nHLQnL").
+			// 同じイベントの1位が2行(取り込みの不整合)。先頭の1人だけを使う
+			AddRow(uint(952801), "2026s3", uint(1), firstDate, "アオ", "kVVFvV-Vn0Idc-fvvFwk").
+			AddRow(uint(952801), "2026s3", uint(1), firstDate, "ミドリ", "gnNLgN-UMY2lR-nLgnNQ"),
+	)
+
+	shop, events, err := r.FindShopEvents(context.Background(), 9101)
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+
+	require.Equal(t, uint(9101), shop.ShopId)
+	require.Equal(t, "カードショップ東京", shop.ShopName)
+	require.True(t, shop.Listed)
+	require.Equal(t, 3, shop.EventCount)
+
+	require.Len(t, events, 3)
+	require.Equal(t, uint(952802), events[0].OfficialEventId)
+	require.Equal(t, "", events[0].PlayerName)
+	require.Equal(t, "", events[0].DeckCode)
+	require.Equal(t, uint(952803), events[1].OfficialEventId)
+	require.Equal(t, uint(3), events[1].LeagueType)
+	require.Equal(t, "ソラ", events[1].PlayerName)
+	require.Equal(t, uint(952801), events[2].OfficialEventId)
+	require.Equal(t, "2026s3", events[2].CityleagueScheduleId)
+	require.Equal(t, firstDate, events[2].EventDate)
+	require.Equal(t, "アオ", events[2].PlayerName)
+	require.Equal(t, "kVVFvV-Vn0Idc-fvvFwk", events[2].DeckCode)
+}
+
+// 店舗が無い・結果のあるイベントが無いときは、イベントを引かずに見つからない扱いにする。
+func test_CityleagueResultInfrastructure_FindShopEventsNotFound(t *testing.T) {
+	r, mock, err := setup4CityleagueResultInfrastructure()
+	require.NoError(t, err)
+
+	mock.ExpectQuery(regexp.QuoteMeta(cityleagueResultShopsQuery)).WithArgs(uint(99999)).
+		WillReturnRows(sqlmock.NewRows(cityleagueResultShopColumns))
+
+	shop, events, err := r.FindShopEvents(context.Background(), 99999)
+	require.ErrorIs(t, err, apperror.ErrRecordNotFound)
+	require.NoError(t, mock.ExpectationsWereMet())
+	require.Nil(t, shop)
+	require.Nil(t, events)
 }

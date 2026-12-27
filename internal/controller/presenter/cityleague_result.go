@@ -56,6 +56,67 @@ func NewCityleagueResultGetWinnersResponse(
 	}
 }
 
+func newCityleagueResultShopResponse(shop *entity.CityleagueResultShop) *dto.CityleagueResultShopResponse {
+	return &dto.CityleagueResultShopResponse{
+		ShopId:         shop.ShopId,
+		ShopName:       shop.ShopName,
+		PrefectureId:   shop.PrefectureId,
+		PrefectureName: shop.PrefectureName,
+		Address:        shop.Address,
+		URL:            shop.URL,
+		EventShopName:  shop.EventShopName,
+		Listed:         shop.Listed,
+		EventCount:     shop.EventCount,
+		FirstDate:      localDate(shop.FirstDate),
+		LastDate:       localDate(shop.LastDate),
+	}
+}
+
+// localDate は、DATE の列から読んだ日付(UTC の 0 時で返る)を、同じ暦日のローカルタイム 0 時にする。
+// そのまま JSON にすると "…T00:00:00Z" になり、ほかの応答の開催日("…T00:00:00+09:00")と形が食い違う。
+func localDate(date time.Time) time.Time {
+	return time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.Local)
+}
+
+func NewCityleagueResultGetShopsResponse(
+	cityleagueResultShops []*entity.CityleagueResultShop,
+) *dto.CityleagueResultGetShopsResponse {
+	shops := []*dto.CityleagueResultShopResponse{}
+
+	for _, cityleagueResultShop := range cityleagueResultShops {
+		shops = append(shops, newCityleagueResultShopResponse(cityleagueResultShop))
+	}
+
+	return &dto.CityleagueResultGetShopsResponse{
+		Count: len(shops),
+		Shops: shops,
+	}
+}
+
+func NewCityleagueResultGetShopEventsResponse(
+	cityleagueResultShop *entity.CityleagueResultShop,
+	cityleagueResultShopEvents []*entity.CityleagueResultShopEvent,
+) *dto.CityleagueResultGetShopEventsResponse {
+	events := []*dto.CityleagueResultShopEventResponse{}
+
+	for _, cityleagueResultShopEvent := range cityleagueResultShopEvents {
+		events = append(events, &dto.CityleagueResultShopEventResponse{
+			OfficialEventId:      cityleagueResultShopEvent.OfficialEventId,
+			CityleagueScheduleId: cityleagueResultShopEvent.CityleagueScheduleId,
+			LeagueType:           cityleagueResultShopEvent.LeagueType,
+			Date:                 localDate(cityleagueResultShopEvent.EventDate),
+			PlayerName:           cityleagueResultShopEvent.PlayerName,
+			DeckCode:             cityleagueResultShopEvent.DeckCode,
+		})
+	}
+
+	return &dto.CityleagueResultGetShopEventsResponse{
+		Shop:   newCityleagueResultShopResponse(cityleagueResultShop),
+		Count:  len(events),
+		Events: events,
+	}
+}
+
 func NewCityleagueResultGetByDateResponse(
 	leagueType uint,
 	date time.Time,

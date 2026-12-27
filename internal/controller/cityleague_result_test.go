@@ -14,6 +14,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/vsrecorder/core-apiserver/internal/controller/dto"
+	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
 	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 	"github.com/vsrecorder/core-apiserver/internal/mock/mock_usecase"
 )
@@ -35,9 +36,11 @@ func TestCityleagueResultController(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	for scenario, fn := range map[string]func(t *testing.T){
-		"GetEvents":  test_CityleagueResultController_GetEvents,
-		"GetWinners": test_CityleagueResultController_GetWinners,
-		"GetByTerm":  test_CityleagueResultController_GetByTerm,
+		"GetEvents":     test_CityleagueResultController_GetEvents,
+		"GetWinners":    test_CityleagueResultController_GetWinners,
+		"GetShops":      test_CityleagueResultController_GetShops,
+		"GetShopEvents": test_CityleagueResultController_GetShopEvents,
+		"GetByTerm":     test_CityleagueResultController_GetByTerm,
 	} {
 		t.Run(scenario, func(t *testing.T) {
 			fn(t)
@@ -325,5 +328,144 @@ func test_CityleagueResultController_GetByTerm(t *testing.T) {
 		r.ServeHTTP(w, req)
 
 		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
+}
+
+// 結果のあるイベントを開催した店舗を、件数と開催日の幅つきで返す。
+func test_CityleagueResultController_GetShops(t *testing.T) {
+	r := gin.Default()
+	_, mockUsecase := setup4TestCityleagueResultController(t, r)
+
+	firstDate := time.Date(2022, 10, 13, 0, 0, 0, 0, time.Local)
+	lastDate := time.Date(2026, 12, 24, 0, 0, 0, 0, time.Local)
+
+	t.Run("正常系_店舗の一覧を返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindShops(gomock.Any()).Return([]*entity.CityleagueResultShop{
+			entity.NewCityleagueResultShop(
+				uint(10377), "秋葉原チェルモ", uint(13), "東京都", "台東区上野6-3-15", "http://example.com/",
+				"秋葉原チェルモ", true, 160, firstDate, lastDate,
+			),
+		}, nil)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodGet, "/cityleague_results/shops", nil)
+		r.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+
+		var res dto.CityleagueResultGetShopsResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+
+		require.Equal(t, 1, res.Count)
+		require.Len(t, res.Shops, 1)
+		require.Equal(t, uint(10377), res.Shops[0].ShopId)
+		require.Equal(t, "秋葉原チェルモ", res.Shops[0].ShopName)
+		require.Equal(t, uint(13), res.Shops[0].PrefectureId)
+		require.Equal(t, "東京都", res.Shops[0].PrefectureName)
+		require.Equal(t, "台東区上野6-3-15", res.Shops[0].Address)
+		require.Equal(t, "http://example.com/", res.Shops[0].URL)
+		require.Equal(t, "秋葉原チェルモ", res.Shops[0].EventShopName)
+		require.True(t, res.Shops[0].Listed)
+		require.Equal(t, 160, res.Shops[0].EventCount)
+		require.True(t, firstDate.Equal(res.Shops[0].FirstDate))
+		require.True(t, lastDate.Equal(res.Shops[0].LastDate))
+	})
+
+	t.Run("正常系_結果が無ければ空の配列を返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindShops(gomock.Any()).Return([]*entity.CityleagueResultShop{}, nil)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodGet, "/cityleague_results/shops", nil)
+		r.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		// null ではなく [] で返す(受け取る側が配列として回せるように)
+		require.Contains(t, w.Body.String(), `"shops":[]`)
+	})
+
+	t.Run("異常系_取得に失敗したら500を返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindShops(gomock.Any()).Return(nil, errors.New("db error"))
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodGet, "/cityleague_results/shops", nil)
+		r.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusInternalServerError, w.Code)
+	})
+}
+
+// 店舗と、その店舗で開催された結果のあるイベントを優勝者つきで返す。
+func test_CityleagueResultController_GetShopEvents(t *testing.T) {
+	r := gin.Default()
+	_, mockUsecase := setup4TestCityleagueResultController(t, r)
+
+	eventDate := time.Date(2026, 12, 24, 0, 0, 0, 0, time.Local)
+
+	t.Run("正常系_店舗とイベントを返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindShopEvents(gomock.Any(), uint(10377)).Return(
+			entity.NewCityleagueResultShop(
+				uint(10377), "秋葉原チェルモ", uint(13), "東京都", "台東区上野6-3-15", "",
+				"秋葉原チェルモ", true, 2, eventDate, eventDate,
+			),
+			[]*entity.CityleagueResultShopEvent{
+				entity.NewCityleagueResultShopEvent(uint(1170115), "2027s2", uint(1), eventDate, "ソラ", "kVVFvV-Vn0Idc-fvvFwk"),
+				// 1位の行が無いイベントは、優勝者が空のまま返す
+				entity.NewCityleagueResultShopEvent(uint(1170116), "2027s2", uint(3), eventDate, "", ""),
+			},
+			nil,
+		)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodGet, "/cityleague_results/shops/10377", nil)
+		r.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+
+		var res dto.CityleagueResultGetShopEventsResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+
+		require.Equal(t, uint(10377), res.Shop.ShopId)
+		require.Equal(t, "秋葉原チェルモ", res.Shop.ShopName)
+		require.Equal(t, 2, res.Shop.EventCount)
+		require.Equal(t, 2, res.Count)
+		require.Len(t, res.Events, 2)
+		require.Equal(t, uint(1170115), res.Events[0].OfficialEventId)
+		require.Equal(t, "2027s2", res.Events[0].CityleagueScheduleId)
+		require.Equal(t, uint(1), res.Events[0].LeagueType)
+		require.True(t, eventDate.Equal(res.Events[0].Date))
+		require.Equal(t, "ソラ", res.Events[0].PlayerName)
+		require.Equal(t, "kVVFvV-Vn0Idc-fvvFwk", res.Events[0].DeckCode)
+		require.Equal(t, "", res.Events[1].PlayerName)
+		require.Equal(t, "", res.Events[1].DeckCode)
+	})
+
+	t.Run("異常系_店舗が無い・結果のあるイベントが無いときは404を返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindShopEvents(gomock.Any(), uint(99999)).Return(nil, nil, apperror.ErrRecordNotFound)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodGet, "/cityleague_results/shops/99999", nil)
+		r.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusNotFound, w.Code)
+	})
+
+	t.Run("異常系_店舗IDが数字でない・0以下のときは400を返す", func(t *testing.T) {
+		for _, shopId := range []string{"abc", "0", "-1", "1.5"} {
+			w := httptest.NewRecorder()
+			req, _ := http.NewRequest(http.MethodGet, "/cityleague_results/shops/"+shopId, nil)
+			r.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusBadRequest, w.Code, shopId)
+		}
+	})
+
+	t.Run("異常系_取得に失敗したら500を返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindShopEvents(gomock.Any(), uint(10377)).Return(nil, nil, errors.New("db error"))
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodGet, "/cityleague_results/shops/10377", nil)
+		r.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusInternalServerError, w.Code)
 	})
 }

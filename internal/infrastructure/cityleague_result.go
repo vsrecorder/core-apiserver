@@ -2,6 +2,8 @@ package infrastructure
 
 import (
 	"context"
+	"sort"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -152,6 +154,248 @@ func (i *CityleagueResult) FindWinners(
 	}
 
 	return ret, nil
+}
+
+// cityleagueResultShopRow は FindShops・FindShopEvents の店舗の行を受けるスキャン用の行。
+type cityleagueResultShopRow struct {
+	ShopId         uint
+	ShopName       string
+	PrefectureId   uint
+	PrefectureName string
+	Address        string
+	Url            string
+	EventShopName  string
+	// いちばん新しいイベントの住所(都道府県から始まる)。店舗マスタに無い店舗の都道府県・住所を埋めるのに使う
+	EventAddress string
+	EventCount   int
+	FirstDate    time.Time
+	LastDate     time.Time
+	// 店舗マスタに名前のある店舗か(fillUnlistedShops が埋める。SQL の列ではない)
+	Listed bool `gorm:"-"`
+}
+
+func newCityleagueResultShopEntity(row *cityleagueResultShopRow) *entity.CityleagueResultShop {
+	return entity.NewCityleagueResultShop(
+		row.ShopId,
+		row.ShopName,
+		row.PrefectureId,
+		row.PrefectureName,
+		row.Address,
+		row.Url,
+		row.EventShopName,
+		row.Listed,
+		row.EventCount,
+		row.FirstDate,
+		row.LastDate,
+	)
+}
+
+// shopsOfEvents は、イベント単位に畳んだ結果(official_event_id・event_date)を店舗ごとに数える問い合わせを返す。
+//
+// 店舗名・住所・URL は店舗マスタ(shops)の今の値。イベントの側の店舗名(official_events.shop_name)は
+// 開催当時の表記のままなので、いちばん新しいイベントのものを event_shop_name として別に返す
+// (同じイベントの住所 event_address は、店舗マスタに無い店舗を fillUnlistedShops で埋めるのに使う)。
+// id = 0 は「株式会社ポケモン」(大型大会の主催者)で、店舗ではないので除く(Shop.Find と同じ)。
+func (i *CityleagueResult) shopsOfEvents(events *gorm.DB) *gorm.DB {
+	return i.db.Table("(?) AS events", events).
+		Select(
+			"shops.id AS shop_id, shops.name AS shop_name, shops.prefecture_id AS prefecture_id," +
+				" COALESCE(prefectures.name, '') AS prefecture_name," +
+				" COALESCE(shops.address, '') AS address, COALESCE(shops.url, '') AS url," +
+				" COALESCE((ARRAY_AGG(official_events.shop_name ORDER BY events.event_date DESC, events.official_event_id DESC))[1], '') AS event_shop_name," +
+				" COALESCE((ARRAY_AGG(official_events.address ORDER BY events.event_date DESC, events.official_event_id DESC))[1], '') AS event_address," +
+				" COUNT(*) AS event_count, MIN(events.event_date) AS first_date, MAX(events.event_date) AS last_date",
+		).
+		Joins("JOIN official_events ON official_events.id = events.official_event_id").
+		Joins("JOIN shops ON shops.id = official_events.shop_id").
+		Joins("LEFT JOIN prefectures ON prefectures.id = shops.prefecture_id").
+		Where("shops.id > 0").
+		Group("shops.id, prefectures.name")
+}
+
+// prefectureRow は fillUnlistedShops が都道府県名を引くためのスキャン用の行。
+type prefectureRow struct {
+	Id   uint
+	Name string
+}
+
+// fillUnlistedShops は、店舗マスタに名前・都道府県の無い店舗を、いちばん新しいイベントの表記で埋める。
+//
+// 公式サイトの店舗一覧から外れた店舗は、shops に行は残るが名前・住所が空・都道府県が 0(不明)になる。
+// そのままでは「名前の無い、不明の店舗」になるので、名前はイベントの店舗名、都道府県と住所は
+// イベントの住所(「千葉県習志野市…」のように都道府県から始まる)から求める。
+// 都道府県の一覧は、埋める店舗があるときだけ引く。
+func (i *CityleagueResult) fillUnlistedShops(ctx context.Context, rows []*cityleagueResultShopRow) error {
+	needPrefectures := false
+	for _, row := range rows {
+		row.Listed = row.ShopName != ""
+		if !row.Listed {
+			row.ShopName = row.EventShopName
+		}
+		if row.PrefectureId == 0 {
+			needPrefectures = true
+		}
+	}
+
+	if !needPrefectures {
+		return nil
+	}
+
+	var prefectures []*prefectureRow
+	if tx := i.db.Table("prefectures").Select("id, name").Where("id > 0").Order("id ASC").Scan(&prefectures); tx.Error != nil {
+		logError(ctx, tx.Error)
+		return tx.Error
+	}
+
+	for _, row := range rows {
+		if row.PrefectureId != 0 {
+			continue
+		}
+
+		for _, prefecture := range prefectures {
+			if !strings.HasPrefix(row.EventAddress, prefecture.Name) {
+				continue
+			}
+
+			row.PrefectureId = prefecture.Id
+			row.PrefectureName = prefecture.Name
+			if row.Address == "" {
+				row.Address = strings.TrimSpace(strings.TrimPrefix(row.EventAddress, prefecture.Name))
+			}
+			break
+		}
+	}
+
+	return nil
+}
+
+func (i *CityleagueResult) FindShops(
+	ctx context.Context,
+) ([]*entity.CityleagueResultShop, error) {
+	// 入賞者の行(10万行ほど)をイベント単位に畳んでから、店舗を結合して数える(FindEvents と同じ順序)
+	events := i.db.Model(&model.CityleagueResult{}).
+		Select("official_event_id, MIN(event_date) AS event_date").
+		Group("official_event_id")
+
+	var rows []*cityleagueResultShopRow
+	if tx := i.shopsOfEvents(events).Scan(&rows); tx.Error != nil {
+		logError(ctx, tx.Error)
+		return nil, tx.Error
+	}
+
+	if err := i.fillUnlistedShops(ctx, rows); err != nil {
+		return nil, err
+	}
+
+	// 都道府県は上で埋め直すので、並べ替えは SQL ではなくここで行う。
+	// 都道府県順(分からない店舗は最後)・件数の多い順・店舗ID順
+	sort.SliceStable(rows, func(a, b int) bool {
+		if rows[a].PrefectureId != rows[b].PrefectureId {
+			if rows[a].PrefectureId == 0 || rows[b].PrefectureId == 0 {
+				return rows[b].PrefectureId == 0
+			}
+			return rows[a].PrefectureId < rows[b].PrefectureId
+		}
+		if rows[a].EventCount != rows[b].EventCount {
+			return rows[a].EventCount > rows[b].EventCount
+		}
+		return rows[a].ShopId < rows[b].ShopId
+	})
+
+	ret := []*entity.CityleagueResultShop{}
+	for _, row := range rows {
+		ret = append(ret, newCityleagueResultShopEntity(row))
+	}
+
+	return ret, nil
+}
+
+// cityleagueResultShopEventRow は FindShopEvents のイベントの行を受けるスキャン用の行。
+type cityleagueResultShopEventRow struct {
+	OfficialEventId      uint
+	CityleagueScheduleId string
+	LeagueType           uint
+	EventDate            time.Time
+	PlayerName           string
+	DeckCode             string
+}
+
+func (i *CityleagueResult) FindShopEvents(
+	ctx context.Context,
+	shopId uint,
+) (*entity.CityleagueResultShop, []*entity.CityleagueResultShopEvent, error) {
+	// その店舗の公式イベントから入る(索引 idx_official_events_shop_id_date)。入賞者の行は
+	// イベントごとに同じ値(シーズン・リーグ・開催日)を持つので、MIN で1行に畳む
+	events := i.db.Table("cityleague_results").
+		Select(
+			"cityleague_results.official_event_id AS official_event_id,"+
+				" MIN(cityleague_results.cityleague_schedule_id) AS cityleague_schedule_id,"+
+				" MIN(cityleague_results.league_type) AS league_type,"+
+				" MIN(cityleague_results.event_date) AS event_date",
+		).
+		Joins("JOIN official_events AS shop_events ON shop_events.id = cityleague_results.official_event_id").
+		Where("shop_events.shop_id = ?", shopId).
+		Group("cityleague_results.official_event_id")
+
+	var shopRows []*cityleagueResultShopRow
+	if tx := i.shopsOfEvents(events).Scan(&shopRows); tx.Error != nil {
+		logError(ctx, tx.Error)
+		return nil, nil, tx.Error
+	}
+
+	// 店舗が無い・結果のあるイベントが無い(どちらも、その店舗のページは存在しない)
+	if len(shopRows) == 0 {
+		return nil, nil, apperror.ErrRecordNotFound
+	}
+
+	if err := i.fillUnlistedShops(ctx, shopRows); err != nil {
+		return nil, nil, err
+	}
+
+	// 優勝者は LEFT JOIN で付ける。1位の行が無いイベント(取り込みの不整合)も、店舗の件数
+	// (上の event_count)と食い違わないように落とさない。名前は players が持ち、取り込みが遅れて
+	// 行が無いこともあるので、こちらも LEFT JOIN(名前は空文字)
+	var rows []*cityleagueResultShopEventRow
+	if tx := i.db.Table("(?) AS events", events).
+		Select(
+			"events.official_event_id AS official_event_id,"+
+				" events.cityleague_schedule_id AS cityleague_schedule_id,"+
+				" events.league_type AS league_type, events.event_date AS event_date,"+
+				" COALESCE(players.name, '') AS player_name,"+
+				" COALESCE(winners.deck_code, '') AS deck_code",
+		).
+		Joins(
+			"LEFT JOIN cityleague_results AS winners"+
+				" ON winners.official_event_id = events.official_event_id AND winners.rank = ?",
+			1,
+		).
+		Joins("LEFT JOIN players ON players.id = winners.player_id").
+		Order("events.event_date DESC, events.official_event_id ASC, winners.player_id ASC").
+		Scan(&rows); tx.Error != nil {
+		logError(ctx, tx.Error)
+		return nil, nil, tx.Error
+	}
+
+	ret := []*entity.CityleagueResultShopEvent{}
+	var lastEventId uint
+	for _, row := range rows {
+		// 同じイベントに1位が2行あっても(取り込みの不整合)、先頭の1人だけを使う
+		if len(ret) > 0 && row.OfficialEventId == lastEventId {
+			continue
+		}
+		lastEventId = row.OfficialEventId
+
+		ret = append(ret, entity.NewCityleagueResultShopEvent(
+			row.OfficialEventId,
+			row.CityleagueScheduleId,
+			row.LeagueType,
+			row.EventDate,
+			row.PlayerName,
+			row.DeckCode,
+		))
+	}
+
+	return newCityleagueResultShopEntity(shopRows[0]), ret, nil
 }
 
 // playerCityleagueResultRow は FindByPlayerId の結合結果を受けるスキャン用の行。

@@ -19,6 +19,7 @@ const (
 	CityleagueResultsPath       = "/cityleague_results"
 	CityleagueResultEventsPath  = "/events"
 	CityleagueResultWinnersPath = "/winners"
+	CityleagueResultShopsPath   = "/shops"
 )
 
 type CityleagueResult struct {
@@ -54,6 +55,15 @@ func (c *CityleagueResult) RegisterRoute(relativePath string) {
 		CityleagueResultWinnersPath,
 		validation.CityleagueResultGetWinnersMiddleware(),
 		c.GetWinners,
+	)
+	r.GET(
+		CityleagueResultShopsPath,
+		c.GetShops,
+	)
+	r.GET(
+		CityleagueResultShopsPath+"/:shop_id",
+		validation.CityleagueResultGetShopEventsMiddleware(),
+		c.GetShopEvents,
 	)
 }
 
@@ -91,6 +101,45 @@ func (c *CityleagueResult) GetWinners(ctx *gin.Context) {
 	}
 
 	res := presenter.NewCityleagueResultGetWinnersResponse(len(cityleagueResultWinners), cityleagueResultWinners)
+
+	ctx.JSON(http.StatusOK, res)
+}
+
+// GetShops は、結果が登録されているイベントを開催した店舗を、件数と開催日の幅つきで返す。
+// webapp の「店舗から探す」の索引と、サイトマップに使う。
+//
+// 店舗マスタも結果も公式サイトが公開している情報なので、ほかの結果の API と同じく認証は要求しない。
+func (c *CityleagueResult) GetShops(ctx *gin.Context) {
+	cityleagueResultShops, err := c.usecase.FindShops(ctx.Request.Context())
+	if err != nil {
+		apierror.ErrInternalServerError.JSON(ctx, err)
+		return
+	}
+
+	res := presenter.NewCityleagueResultGetShopsResponse(cityleagueResultShops)
+
+	ctx.JSON(http.StatusOK, res)
+}
+
+// GetShopEvents は、店舗と、その店舗で開催された結果のあるイベントを優勝者(1位)つきで返す。
+// webapp の店舗ごとのページに使う。イベントの一覧(/events)は店舗を一部の行にしか付けず、
+// 公式イベントは 186 日ぶんずつしか引けないので、店舗を指定して全期間を1回で引けるようにする。
+// 1店舗のイベントは多くて 200 件ほど(2026-12 時点の最多は 160 件)。
+func (c *CityleagueResult) GetShopEvents(ctx *gin.Context) {
+	shopId := helper.GetShopId(ctx)
+
+	cityleagueResultShop, cityleagueResultShopEvents, err := c.usecase.FindShopEvents(ctx.Request.Context(), shopId)
+	if err != nil {
+		if errors.Is(err, apperror.ErrRecordNotFound) {
+			apierror.ErrNotFound.JSON(ctx, err)
+			return
+		}
+
+		apierror.ErrInternalServerError.JSON(ctx, err)
+		return
+	}
+
+	res := presenter.NewCityleagueResultGetShopEventsResponse(cityleagueResultShop, cityleagueResultShopEvents)
 
 	ctx.JSON(http.StatusOK, res)
 }

@@ -29,6 +29,21 @@ type CityleagueResultInterface interface {
 		toDate time.Time,
 	) ([]*entity.CityleagueResultWinner, error)
 
+	// FindShops は、結果が登録されているイベントを開催した店舗を、件数と開催日の幅つきで返す。
+	// 都道府県順(都道府県の分からない店舗は最後)・件数の多い順・店舗ID順に並べる。
+	// 結果が1件も無ければ空スライスを返す。
+	FindShops(
+		ctx context.Context,
+	) ([]*entity.CityleagueResultShop, error)
+
+	// FindShopEvents は、店舗と、その店舗で開催された結果のあるイベントを優勝者(1位)つきで返す。
+	// イベントは開催日の新しい順・イベントID順。1位の行が無いイベントも、優勝者を空にして返す。
+	// 店舗が無い・その店舗に結果のあるイベントが無い場合は apperror.ErrRecordNotFound を返す。
+	FindShopEvents(
+		ctx context.Context,
+		shopId uint,
+	) (*entity.CityleagueResultShop, []*entity.CityleagueResultShopEvent, error)
+
 	// FindByPlayerId は playerId の入賞を、開催イベントの情報込みで新しい順に返す。
 	// fromDate と toDate はシーズン期間の半開区間 [fromDate, toDate) を表し、
 	// 共にゼロ値の場合は全期間を対象とする。入賞が無い場合は空スライスを返す

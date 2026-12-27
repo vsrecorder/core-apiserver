@@ -83,6 +83,96 @@ func NewCityleagueResultWinner(
 	}
 }
 
+// CityleagueResultShop は、結果が登録されているシティリーグを開催した店舗(会場)1件と、その件数を表す。
+//
+// webapp の「店舗から探す」(店舗の索引と、店舗ごとの結果の一覧)に使う。イベントの一覧
+// (CityleagueResultEvent)は店舗を一部の行にしか付けず、公式イベントは 186 日ぶんずつしか引けないので、
+// 全期間を店舗ごとに畳んだ形を別に持つ。
+type CityleagueResultShop struct {
+	ShopId uint
+	// 店舗マスタ(shops)の今の店舗名。店舗マスタに名前が無い店舗(Listed が false)は EventShopName と同じ
+	ShopName string
+	// 店舗マスタの都道府県。店舗マスタに無い店舗は、いちばん新しいイベントの住所の先頭から求める
+	// (求められなければ 0・「不明」のまま)
+	PrefectureId   uint
+	PrefectureName string
+	// 都道府県より後ろの住所。店舗マスタの住所で、店舗マスタに無い店舗はいちばん新しいイベントの住所から
+	// 都道府県を除いたもの。どちらも無ければ空文字
+	Address string
+	// 店舗マスタの URL。未登録の店舗は空文字
+	URL string
+	// いちばん新しいイベントに付いていた店舗名。イベントの側は開催当時の表記のままなので、
+	// 店舗マスタの名前(ShopName)と食い違うことがある(移転・改称)
+	EventShopName string
+	// 店舗マスタに名前のある店舗か。公式サイトの店舗一覧から外れた店舗は、行は残るが名前・都道府県・
+	// 住所が空になる(2026-12 時点で、結果のある 252 店舗のうち 8 店舗)
+	Listed bool
+	// 結果が登録されているイベントの数
+	EventCount int
+	// 結果が登録されているイベントの、いちばん古い開催日といちばん新しい開催日
+	FirstDate time.Time
+	LastDate  time.Time
+}
+
+func NewCityleagueResultShop(
+	shopId uint,
+	shopName string,
+	prefectureId uint,
+	prefectureName string,
+	address string,
+	url string,
+	eventShopName string,
+	listed bool,
+	eventCount int,
+	firstDate time.Time,
+	lastDate time.Time,
+) *CityleagueResultShop {
+	return &CityleagueResultShop{
+		ShopId:         shopId,
+		ShopName:       shopName,
+		PrefectureId:   prefectureId,
+		PrefectureName: prefectureName,
+		Address:        address,
+		URL:            url,
+		EventShopName:  eventShopName,
+		Listed:         listed,
+		EventCount:     eventCount,
+		FirstDate:      firstDate,
+		LastDate:       lastDate,
+	}
+}
+
+// CityleagueResultShopEvent は、店舗で開催されたイベント1件と、その優勝者(1位)を表す。
+type CityleagueResultShopEvent struct {
+	OfficialEventId uint
+	// デッキの種類(バトラボの分類)が付くシーズンかどうかを、受け取った側が見分けるのに使う
+	CityleagueScheduleId string
+	LeagueType           uint
+	EventDate            time.Time
+	// 1位の行が無いイベント・players に行が無い選手(名前の取り込みの遅れ)は空文字
+	PlayerName string
+	// 1位の行が無いイベントは空文字
+	DeckCode string
+}
+
+func NewCityleagueResultShopEvent(
+	officialEventId uint,
+	cityleagueScheduleId string,
+	leagueType uint,
+	eventDate time.Time,
+	playerName string,
+	deckCode string,
+) *CityleagueResultShopEvent {
+	return &CityleagueResultShopEvent{
+		OfficialEventId:      officialEventId,
+		CityleagueScheduleId: cityleagueScheduleId,
+		LeagueType:           leagueType,
+		EventDate:            eventDate,
+		PlayerName:           playerName,
+		DeckCode:             deckCode,
+	}
+}
+
 // PlayerCityleagueResult は「あるプレイヤーIDの入賞1件」を、開催イベントの情報込みで表す。
 //
 // イベント単位でまとめる CityleagueResult と違い、入賞1件を1要素として扱う。

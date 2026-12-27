@@ -132,6 +132,37 @@ func (mr *MockCityleagueResultInterfaceMockRecorder) FindEvents(ctx, leagueType,
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindEvents", reflect.TypeOf((*MockCityleagueResultInterface)(nil).FindEvents), ctx, leagueType, fromDate, toDate)
 }
 
+// FindShopEvents mocks base method.
+func (m *MockCityleagueResultInterface) FindShopEvents(ctx context.Context, shopId uint) (*entity.CityleagueResultShop, []*entity.CityleagueResultShopEvent, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindShopEvents", ctx, shopId)
+	ret0, _ := ret[0].(*entity.CityleagueResultShop)
+	ret1, _ := ret[1].([]*entity.CityleagueResultShopEvent)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// FindShopEvents indicates an expected call of FindShopEvents.
+func (mr *MockCityleagueResultInterfaceMockRecorder) FindShopEvents(ctx, shopId any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindShopEvents", reflect.TypeOf((*MockCityleagueResultInterface)(nil).FindShopEvents), ctx, shopId)
+}
+
+// FindShops mocks base method.
+func (m *MockCityleagueResultInterface) FindShops(ctx context.Context) ([]*entity.CityleagueResultShop, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindShops", ctx)
+	ret0, _ := ret[0].([]*entity.CityleagueResultShop)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindShops indicates an expected call of FindShops.
+func (mr *MockCityleagueResultInterfaceMockRecorder) FindShops(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindShops", reflect.TypeOf((*MockCityleagueResultInterface)(nil).FindShops), ctx)
+}
+
 // FindWinners mocks base method.
 func (m *MockCityleagueResultInterface) FindWinners(ctx context.Context, leagueType uint, fromDate, toDate time.Time) ([]*entity.CityleagueResultWinner, error) {
 	m.ctrl.T.Helper()

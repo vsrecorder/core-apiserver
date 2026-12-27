@@ -111,6 +111,19 @@ func CityleagueResultGetWinnersMiddleware() gin.HandlerFunc {
 	}
 }
 
+// CityleagueResultGetShopEventsMiddleware は、店舗ごとの結果の一覧(/shops/:shop_id)のパスを確かめる。
+func CityleagueResultGetShopEventsMiddleware() gin.HandlerFunc {
+	return func(ctx *gin.Context) {
+		shopId, err := helper.ParseParamShopId(ctx)
+		if err != nil {
+			apierror.ErrBadRequest.JSON(ctx, err)
+			return
+		}
+
+		helper.SetShopId(ctx, shopId)
+	}
+}
+
 func CityleagueResultGetByDateMiddleware() gin.HandlerFunc {
 	return func(ctx *gin.Context) {
 		leagueType, err := helper.ParseQueryLeagueType(ctx)

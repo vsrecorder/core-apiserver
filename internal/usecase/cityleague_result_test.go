@@ -16,6 +16,9 @@ import (
 type stubCityleagueResultRepository struct {
 	events  []*entity.CityleagueResultEvent
 	winners []*entity.CityleagueResultWinner
+	shops   []*entity.CityleagueResultShop
+	shop    *entity.CityleagueResultShop
+	shopEvs []*entity.CityleagueResultShopEvent
 	result  *entity.CityleagueResult
 	results []*entity.CityleagueResult
 	err     error
@@ -27,6 +30,14 @@ func (s stubCityleagueResultRepository) FindEvents(ctx context.Context, leagueTy
 
 func (s stubCityleagueResultRepository) FindWinners(ctx context.Context, leagueType uint, fromDate time.Time, toDate time.Time) ([]*entity.CityleagueResultWinner, error) {
 	return s.winners, s.err
+}
+
+func (s stubCityleagueResultRepository) FindShops(ctx context.Context) ([]*entity.CityleagueResultShop, error) {
+	return s.shops, s.err
+}
+
+func (s stubCityleagueResultRepository) FindShopEvents(ctx context.Context, shopId uint) (*entity.CityleagueResultShop, []*entity.CityleagueResultShopEvent, error) {
+	return s.shop, s.shopEvs, s.err
 }
 
 func (s stubCityleagueResultRepository) FindByOfficialEventId(ctx context.Context, officialEventId uint) (*entity.CityleagueResult, error) {
@@ -66,6 +77,28 @@ func TestCityleagueResultUsecase(t *testing.T) {
 
 		require.NoError(t, err)
 		require.Equal(t, winners, ret)
+	})
+
+	t.Run("正常系_FindShopsは店舗の一覧をそのまま返す", func(t *testing.T) {
+		shops := []*entity.CityleagueResultShop{{}}
+		usecase := NewCityleagueResult(stubCityleagueResultRepository{shops: shops})
+
+		ret, err := usecase.FindShops(context.Background())
+
+		require.NoError(t, err)
+		require.Equal(t, shops, ret)
+	})
+
+	t.Run("正常系_FindShopEventsは店舗とイベントをそのまま返す", func(t *testing.T) {
+		shop := &entity.CityleagueResultShop{ShopId: 10377}
+		events := []*entity.CityleagueResultShopEvent{{}}
+		usecase := NewCityleagueResult(stubCityleagueResultRepository{shop: shop, shopEvs: events})
+
+		retShop, retEvents, err := usecase.FindShopEvents(context.Background(), 10377)
+
+		require.NoError(t, err)
+		require.Equal(t, shop, retShop)
+		require.Equal(t, events, retEvents)
 	})
 
 	t.Run("正常系_FindByOfficialEventIdは指定イベントの結果を返す", func(t *testing.T) {

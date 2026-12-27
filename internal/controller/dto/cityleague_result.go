@@ -48,6 +48,45 @@ type CityleagueResultGetWinnersResponse struct {
 	Winners []*CityleagueResultWinnerResponse `json:"winners"`
 }
 
+// CityleagueResultShopResponse は、結果が登録されているシティリーグを開催した店舗(会場)1件。
+type CityleagueResultShopResponse struct {
+	ShopId         uint   `json:"shop_id"`
+	ShopName       string `json:"shop_name"`
+	PrefectureId   uint   `json:"prefecture_id"`
+	PrefectureName string `json:"prefecture_name"`
+	// 都道府県より後ろの住所
+	Address string `json:"address"`
+	URL     string `json:"url"`
+	// いちばん新しいイベントに付いていた店舗名(開催当時の表記)
+	EventShopName string `json:"event_shop_name"`
+	// 店舗マスタに名前のある店舗か。false の店舗は、名前・都道府県・住所をイベントの表記から埋めてある
+	Listed     bool      `json:"listed"`
+	EventCount int       `json:"event_count"`
+	FirstDate  time.Time `json:"first_date"`
+	LastDate   time.Time `json:"last_date"`
+}
+
+type CityleagueResultGetShopsResponse struct {
+	Count int                             `json:"count"`
+	Shops []*CityleagueResultShopResponse `json:"shops"`
+}
+
+// CityleagueResultShopEventResponse は、店舗で開催されたイベント1件と、その優勝者(1位)。
+type CityleagueResultShopEventResponse struct {
+	OfficialEventId      uint      `json:"official_event_id"`
+	CityleagueScheduleId string    `json:"cityleague_schedule_id"`
+	LeagueType           uint      `json:"league_type"`
+	Date                 time.Time `json:"date"`
+	PlayerName           string    `json:"player_name"`
+	DeckCode             string    `json:"deck_code"`
+}
+
+type CityleagueResultGetShopEventsResponse struct {
+	Shop   *CityleagueResultShopResponse        `json:"shop"`
+	Count  int                                  `json:"count"`
+	Events []*CityleagueResultShopEventResponse `json:"events"`
+}
+
 type CityleagueResultGetResponse struct {
 	LeagueType   uint                   `json:"league_type"`
 	FromDate     time.Time              `json:"from_date"`

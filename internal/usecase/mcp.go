@@ -106,7 +106,8 @@ type McpInterface interface {
 
 	// GetDeckCards は、userId が自分のデッキに登録したデッキコードのカードリストを返す。
 	// 登録していないコード(他人だけが登録したコード・削除したバージョンのコードを含む)は、
-	// 公式サイトへ問い合わせずに apperror.ErrRecordNotFound を返す。
+	// 公式サイトへ問い合わせずに *entity.McpUnownedDeckCodeError を返す(errors.Is で
+	// apperror.ErrRecordNotFound と判定でき、Kind に断ったコードの種類が入る)。
 	// 公式サイトに無いコードは apperror.ErrDeckCodeInvalid、デッキとして読めなかったものは
 	// apperror.ErrDeckUnreadable を返す。
 	GetDeckCards(
@@ -553,8 +554,16 @@ func (u *Mcp) GetDeckCards(
 	if err != nil {
 		if !errors.Is(err, apperror.ErrRecordNotFound) {
 			logError(ctx, err)
+			return nil, err
 		}
-		return nil, err
+
+		// 断ったコードがどこから来たのかを運営者が追えるよう、種類を添える(controller がログに残す)。
+		// 種類を調べられなくても、断ること自体は変えない。
+		kind, classifyErr := u.deckRepository.ClassifyUnownedDeckCode(ctx, deckCode, userId)
+		if classifyErr != nil {
+			kind = entity.McpRejectedDeckCodeLookupFailed
+		}
+		return nil, &entity.McpUnownedDeckCodeError{Kind: kind}
 	}
 
 	list, err := u.deckCardRepository.FindDeckCardList(ctx, deckCode)

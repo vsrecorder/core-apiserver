@@ -227,7 +227,7 @@ journalctl --disk-usage                                       # journald が使�
 
 残る期間は journald の上限で決まる(`/etc/systemd/journald.conf` の `SystemMaxUse`。既定はディスクの 10%、最大 4GiB。ホストのほかのログと分け合う)。`/var/log/journal` が無いホストでは、journald はメモリにだけ持ち、再起動で消える。
 
-MCP のツールの呼び出しは、終わったときに `mcp tool call finished` の 1 行を残す(`tool`・`outcome`(ok / error)・`duration_ms`・成功なら `result_bytes`・失敗なら `reason`・`user_agent`・`uid`・`api_token_id`)。引数と結果の中身は残さない。集計は `jq` で行う(無ければ `sudo apt install jq`)。
+MCP のツールの呼び出しは、終わったときに `mcp tool call finished` の 1 行を残す(`tool`・`outcome`(ok / error)・`duration_ms`・成功なら `result_bytes`・失敗なら `reason`・`user_agent`・`uid`・`api_token_id`)。引数と結果の中身は残さない。`get_deck_cards` が「利用者のデッキに登録されていません」と断ったときは、断ったコードの種類 `rejected_deck_code` も残す(`deleted_version` 本人が削除したバージョン・`deleted_deck` 本人が削除したデッキ・`stray_version` 他人のデッキに付いた本人のバージョン・`other_user` 他人だけが登録したコード・`unregistered` だれも登録していないコード・`lookup_failed` 調べられなかった。コードそのものは残さず、AI エージェントへの応答にも出さない)。集計は `jq` で行う(無ければ `sudo apt install jq`)。
 
 ```sh
 # ツールごとの呼び出しの数(成功・失敗)
@@ -241,6 +241,9 @@ journalctl -t core-apiserver --since today -o cat | jq -r 'select(.msg=="mcp too
 
 # 探したが 1 件も当たらなかった対戦の検索(0 件の応答は {"matches":[]} の 14 バイト)
 journalctl -t core-apiserver --since today -o cat | jq -c 'select(.msg=="mcp tool call finished" and .tool=="list_matches" and .result_bytes==14)' | wc -l
+
+# get_deck_cards が断ったコードの種類
+journalctl -t core-apiserver --since today -o cat | jq -r 'select(.msg=="mcp tool call finished" and .rejected_deck_code) | .rejected_deck_code' | sort | uniq -c | sort -rn
 
 # 遅かった呼び出し(1 秒以上)
 journalctl -t core-apiserver --since today -o cat | jq -c 'select(.msg=="mcp tool call finished" and .duration_ms>=1000) | {time, tool, duration_ms, outcome}'

@@ -175,6 +175,36 @@ type mcpUIDContextKey struct{}
 // mcpTokenIDContextKey は、認証に使われたトークンの ID を MCP のハンドラへ渡すための context のキー。
 type mcpTokenIDContextKey struct{}
 
+// mcpLogNoteContextKey は、ツールの中から「呼び出しが終わったときの1行」に欄を足すための context のキー。
+type mcpLogNoteContextKey struct{}
+
+// mcpLogNote は、ツールの呼び出し1回のあいだに、完了の1行(logMcpToolCallFinished)へ足す欄を貯める。
+// ミドルウェアが tools/call ごとに1つ作って ctx に入れ、ツールは addMcpLogAttr で足す。
+type mcpLogNote struct {
+	mu    sync.Mutex
+	attrs []any
+}
+
+// addMcpLogAttr は、いま処理しているツールの呼び出しの完了の1行に欄を足す。
+// 引数や結果の中身(利用者が入力した値)は渡さないこと(種類のような決まった値だけ)。
+// ctx に入れ物が無い(tools/call 以外・テストで直接呼んだ)ときは何もしない。
+func addMcpLogAttr(ctx context.Context, attr slog.Attr) {
+	note, ok := ctx.Value(mcpLogNoteContextKey{}).(*mcpLogNote)
+	if !ok || note == nil {
+		return
+	}
+	note.mu.Lock()
+	defer note.mu.Unlock()
+	note.attrs = append(note.attrs, attr)
+}
+
+// mcpLogNoteAttrs は、貯めた欄の写しを返す。
+func mcpLogNoteAttrs(note *mcpLogNote) []any {
+	note.mu.Lock()
+	defer note.mu.Unlock()
+	return append([]any(nil), note.attrs...)
+}
+
 /*
  * McpToolCallsPerMinute は、個人用アクセストークン1本が1分間に呼べるツールの数。
  *
@@ -597,8 +627,12 @@ func (c *Mcp) newServer(uid string, tokenId string) *mcp.Server {
 					userAgent = extra.Header.Get("User-Agent")
 				}
 
+				// ツールが完了の1行に欄を足せるよう、入れ物を ctx に入れる(addMcpLogAttr を参照)。
+				note := &mcpLogNote{}
+				ctx = context.WithValue(ctx, mcpLogNoteContextKey{}, note)
+
 				defer func() {
-					logMcpToolCallFinished(ctx, attrs, startedAt, userAgent, result, err)
+					logMcpToolCallFinished(ctx, append(attrs[:len(attrs):len(attrs)], mcpLogNoteAttrs(note)...), startedAt, userAgent, result, err)
 				}()
 			}
 
@@ -1105,7 +1139,12 @@ func (c *Mcp) getDeckCards(
 	if err != nil {
 		switch {
 		// 他人だけが登録したコードかどうかも教えない(本人のデッキに無い、とだけ返す)。
+		// 断ったコードの種類は、運営者が出どころを追えるようログにだけ残す(コードそのものは残さない)。
 		case errors.Is(err, apperror.ErrRecordNotFound):
+			var unowned *entity.McpUnownedDeckCodeError
+			if errors.As(err, &unowned) {
+				addMcpLogAttr(ctx, slog.String("rejected_deck_code", string(unowned.Kind)))
+			}
 			return nil, errors.New("このデッキコードは、利用者のデッキに登録されていません。list_decks の deck_code か、get_deck の versions の deck_code を渡してください。")
 		case errors.Is(err, apperror.ErrDeckCodeInvalid):
 			return nil, errors.New("公式サイトに、このデッキコードのデッキが見つかりませんでした(公式サイトで削除された可能性があります)。")
@@ -1695,6 +1734,9 @@ func isMcpIntegerText(text string) bool {
  *                 呼び出しを数えるのに使える
  *   reason        失敗したときに AI エージェントへ返した文言(mcpLogReason を通したもの)
  *   user_agent    クライアントの User-Agent(どの AI から使われているかを見る)
+ *
+ * ツールが addMcpLogAttr で足した欄も載る。いまは get_deck_cards が断ったときの
+ *   rejected_deck_code  断ったコードの種類(entity.McpRejectedDeckCodeKind。コードそのものは残さない)
  *
  * 引数と結果の中身は残さない(検索に使った語やメモを、ログに出さない)。
  */

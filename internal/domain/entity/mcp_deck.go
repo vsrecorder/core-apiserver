@@ -1,6 +1,10 @@
 package entity
 
-import "time"
+import (
+	"time"
+
+	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
+)
 
 /*
  * 外部の AI エージェントへ MCP で返す、デッキと成績の読み取り用の姿
@@ -209,6 +213,42 @@ type McpDeckCodeVersion struct {
 	CreatedOn string
 	// Latest が true なら、そのデッキの最新のバージョン。
 	Latest bool
+}
+
+// McpRejectedDeckCodeKind は、get_deck_cards が「本人のデッキに登録されていない」と断ったコードの種類。
+// 運営者が出どころを追うためにログへ残すだけで、AI エージェントへの応答には出さない
+// (他人が登録したコードかどうかを、応答で明かさない)。
+type McpRejectedDeckCodeKind string
+
+const (
+	// McpRejectedDeckCodeDeletedVersion は、本人が削除したバージョンのコード(デッキは残っている)。
+	McpRejectedDeckCodeDeletedVersion McpRejectedDeckCodeKind = "deleted_version"
+	// McpRejectedDeckCodeDeletedDeck は、本人が削除したデッキに登録していたコード。
+	McpRejectedDeckCodeDeletedDeck McpRejectedDeckCodeKind = "deleted_deck"
+	// McpRejectedDeckCodeStrayVersion は、本人が登録したバージョンだが、他人のデッキに付いているもの
+	// (以前の不具合の名残。本人のデッキではないので受け付けない)。
+	McpRejectedDeckCodeStrayVersion McpRejectedDeckCodeKind = "stray_version"
+	// McpRejectedDeckCodeOtherUser は、他人だけが登録したコード。
+	McpRejectedDeckCodeOtherUser McpRejectedDeckCodeKind = "other_user"
+	// McpRejectedDeckCodeUnregistered は、だれも登録していないコード。
+	McpRejectedDeckCodeUnregistered McpRejectedDeckCodeKind = "unregistered"
+	// McpRejectedDeckCodeLookupFailed は、種類を調べる問い合わせが失敗したとき。
+	McpRejectedDeckCodeLookupFailed McpRejectedDeckCodeKind = "lookup_failed"
+)
+
+// McpUnownedDeckCodeError は、本人のデッキに登録されていないコードを断ったときのエラー。
+// errors.Is(err, apperror.ErrRecordNotFound) は true のまま(断る理由の扱いは変えない)で、
+// 断ったコードの種類 Kind を運ぶ。
+type McpUnownedDeckCodeError struct {
+	Kind McpRejectedDeckCodeKind
+}
+
+func (e *McpUnownedDeckCodeError) Error() string {
+	return apperror.ErrRecordNotFound.Error() + " (" + string(e.Kind) + ")"
+}
+
+func (e *McpUnownedDeckCodeError) Unwrap() error {
+	return apperror.ErrRecordNotFound
 }
 
 // McpDeckCards はデッキコード1つのカードリストと、そのコードを登録したデッキ。

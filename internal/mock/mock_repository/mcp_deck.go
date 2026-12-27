@@ -41,6 +41,21 @@ func (m *MockMcpDeckInterface) EXPECT() *MockMcpDeckInterfaceMockRecorder {
 	return m.recorder
 }
 
+// ClassifyUnownedDeckCode mocks base method.
+func (m *MockMcpDeckInterface) ClassifyUnownedDeckCode(ctx context.Context, deckCode, userId string) (entity.McpRejectedDeckCodeKind, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClassifyUnownedDeckCode", ctx, deckCode, userId)
+	ret0, _ := ret[0].(entity.McpRejectedDeckCodeKind)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ClassifyUnownedDeckCode indicates an expected call of ClassifyUnownedDeckCode.
+func (mr *MockMcpDeckInterfaceMockRecorder) ClassifyUnownedDeckCode(ctx, deckCode, userId any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClassifyUnownedDeckCode", reflect.TypeOf((*MockMcpDeckInterface)(nil).ClassifyUnownedDeckCode), ctx, deckCode, userId)
+}
+
 // FindByIdAndUserId mocks base method.
 func (m *MockMcpDeckInterface) FindByIdAndUserId(ctx context.Context, id, userId string) (*entity.McpDeck, error) {
 	m.ctrl.T.Helper()

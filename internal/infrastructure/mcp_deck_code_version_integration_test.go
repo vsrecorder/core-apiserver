@@ -98,6 +98,33 @@ func TestIntegrationMcpDeckFindVersionByDeckCodeAndUserId(t *testing.T) {
 		}
 	})
 
+	// 断ったコードの種類(ログにだけ残す)。上で「区別せず見つからない」としたコードを、ここでは区別する。
+	t.Run("正常系_断ったコードの種類を返す", func(t *testing.T) {
+		tests := []struct {
+			code string
+			user string
+			want entity.McpRejectedDeckCodeKind
+		}{
+			{"aaaaaa-444444-aaaaaa", uid, entity.McpRejectedDeckCodeDeletedVersion},
+			{"gggggg-111111-gggggg", uid, entity.McpRejectedDeckCodeDeletedDeck},
+			{"ssssss-111111-ssssss", uid, entity.McpRejectedDeckCodeStrayVersion},
+			{"oooooo-111111-oooooo", uid, entity.McpRejectedDeckCodeOtherUser},
+			// 本人のデッキに付いていても、ほかの人が登録したバージョンは他人のコード
+			{"iiiiii-111111-iiiiii", uid, entity.McpRejectedDeckCodeOtherUser},
+			{"zzzzzz-999999-zzzzzz", uid, entity.McpRejectedDeckCodeUnregistered},
+			// 大文字小文字は区別する(引くときと同じ)
+			{"AAAAAA-111111-AAAAAA", uid, entity.McpRejectedDeckCodeUnregistered},
+			// ほかの人から見ると、本人のコードは他人のコード、自分が本人のデッキに足したものは迷子のバージョン
+			{"aaaaaa-333333-aaaaaa", other, entity.McpRejectedDeckCodeOtherUser},
+			{"iiiiii-111111-iiiiii", other, entity.McpRejectedDeckCodeStrayVersion},
+		}
+		for _, tt := range tests {
+			got, err := repo.ClassifyUnownedDeckCode(ctx, tt.code, tt.user)
+			require.NoError(t, err, tt.code)
+			require.Equal(t, tt.want, got, tt.code)
+		}
+	})
+
 	t.Run("正常系_ほかの人は、自分が登録したコードだけを引ける", func(t *testing.T) {
 		got, err := repo.FindVersionByDeckCodeAndUserId(ctx, "oooooo-111111-oooooo", other)
 		require.NoError(t, err)

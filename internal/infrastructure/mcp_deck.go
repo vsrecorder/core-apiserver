@@ -2,6 +2,7 @@ package infrastructure
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"gorm.io/gorm"
@@ -339,4 +340,51 @@ func (i *McpDeck) FindVersionByDeckCodeAndUserId(
 		CreatedOn: row.CreatedOn,
 		Latest:    row.Latest,
 	}, nil
+}
+
+// mcpUnownedDeckCodeRow は、ClassifyUnownedDeckCode の問い合わせの結果。
+type mcpUnownedDeckCodeRow struct {
+	DeletedVersion bool
+	DeletedDeck    bool
+	StrayVersion   bool
+	OtherUser      bool
+}
+
+func (i *McpDeck) ClassifyUnownedDeckCode(
+	ctx context.Context,
+	deckCode string,
+	userId string,
+) (entity.McpRejectedDeckCodeKind, error) {
+	// 断ったときにだけ流す(deck_codes.code に索引は無いが、断るのは日に数回なので足さない)。
+	// 削除済みの行も数えるので、gorm の論理削除の条件が付かない Raw で書く。
+	var row mcpUnownedDeckCodeRow
+	err := i.db.WithContext(ctx).Raw(`
+		SELECT
+			COALESCE(bool_or(dc.user_id = @uid AND dc.deleted_at IS NOT NULL
+				AND d.user_id = @uid AND d.deleted_at IS NULL), false) AS deleted_version,
+			COALESCE(bool_or(dc.user_id = @uid AND d.user_id = @uid AND d.deleted_at IS NOT NULL), false) AS deleted_deck,
+			COALESCE(bool_or(dc.user_id = @uid AND (d.id IS NULL OR d.user_id <> @uid)), false) AS stray_version,
+			COALESCE(bool_or(dc.user_id <> @uid), false) AS other_user
+		FROM deck_codes AS dc
+		LEFT JOIN decks AS d ON d.id = dc.deck_id
+		WHERE dc.code = @code`,
+		sql.Named("uid", userId), sql.Named("code", deckCode),
+	).Scan(&row).Error
+	if err != nil {
+		logError(ctx, err)
+		return "", wrapError(err)
+	}
+
+	switch {
+	case row.DeletedVersion:
+		return entity.McpRejectedDeckCodeDeletedVersion, nil
+	case row.DeletedDeck:
+		return entity.McpRejectedDeckCodeDeletedDeck, nil
+	case row.StrayVersion:
+		return entity.McpRejectedDeckCodeStrayVersion, nil
+	case row.OtherUser:
+		return entity.McpRejectedDeckCodeOtherUser, nil
+	default:
+		return entity.McpRejectedDeckCodeUnregistered, nil
+	}
 }

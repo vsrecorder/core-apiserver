@@ -34,16 +34,36 @@ func TestMcpUsecase_GetDeckCards(t *testing.T) {
 		require.Equal(t, &entity.McpDeckCards{DeckCode: deckCode, Version: version, List: list}, got)
 	})
 
-	t.Run("異常系_本人のデッキに無いコードは、公式サイトへ問い合わせない", func(t *testing.T) {
+	t.Run("異常系_本人のデッキに無いコードは、公式サイトへ問い合わせず、断ったコードの種類を添える", func(t *testing.T) {
 		u, m := newMcpUsecase(t)
 		ctx := context.Background()
 
 		m.deck.EXPECT().FindVersionByDeckCodeAndUserId(ctx, deckCode, uid).Return(nil, apperror.ErrRecordNotFound)
+		m.deck.EXPECT().ClassifyUnownedDeckCode(ctx, deckCode, uid).Return(entity.McpRejectedDeckCodeDeletedVersion, nil)
 		// m.deckCard の FindDeckCardList は呼ばれない(呼ばれると gomock が落とす)
 
 		_, err := u.GetDeckCards(ctx, uid, deckCode)
 
+		// 断る理由の扱いは今までどおり(見つからない)
 		require.ErrorIs(t, err, apperror.ErrRecordNotFound)
+		var unowned *entity.McpUnownedDeckCodeError
+		require.ErrorAs(t, err, &unowned)
+		require.Equal(t, entity.McpRejectedDeckCodeDeletedVersion, unowned.Kind)
+	})
+
+	t.Run("異常系_断ったコードの種類を調べられなくても、見つからないとして断る", func(t *testing.T) {
+		u, m := newMcpUsecase(t)
+		ctx := context.Background()
+
+		m.deck.EXPECT().FindVersionByDeckCodeAndUserId(ctx, deckCode, uid).Return(nil, apperror.ErrRecordNotFound)
+		m.deck.EXPECT().ClassifyUnownedDeckCode(ctx, deckCode, uid).Return(entity.McpRejectedDeckCodeKind(""), errors.New("connection refused"))
+
+		_, err := u.GetDeckCards(ctx, uid, deckCode)
+
+		require.ErrorIs(t, err, apperror.ErrRecordNotFound)
+		var unowned *entity.McpUnownedDeckCodeError
+		require.ErrorAs(t, err, &unowned)
+		require.Equal(t, entity.McpRejectedDeckCodeLookupFailed, unowned.Kind)
 	})
 
 	t.Run("異常系_持ち主の確認が失敗したら、公式サイトへ問い合わせない", func(t *testing.T) {

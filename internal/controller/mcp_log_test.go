@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"github.com/vsrecorder/core-apiserver/internal/domain/apperror"
 	"github.com/vsrecorder/core-apiserver/internal/domain/entity"
 )
 
@@ -26,6 +27,8 @@ type mcpFinishedLog struct {
 	ResultBytes *int    `json:"result_bytes"`
 	Reason      *string `json:"reason"`
 	UserAgent   string  `json:"user_agent"`
+	// ツールが addMcpLogAttr で足す欄
+	RejectedDeckCode *string `json:"rejected_deck_code"`
 }
 
 // captureMcpLogs は、既定のロガーをテストの間だけ差し替えて、出たログ(JSON の行)を貯める。
@@ -110,6 +113,50 @@ func TestMcpToolCallFinishedLog(t *testing.T) {
 
 		// 結果の中身(デッキ名)はログに出さない
 		require.NotContains(t, buf.String(), "ひみつのデッキ")
+	})
+
+	t.Run("異常系_get_deck_cardsが断ったときは断ったコードの種類を残し、応答とコードには出さない", func(t *testing.T) {
+		const deckCode = "R3yXyy-zFOP23-MpRypy"
+		r, mockUsecase := setup4TestMcpController(t, true)
+		buf := captureMcpLogs(t)
+
+		mockUsecase.EXPECT().GetDeckCards(gomock.Any(), testMcpUID, deckCode).Return(
+			nil, &entity.McpUnownedDeckCodeError{Kind: entity.McpRejectedDeckCodeOtherUser},
+		)
+
+		isError, text, _ := callMcpTool(t, r, testMcpToken, "get_deck_cards", map[string]any{"deck_code": deckCode})
+		require.True(t, isError)
+		// AI エージェントへの応答は今までどおり(他人が登録したコードかどうかは明かさない)
+		require.Equal(t, "このデッキコードは、利用者のデッキに登録されていません。list_decks の deck_code か、get_deck の versions の deck_code を渡してください。", text)
+
+		logs := finishedMcpLogs(t, buf)
+		require.Len(t, logs, 1)
+		require.Equal(t, "get_deck_cards", logs[0].Tool)
+		require.Equal(t, "error", logs[0].Outcome)
+		require.NotNil(t, logs[0].RejectedDeckCode)
+		require.Equal(t, "other_user", *logs[0].RejectedDeckCode)
+		// コードそのものはログに出さない
+		require.NotContains(t, buf.String(), deckCode)
+	})
+
+	t.Run("正常系_種類の無いエラーや、ほかのツールの呼び出しには断ったコードの欄を付けない", func(t *testing.T) {
+		const deckCode = "R3yXyy-zFOP23-MpRypy"
+		r, mockUsecase := setup4TestMcpController(t, true)
+		buf := captureMcpLogs(t)
+
+		mockUsecase.EXPECT().GetDeckCards(gomock.Any(), testMcpUID, deckCode).Return(nil, apperror.ErrRecordNotFound)
+		isError, _, _ := callMcpTool(t, r, testMcpToken, "get_deck_cards", map[string]any{"deck_code": deckCode})
+		require.True(t, isError)
+
+		mockUsecase.EXPECT().ListDecks(gomock.Any(), testMcpUID, gomock.Any()).Return(nil, "", nil)
+		isError, _, _ = callMcpTool(t, r, testMcpToken, "list_decks", map[string]any{})
+		require.False(t, isError)
+
+		logs := finishedMcpLogs(t, buf)
+		require.Len(t, logs, 2)
+		for _, line := range logs {
+			require.Nil(t, line.RejectedDeckCode, line.Tool)
+		}
 	})
 
 	t.Run("異常系_ツールが断った呼び出しはerrorと返した文言を残す", func(t *testing.T) {

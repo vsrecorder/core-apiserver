@@ -53,4 +53,14 @@ type McpDeckInterface interface {
 		deckCode string,
 		userId string,
 	) (*entity.McpDeckCodeVersion, error)
+
+	// ClassifyUnownedDeckCode は、FindVersionByDeckCodeAndUserId が見つからないと返したコードの種類を返す
+	// (運営者がログで出どころを追うためだけに使う)。本人の登録が残っていれば、削除したバージョン・
+	// 削除したデッキ・他人のデッキに付いたバージョンの順に見て、どれでもなく他人の登録があれば other_user、
+	// だれの登録も無ければ unregistered。
+	ClassifyUnownedDeckCode(
+		ctx context.Context,
+		deckCode string,
+		userId string,
+	) (entity.McpRejectedDeckCodeKind, error)
 }

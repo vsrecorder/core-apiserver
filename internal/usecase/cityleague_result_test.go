@@ -32,6 +32,10 @@ func (s stubCityleagueResultRepository) FindWinners(ctx context.Context, leagueT
 	return s.winners, s.err
 }
 
+func (s stubCityleagueResultRepository) FindWinnersByOfficialEventIds(ctx context.Context, officialEventIds []uint) ([]*entity.CityleagueResultWinner, error) {
+	return s.winners, s.err
+}
+
 func (s stubCityleagueResultRepository) FindShops(ctx context.Context) ([]*entity.CityleagueResultShop, error) {
 	return s.shops, s.err
 }
@@ -74,6 +78,16 @@ func TestCityleagueResultUsecase(t *testing.T) {
 		usecase := NewCityleagueResult(stubCityleagueResultRepository{winners: winners})
 
 		ret, err := usecase.FindWinners(context.Background(), 4, now, now)
+
+		require.NoError(t, err)
+		require.Equal(t, winners, ret)
+	})
+
+	t.Run("正常系_FindWinnersByOfficialEventIdsは優勝者の一覧をそのまま返す", func(t *testing.T) {
+		winners := []*entity.CityleagueResultWinner{{}}
+		usecase := NewCityleagueResult(stubCityleagueResultRepository{winners: winners})
+
+		ret, err := usecase.FindWinnersByOfficialEventIds(context.Background(), []uint{1170115})
 
 		require.NoError(t, err)
 		require.Equal(t, winners, ret)

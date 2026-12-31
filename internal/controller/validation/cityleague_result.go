@@ -68,8 +68,38 @@ func CityleagueResultGetEventsMiddleware() gin.HandlerFunc {
 // ずっと軽いが、行は毎シーズン増え続けるので全期間は引かせない。
 const cityleagueResultWinnersRangeMaxDays = 366
 
+// cityleagueResultWinnersMaxEventIds は、優勝者をイベントIDで引くとき(official_event_ids)に1度に並べられる件数の上限。
+//
+// webapp が大会ページの関連リンク・最新の大会の各行に優勝者を添えるのに使う(多くて 20 件ほど)。
+// 1件は索引(idx_cityleague_results_official_event_id)で引く1位の1行だけなので軽いが、URL の長さと
+// IN の並びが際限なく伸びないよう上限を置く。
+const cityleagueResultWinnersMaxEventIds = 100
+
 func CityleagueResultGetWinnersMiddleware() gin.HandlerFunc {
 	return func(ctx *gin.Context) {
+		// イベントIDで引く(official_event_ids)。期間・リーグとは同時に指定させない
+		// (どちらで絞ったのかが曖昧になるため)。
+		officialEventIds, err := helper.ParseQueryOfficialEventIds(ctx)
+		if err != nil {
+			apierror.ErrBadRequest.JSON(ctx, err)
+			return
+		}
+
+		if officialEventIds != nil {
+			if helper.GetQueryFromDate(ctx) != "" || helper.GetQueryToDate(ctx) != "" || helper.GetQueryLeagueType(ctx) != "" {
+				apierror.ErrBadRequest.JSON(ctx)
+				return
+			}
+
+			if len(officialEventIds) > cityleagueResultWinnersMaxEventIds {
+				apierror.ErrBadRequest.JSON(ctx)
+				return
+			}
+
+			helper.SetOfficialEventIds(ctx, officialEventIds)
+			return
+		}
+
 		leagueType, err := helper.ParseQueryLeagueType(ctx)
 		if err != nil {
 			apierror.ErrBadRequest.JSON(ctx, err)

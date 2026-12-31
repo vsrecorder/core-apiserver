@@ -47,6 +47,8 @@ func TestCityleagueResultInfrastructure(t *testing.T) {
 		"FindWinners":                         test_CityleagueResultInfrastructure_FindWinners,
 		"FindWinnersWithLeagueType":           test_CityleagueResultInfrastructure_FindWinnersWithLeagueType,
 		"FindWinnersReturnsEmptySlice":        test_CityleagueResultInfrastructure_FindWinnersReturnsEmptySlice,
+		"FindWinnersByOfficialEventIds":       test_CityleagueResultInfrastructure_FindWinnersByOfficialEventIds,
+		"FindWinnersByOfficialEventIdsEmpty":  test_CityleagueResultInfrastructure_FindWinnersByOfficialEventIdsEmpty,
 		"FindShops":                           test_CityleagueResultInfrastructure_FindShops,
 		"FindShopsReturnsEmptySlice":          test_CityleagueResultInfrastructure_FindShopsReturnsEmptySlice,
 		"FindShopEvents":                      test_CityleagueResultInfrastructure_FindShopEvents,
@@ -141,6 +143,46 @@ func test_CityleagueResultInfrastructure_FindWinnersReturnsEmptySlice(t *testing
 
 	ret, err := r.FindWinners(context.Background(), 0, fromDate, toDate)
 	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+
+	require.NotNil(t, ret)
+	require.Empty(t, ret)
+}
+
+// イベントIDで引くときは、期間の代わりに official_event_id の IN で絞る(並びは FindWinners と同じ)。
+func test_CityleagueResultInfrastructure_FindWinnersByOfficialEventIds(t *testing.T) {
+	r, mock, err := setup4CityleagueResultInfrastructure()
+	require.NoError(t, err)
+
+	rows := sqlmock.NewRows([]string{"official_event_id", "cityleague_schedule_id", "player_name", "deck_code"}).
+		AddRow(uint(1170115), "2027s2", "ソラ", "kVVFvV-Vn0Idc-fvvFwk").
+		AddRow(uint(1170116), "2027s2", "", "QnQgLn-2nEdSg-nHLQnL")
+
+	mock.ExpectQuery(regexp.QuoteMeta(
+		`SELECT cityleague_results.official_event_id AS official_event_id,cityleague_results.cityleague_schedule_id AS cityleague_schedule_id,COALESCE(players.name, '') AS player_name,cityleague_results.deck_code AS deck_code FROM "cityleague_results" LEFT JOIN players ON players.id = cityleague_results.player_id WHERE cityleague_results.rank = $1 AND cityleague_results.official_event_id IN ($2,$3,$4)`+
+			cityleagueResultWinnersOrder,
+	)).WithArgs(1, uint(1170116), uint(1170115), uint(952760)).WillReturnRows(rows)
+
+	ret, err := r.FindWinnersByOfficialEventIds(context.Background(), []uint{1170116, 1170115, 952760})
+	require.NoError(t, err)
+	require.NoError(t, mock.ExpectationsWereMet())
+
+	require.Len(t, ret, 2)
+	require.Equal(t, uint(1170115), ret[0].OfficialEventId)
+	require.Equal(t, "2027s2", ret[0].CityleagueScheduleId)
+	require.Equal(t, "ソラ", ret[0].PlayerName)
+	require.Equal(t, "kVVFvV-Vn0Idc-fvvFwk", ret[0].DeckCode)
+	require.Equal(t, "", ret[1].PlayerName)
+}
+
+// イベントIDが空なら、DB に問い合わせずに空のスライスを返す(IN () は SQL として書けない)。
+func test_CityleagueResultInfrastructure_FindWinnersByOfficialEventIdsEmpty(t *testing.T) {
+	r, mock, err := setup4CityleagueResultInfrastructure()
+	require.NoError(t, err)
+
+	ret, err := r.FindWinnersByOfficialEventIds(context.Background(), nil)
+	require.NoError(t, err)
+	// 期待した問い合わせが1つも無いので、何か流れていればここで落ちる
 	require.NoError(t, mock.ExpectationsWereMet())
 
 	require.NotNil(t, ret)

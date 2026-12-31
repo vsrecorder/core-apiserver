@@ -162,3 +162,18 @@ func (mr *MockCityleagueResultInterfaceMockRecorder) FindWinners(ctx, leagueType
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindWinners", reflect.TypeOf((*MockCityleagueResultInterface)(nil).FindWinners), ctx, leagueType, fromDate, toDate)
 }
+
+// FindWinnersByOfficialEventIds mocks base method.
+func (m *MockCityleagueResultInterface) FindWinnersByOfficialEventIds(ctx context.Context, officialEventIds []uint) ([]*entity.CityleagueResultWinner, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindWinnersByOfficialEventIds", ctx, officialEventIds)
+	ret0, _ := ret[0].([]*entity.CityleagueResultWinner)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindWinnersByOfficialEventIds indicates an expected call of FindWinnersByOfficialEventIds.
+func (mr *MockCityleagueResultInterfaceMockRecorder) FindWinnersByOfficialEventIds(ctx, officialEventIds any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindWinnersByOfficialEventIds", reflect.TypeOf((*MockCityleagueResultInterface)(nil).FindWinnersByOfficialEventIds), ctx, officialEventIds)
+}

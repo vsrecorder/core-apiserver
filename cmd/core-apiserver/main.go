@@ -423,7 +423,7 @@ func main() {
 		infrastructure.NewRecord(db, logger),
 		usecase.NewDeck(
 			infrastructure.NewDeck(db),
-			infrastructure.NewDeckAsset(logger),
+			infrastructure.NewDeckAsset(logger, infrastructure.DeckAssetStorageFromEnv()),
 			infrastructure.NewUserFavoriteDeck(db),
 			infrastructure.NewTag(db),
 			infrastructure.NewTransactionManager(db),
@@ -448,7 +448,7 @@ func main() {
 		usecase.NewDeckCode(
 			infrastructure.NewDeckCode(db),
 			infrastructure.NewDeck(db),
-			infrastructure.NewDeckAsset(logger),
+			infrastructure.NewDeckAsset(logger, infrastructure.DeckAssetStorageFromEnv()),
 			infrastructure.NewTag(db),
 			badgeEvaluation,
 			infrastructure.NewTransactionManager(db),

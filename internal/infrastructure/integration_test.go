@@ -2555,6 +2555,29 @@ func TestIntegrationCityleagueResultFindWinners(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, winners)
 	require.Empty(t, winners)
+
+	// イベントIDで引く。期間の外(952763)も引け、結果の無いID(999999)は含めない。
+	// 並びは渡した順ではなく FindWinners と同じ(開催日の新しい順・イベントID順)で、2位は返さない
+	winners, err = r.FindWinnersByOfficialEventIds(context.Background(), []uint{952760, 999999, 952763, 952762})
+	require.NoError(t, err)
+	require.Len(t, winners, 3)
+
+	require.Equal(t, uint(952763), winners[0].OfficialEventId)
+	require.Equal(t, "8c8Y8x-MWb9Sg-c8a4KD", winners[0].DeckCode)
+	require.Equal(t, "ソラ", winners[0].PlayerName)
+
+	require.Equal(t, uint(952762), winners[1].OfficialEventId)
+	require.Equal(t, "", winners[1].PlayerName)
+	require.Equal(t, "2026s4", winners[1].CityleagueScheduleId)
+
+	require.Equal(t, uint(952760), winners[2].OfficialEventId)
+	require.Equal(t, "kVVFvV-Vn0Idc-fvvFwk", winners[2].DeckCode)
+
+	// 結果の無いIDだけなら空のスライス
+	winners, err = r.FindWinnersByOfficialEventIds(context.Background(), []uint{999999})
+	require.NoError(t, err)
+	require.NotNil(t, winners)
+	require.Empty(t, winners)
 }
 
 // 結果のあるイベントを店舗ごとに数える FindShops と、店舗ごとのイベントを優勝者つきで返す FindShopEvents。

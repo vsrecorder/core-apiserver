@@ -12,6 +12,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -22,9 +24,10 @@ import (
 	"github.com/vsrecorder/core-apiserver/internal/httpclient"
 )
 
+// デッキ画像・結果HTMLの保存先の既定値(本番のオブジェクトストレージ)。
 const (
-	deckAssetBaseEndpoint = "https://s3.isk01.sakurastorage.jp"
-	deckAssetBucket       = "vsrecorder"
+	deckAssetDefaultEndpoint = "https://s3.isk01.sakurastorage.jp"
+	deckAssetDefaultBucket   = "vsrecorder"
 )
 
 // アップロード時のメタデータ。明示しないとオブジェクトストレージは Content-Type を
@@ -57,13 +60,43 @@ type deckAssetS3API interface {
 	PutObject(ctx context.Context, params *s3.PutObjectInput, optFns ...func(*s3.Options)) (*s3.PutObjectOutput, error)
 }
 
+// DeckAssetStorage はデッキ画像・結果HTMLの保存先。
+type DeckAssetStorage struct {
+	Endpoint string
+	Bucket   string
+}
+
+// DeckAssetStorageFromEnv は環境変数 DECK_ASSET_S3_ENDPOINT・DECK_ASSET_S3_BUCKET の保存先を返す。
+// godotenv.Load() の後に呼ぶ必要があるため、パッケージ変数ではなく関数にしている。
+//
+// 開発環境で登録したデッキの画像を、本番の公開ストレージへ書かないための指定。
+// 未設定・空なら本番の保存先になる。アップロードに失敗するとデッキの登録ごと中止されるので、
+// 本番の .env に行が無くても(compose からは空文字が渡る)これまでどおり動く必要がある。
+func DeckAssetStorageFromEnv() DeckAssetStorage {
+	storage := DeckAssetStorage{
+		Endpoint: deckAssetDefaultEndpoint,
+		Bucket:   deckAssetDefaultBucket,
+	}
+
+	if v := strings.TrimRight(os.Getenv("DECK_ASSET_S3_ENDPOINT"), "/"); v != "" {
+		storage.Endpoint = v
+	}
+
+	if v := os.Getenv("DECK_ASSET_S3_BUCKET"); v != "" {
+		storage.Bucket = v
+	}
+
+	return storage
+}
+
 type DeckAsset struct {
 	logger      *slog.Logger
+	storage     DeckAssetStorage
 	newS3Client func(ctx context.Context) (deckAssetS3API, error)
 }
 
-func NewDeckAsset(logger *slog.Logger) repository.DeckAssetInterface {
-	d := &DeckAsset{logger: logger}
+func NewDeckAsset(logger *slog.Logger, storage DeckAssetStorage) repository.DeckAssetInterface {
+	d := &DeckAsset{logger: logger, storage: storage}
 	d.newS3Client = d.defaultS3Client
 
 	return d
@@ -76,18 +109,16 @@ func (i *DeckAsset) defaultS3Client(ctx context.Context) (deckAssetS3API, error)
 		return nil, err
 	}
 
-	baseEndpoint := deckAssetBaseEndpoint
-
 	return s3.NewFromConfig(cfg, func(options *s3.Options) {
-		options.BaseEndpoint = &baseEndpoint
+		options.BaseEndpoint = aws.String(i.storage.Endpoint)
 	}), nil
 }
 
 // isNotFound は指定したキーのオブジェクトが存在するかどうかを返す。
 // オブジェクトが存在する場合(=アップロード済み)はfalseを返す。
-func isNotFound(ctx context.Context, s3client deckAssetS3API, key string) (bool, error) {
+func isNotFound(ctx context.Context, s3client deckAssetS3API, bucket string, key string) (bool, error) {
 	if _, err := s3client.HeadObject(ctx, &s3.HeadObjectInput{
-		Bucket: aws.String(deckAssetBucket),
+		Bucket: aws.String(bucket),
 		Key:    aws.String(key),
 	}); err != nil {
 		var notFound *types.NotFound
@@ -104,6 +135,7 @@ func isNotFound(ctx context.Context, s3client deckAssetS3API, key string) (bool,
 func putObject(
 	ctx context.Context,
 	s3client deckAssetS3API,
+	bucket string,
 	key string,
 	body []byte,
 	contentType string,
@@ -111,7 +143,7 @@ func putObject(
 ) error {
 	_, err := s3client.PutObject(ctx, &s3.PutObjectInput{
 		ACL:          "public-read",
-		Bucket:       aws.String(deckAssetBucket),
+		Bucket:       aws.String(bucket),
 		Key:          aws.String(key),
 		Body:         bytes.NewReader(body),
 		ContentType:  aws.String(contentType),
@@ -134,7 +166,7 @@ func (i *DeckAsset) UploadDeckResultHTML(
 	key := fmt.Sprintf("deck-result_html/%s", deckCode)
 
 	// すでにアップロードされている場合はスキップする
-	notFound, err := isNotFound(ctx, s3client, key)
+	notFound, err := isNotFound(ctx, s3client, i.storage.Bucket, key)
 	if err != nil {
 		logError(ctx, err)
 		return err
@@ -202,7 +234,7 @@ func (i *DeckAsset) UploadDeckResultHTML(
 		return err
 	}
 
-	return putObject(ctx, s3client, key, bodyBytes, deckResultHTMLContentType, deckResultHTMLCacheControl)
+	return putObject(ctx, s3client, i.storage.Bucket, key, bodyBytes, deckResultHTMLContentType, deckResultHTMLCacheControl)
 }
 
 func (i *DeckAsset) UploadDeckImage(
@@ -218,7 +250,7 @@ func (i *DeckAsset) UploadDeckImage(
 	key := fmt.Sprintf("images/decks/%s.jpg", deckCode)
 
 	// すでにアップロードされている場合はスキップする
-	notFound, err := isNotFound(ctx, s3client, key)
+	notFound, err := isNotFound(ctx, s3client, i.storage.Bucket, key)
 	if err != nil {
 		logError(ctx, err)
 		return err
@@ -280,7 +312,7 @@ func (i *DeckAsset) UploadDeckImage(
 		return err
 	}
 
-	return putObject(ctx, s3client, key, imageBytes, deckImageContentType, deckImageCacheControl)
+	return putObject(ctx, s3client, i.storage.Bucket, key, imageBytes, deckImageContentType, deckImageCacheControl)
 }
 
 func convertPNG2JPG(imageBytes []byte) ([]byte, error) {

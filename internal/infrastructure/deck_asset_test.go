@@ -28,6 +28,8 @@ type fakeDeckAssetS3 struct {
 	// CDNがそのまま配信するため、本文だけでなくContent-Type/Cache-Controlも検証できるようにする
 	contentTypes  map[string]string
 	cacheControls map[string]string
+	// 読み書きに指定されたバケット。保存先の指定が両方の操作に効いているかを見る
+	buckets map[string]struct{}
 }
 
 func newFakeDeckAssetS3() *fakeDeckAssetS3 {
@@ -35,12 +37,15 @@ func newFakeDeckAssetS3() *fakeDeckAssetS3 {
 		objects:       map[string][]byte{},
 		contentTypes:  map[string]string{},
 		cacheControls: map[string]string{},
+		buckets:       map[string]struct{}{},
 	}
 }
 
 func (f *fakeDeckAssetS3) HeadObject(ctx context.Context, params *s3.HeadObjectInput, optFns ...func(*s3.Options)) (*s3.HeadObjectOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
+	f.buckets[*params.Bucket] = struct{}{}
 
 	if _, ok := f.objects[*params.Key]; !ok {
 		return nil, &types.NotFound{}
@@ -52,6 +57,8 @@ func (f *fakeDeckAssetS3) HeadObject(ctx context.Context, params *s3.HeadObjectI
 func (f *fakeDeckAssetS3) PutObject(ctx context.Context, params *s3.PutObjectInput, optFns ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
+	f.buckets[*params.Bucket] = struct{}{}
 
 	body, err := io.ReadAll(params.Body)
 	if err != nil {
@@ -88,7 +95,8 @@ func setup4DeckAssetInfrastructure(t *testing.T, handler http.HandlerFunc) (*Dec
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	d := &DeckAsset{
-		logger: logger,
+		logger:  logger,
+		storage: DeckAssetStorage{Endpoint: "http://127.0.0.1:0", Bucket: testDeckAssetBucket},
 		newS3Client: func(ctx context.Context) (deckAssetS3API, error) {
 			return fakeS3, nil
 		},
@@ -96,6 +104,9 @@ func setup4DeckAssetInfrastructure(t *testing.T, handler http.HandlerFunc) (*Dec
 
 	return d, fakeS3
 }
+
+// testDeckAssetBucket は既定のバケットと違う名前にして、指定したバケットが使われることを確かめる
+const testDeckAssetBucket = "test-bucket"
 
 // newTestPNG は1x1のPNG画像を返す。
 func newTestPNG(t *testing.T) []byte {
@@ -130,6 +141,7 @@ func TestDeckAssetInfrastructure(t *testing.T) {
 			// メタデータを付けないとCDNがapplication/octet-streamのまま配信してしまう
 			require.Equal(t, deckResultHTMLContentType, fakeS3.contentTypes[key])
 			require.Equal(t, deckResultHTMLCacheControl, fakeS3.cacheControls[key])
+			require.Equal(t, map[string]struct{}{testDeckAssetBucket: {}}, fakeS3.buckets)
 		})
 
 		t.Run("正常系_アップロード済みなら取得せずスキップする", func(t *testing.T) {
@@ -220,6 +232,7 @@ func TestDeckAssetInfrastructure(t *testing.T) {
 			// Cache-Controlも無いためブラウザが再訪問のたびに再検証してしまう
 			require.Equal(t, deckImageContentType, fakeS3.contentTypes[key])
 			require.Equal(t, deckImageCacheControl, fakeS3.cacheControls[key])
+			require.Equal(t, map[string]struct{}{testDeckAssetBucket: {}}, fakeS3.buckets)
 		})
 
 		t.Run("正常系_アップロード済みなら取得せずスキップする", func(t *testing.T) {
@@ -255,6 +268,70 @@ func TestDeckAssetInfrastructure(t *testing.T) {
 			require.Empty(t, fakeS3.objects)
 		})
 	})
+}
+
+func TestDeckAssetStorageFromEnv(t *testing.T) {
+	// 既定値は定数を使わず書き下す。取り違えると本番でデッキの登録が止まるため、変えたら落ちるようにする
+	production := DeckAssetStorage{Endpoint: "https://s3.isk01.sakurastorage.jp", Bucket: "vsrecorder"}
+
+	for name, tt := range map[string]struct {
+		endpoint string
+		bucket   string
+		expected DeckAssetStorage
+	}{
+		// compose は .env に行が無いとき空文字を渡す
+		"正常系_空なら本番の保存先になる": {"", "", production},
+		"正常系_指定した保存先になる": {
+			"http://127.0.0.1:8333", "vsrecorder-dev",
+			DeckAssetStorage{Endpoint: "http://127.0.0.1:8333", Bucket: "vsrecorder-dev"},
+		},
+		"正常系_接続先の末尾のスラッシュは除く": {
+			"http://127.0.0.1:8333/", "vsrecorder-dev",
+			DeckAssetStorage{Endpoint: "http://127.0.0.1:8333", Bucket: "vsrecorder-dev"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("DECK_ASSET_S3_ENDPOINT", tt.endpoint)
+			t.Setenv("DECK_ASSET_S3_BUCKET", tt.bucket)
+
+			require.Equal(t, tt.expected, DeckAssetStorageFromEnv())
+		})
+	}
+}
+
+// 実際のS3クライアントが、指定した接続先とバケットへ送ることを確かめる。
+// ほかのテストはS3クライアントを差し替えているので、接続先の指定が効いているかは分からない。
+func TestDeckAssetUploadsToConfiguredStorage(t *testing.T) {
+	deckCode := "5dbFbk-uBwjqP-VVk5Vv"
+
+	d, _ := setup4DeckAssetInfrastructure(t, func(w http.ResponseWriter, req *http.Request) {
+		fmt.Fprint(w, testDeckResultHTML)
+	})
+
+	var mu sync.Mutex
+	var requests []string
+	storageServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		requests = append(requests, req.Method+" "+req.URL.Path)
+
+		if req.Method == http.MethodHead {
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(storageServer.Close)
+
+	t.Setenv("AWS_REGION", "jp-north-1")
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+
+	d.storage = DeckAssetStorage{Endpoint: storageServer.URL, Bucket: testDeckAssetBucket}
+	d.newS3Client = d.defaultS3Client
+
+	require.NoError(t, d.UploadDeckResultHTML(context.Background(), deckCode))
+
+	path := "/" + testDeckAssetBucket + "/deck-result_html/" + deckCode
+	require.Equal(t, []string{"HEAD " + path, "PUT " + path}, requests)
 }
 
 func TestConvertPNG2JPG(t *testing.T) {

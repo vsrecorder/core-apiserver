@@ -29,6 +29,14 @@ type CityleagueResultInterface interface {
 		toDate time.Time,
 	) ([]*entity.CityleagueResultWinner, error)
 
+	// FindWinnersByOfficialEventIds は、指定したイベントの優勝者(1位)を FindWinners と同じ並びで返す。
+	// 結果の無いイベント・存在しないイベントは含めない(該当が無ければ空スライス)。
+	// officialEventIds が空のときは DB に問い合わせず空スライスを返す。
+	FindWinnersByOfficialEventIds(
+		ctx context.Context,
+		officialEventIds []uint,
+	) ([]*entity.CityleagueResultWinner, error)
+
 	// FindShops は、結果が登録されているイベントを開催した店舗を、件数と開催日の幅つきで返す。
 	// 都道府県順(都道府県の分からない店舗は最後)・件数の多い順・店舗ID順に並べる。
 	// 結果が1件も無ければ空スライスを返す。

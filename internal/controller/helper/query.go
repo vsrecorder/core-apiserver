@@ -40,6 +40,11 @@ func GetQueryOfficialEventId(ctx *gin.Context) string {
 	return ctx.Query("official_event_id")
 }
 
+// GetQueryOfficialEventIds は、カンマ区切りで並べたイベントIDのクエリ(official_event_ids)を返す。
+func GetQueryOfficialEventIds(ctx *gin.Context) string {
+	return ctx.Query("official_event_ids")
+}
+
 func GetQueryDeckId(ctx *gin.Context) string {
 	return ctx.Query("deck_id")
 }

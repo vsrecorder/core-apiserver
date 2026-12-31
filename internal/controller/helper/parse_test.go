@@ -316,6 +316,51 @@ func TestParseQueryOfficialEventId(t *testing.T) {
 	})
 }
 
+func TestParseQueryOfficialEventIds(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系_未指定ならnilを返す", func(t *testing.T) {
+		ids, err := ParseQueryOfficialEventIds(newTestContext(t, ""))
+		require.NoError(t, err)
+		require.Nil(t, ids)
+	})
+
+	t.Run("正常系_カンマ区切りのIDを並びどおりに返す", func(t *testing.T) {
+		ids, err := ParseQueryOfficialEventIds(newTestContext(t, "official_event_ids=1170116,1170115,952760"))
+		require.NoError(t, err)
+		require.Equal(t, []uint{1170116, 1170115, 952760}, ids)
+	})
+
+	t.Run("正常系_1件だけでも受け付ける", func(t *testing.T) {
+		ids, err := ParseQueryOfficialEventIds(newTestContext(t, "official_event_ids=1170115"))
+		require.NoError(t, err)
+		require.Equal(t, []uint{1170115}, ids)
+	})
+
+	t.Run("正常系_重なったIDは最初の1つにまとめる", func(t *testing.T) {
+		ids, err := ParseQueryOfficialEventIds(newTestContext(t, "official_event_ids=2,1,2,1,3"))
+		require.NoError(t, err)
+		require.Equal(t, []uint{2, 1, 3}, ids)
+	})
+
+	for name, query := range map[string]string{
+		"数値でない":     "official_event_ids=1,abc",
+		"負数":        "official_event_ids=1,-2",
+		"0":         "official_event_ids=0",
+		"空の要素":      "official_event_ids=1,,2",
+		"末尾のカンマ":    "official_event_ids=1,2,",
+		"空白を含む":     "official_event_ids=1,%202",
+		"32ビットを超える": "official_event_ids=4294967296",
+		"小数":        "official_event_ids=1.5",
+		"カンマだけ":     "official_event_ids=,",
+	} {
+		t.Run("異常系_"+name+"ならエラーを返す", func(t *testing.T) {
+			_, err := ParseQueryOfficialEventIds(newTestContext(t, query))
+			require.Error(t, err)
+		})
+	}
+}
+
 func TestParseQueryTypeId(t *testing.T) {
 	t.Parallel()
 

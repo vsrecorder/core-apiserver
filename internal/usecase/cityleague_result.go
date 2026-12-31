@@ -22,6 +22,11 @@ type CityleagueResultInterface interface {
 		toDate time.Time,
 	) ([]*entity.CityleagueResultWinner, error)
 
+	FindWinnersByOfficialEventIds(
+		ctx context.Context,
+		officialEventIds []uint,
+	) ([]*entity.CityleagueResultWinner, error)
+
 	FindShops(
 		ctx context.Context,
 	) ([]*entity.CityleagueResultShop, error)
@@ -82,6 +87,13 @@ func (u *CityleagueResult) FindWinners(
 	toDate time.Time,
 ) ([]*entity.CityleagueResultWinner, error) {
 	return u.repository.FindWinners(ctx, leagueType, fromDate, toDate)
+}
+
+func (u *CityleagueResult) FindWinnersByOfficialEventIds(
+	ctx context.Context,
+	officialEventIds []uint,
+) ([]*entity.CityleagueResultWinner, error) {
+	return u.repository.FindWinnersByOfficialEventIds(ctx, officialEventIds)
 }
 
 func (u *CityleagueResult) FindShops(

@@ -2,6 +2,8 @@ package validation
 
 import (
 	"net/http"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -152,6 +154,81 @@ func TestCityleagueResultValidation(t *testing.T) {
 			CityleagueResultGetWinnersMiddleware()(ctx)
 
 			require.Equal(t, http.StatusBadRequest, w.Code)
+		})
+
+		// イベントIDで引くときは期間が要らない。期間・リーグとは同時に指定させない
+		idsQuery := func(n int) string {
+			ids := make([]string, n)
+			for i := range ids {
+				ids[i] = strconv.Itoa(1170000 + i)
+			}
+			return "official_event_ids=" + strings.Join(ids, ",")
+		}
+
+		t.Run("正常系_イベントIDの並びをコンテキストに設定し、期間は要求しない", func(t *testing.T) {
+			ctx, w := newValidationGETContext(t, "official_event_ids=1170116,1170115,1170116")
+
+			CityleagueResultGetWinnersMiddleware()(ctx)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.False(t, ctx.IsAborted())
+			require.Equal(t, []uint{1170116, 1170115}, helper.GetOfficialEventIds(ctx))
+			require.True(t, helper.GetFromDate(ctx).IsZero())
+			require.True(t, helper.GetToDate(ctx).IsZero())
+		})
+
+		t.Run("正常系_上限ちょうどの件数を受け付ける", func(t *testing.T) {
+			ctx, w := newValidationGETContext(t, idsQuery(cityleagueResultWinnersMaxEventIds))
+
+			CityleagueResultGetWinnersMiddleware()(ctx)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.False(t, ctx.IsAborted())
+			require.Len(t, helper.GetOfficialEventIds(ctx), cityleagueResultWinnersMaxEventIds)
+		})
+
+		t.Run("異常系_上限を超える件数なら400を返す", func(t *testing.T) {
+			ctx, w := newValidationGETContext(t, idsQuery(cityleagueResultWinnersMaxEventIds+1))
+
+			CityleagueResultGetWinnersMiddleware()(ctx)
+
+			require.Equal(t, http.StatusBadRequest, w.Code)
+			require.True(t, ctx.IsAborted())
+		})
+
+		for name, extra := range map[string]string{
+			"from_dateと同時":   "&from_date=2026-07-01",
+			"to_dateと同時":     "&to_date=2026-07-31",
+			"期間と同時":          "&from_date=2026-07-01&to_date=2026-07-31",
+			"league_typeと同時": "&league_type=1",
+		} {
+			t.Run("異常系_イベントIDを"+name+"に指定したら400を返す", func(t *testing.T) {
+				ctx, w := newValidationGETContext(t, "official_event_ids=1170115"+extra)
+
+				CityleagueResultGetWinnersMiddleware()(ctx)
+
+				require.Equal(t, http.StatusBadRequest, w.Code)
+				require.True(t, ctx.IsAborted())
+			})
+		}
+
+		t.Run("異常系_イベントIDの形式が不正なら400を返す", func(t *testing.T) {
+			ctx, w := newValidationGETContext(t, "official_event_ids=1170115,abc")
+
+			CityleagueResultGetWinnersMiddleware()(ctx)
+
+			require.Equal(t, http.StatusBadRequest, w.Code)
+			require.True(t, ctx.IsAborted())
+		})
+
+		// 空の指定は「指定なし」と同じで、期間が無いので 400
+		t.Run("異常系_イベントIDが空で期間も無いなら400を返す", func(t *testing.T) {
+			ctx, w := newValidationGETContext(t, "official_event_ids=")
+
+			CityleagueResultGetWinnersMiddleware()(ctx)
+
+			require.Equal(t, http.StatusBadRequest, w.Code)
+			require.True(t, ctx.IsAborted())
 		})
 	})
 

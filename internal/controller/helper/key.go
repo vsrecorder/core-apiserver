@@ -151,6 +151,19 @@ func GetOfficialEventId(ctx *gin.Context) uint {
 	return officialEventId
 }
 
+// SetOfficialEventIds は、検査済みのイベントIDの並び(official_event_ids)を載せる。
+func SetOfficialEventIds(ctx *gin.Context, value []uint) {
+	ctx.Set("official_event_ids", value)
+}
+
+// GetOfficialEventIds は SetOfficialEventIds で載せたイベントIDの並びを返す。載っていなければ nil。
+func GetOfficialEventIds(ctx *gin.Context) []uint {
+	value, _ := ctx.Get("official_event_ids")
+	officialEventIds, _ := value.([]uint)
+
+	return officialEventIds
+}
+
 // SetRecordListFilter は GET /records の絞り込み(validation.RecordGetMiddleware が検査済み)を載せる。
 func SetRecordListFilter(ctx *gin.Context, value *entity.RecordListFilter) {
 	ctx.Set("record_list_filter", value)

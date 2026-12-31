@@ -97,6 +97,9 @@ services:
       - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
       - USERS_PLAYERS_LINKING_ENABLED=${USERS_PLAYERS_LINKING_ENABLED}
       - DECKCARD_API_BASE_URL=${DECKCARD_API_BASE_URL}
+      # デッキ画像・結果HTMLの保存先。空なら本番のオブジェクトストレージ(本番の .env には書かなくてよい)
+      - DECK_ASSET_S3_ENDPOINT=${DECK_ASSET_S3_ENDPOINT:-}
+      - DECK_ASSET_S3_BUCKET=${DECK_ASSET_S3_BUCKET:-}
       # 個人用アクセストークンと MCP(adr/personal-access-token-and-mcp.md の D6)。
       # ここに書かない変数は、.env にあってもコンテナへ渡らない。
       # 「:-」を付けているのは、.env に行が無いとき(スイッチを入れる前)に、compose が毎回

@@ -174,6 +174,7 @@ cp .env.sample .env
 | `DB_NAME`                       | データベース名                                            |
 | `AWS_REGION`                    | AWS リージョン                                            |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | AWS 認証情報 (S3用)                         |
+| `DECK_ASSET_S3_ENDPOINT` / `DECK_ASSET_S3_BUCKET` | 登録したデッキの画像と結果ページの保存先。未設定なら本番のオブジェクトストレージ（本番では設定しない）。開発環境で本番へ書かないために、手元の S3 互換サーバを指定する |
 | `USERS_PLAYERS_LINKING_ENABLED` | プレイヤーID連携機能のキルスイッチ。`false` で機能停止（未設定または `false` 以外で有効） |
 | `VSRECORDER_MCP_ENABLED` | 個人用アクセストークンと MCP エンドポイントのスイッチ。`true` のときだけ発行と `/mcp` を受け付ける（未設定またはそれ以外で無効。無効にすると発行済みのトークンはすべて使えなくなる。無効でも一覧と失効は使える） |
 | `VSRECORDER_MCP_ALLOWED_USER_IDS` | 上のスイッチを入れたうえで、発行と MCP を許す利用者（カンマ区切りの uid。全員に許すには `*`）。公開の前に運用者が本番のデータで確かめるためのもの。**空・未設定だと、スイッチを入れても誰も使えない**。どの状態かは起動時のログ `mcp is ...` で分かる。値を変えたら `make up` でコンテナを作り直す（`docker compose restart` は `.env` を読み直さない） |

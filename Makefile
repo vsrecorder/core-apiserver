@@ -50,6 +50,9 @@ test:
 # grafana リポジトリの setup-grafana.sh が作る)。
 # db/official_event_environments.sql はここでは流さない(参照先の official_events が空のため)。
 #
+# イメージと照合順序(C.UTF-8)は、本番(vsrecorder/postgres の docker-compose.yml)にそろえる。
+# 照合順序が違うと、文字列の並びが本番と変わる。本番の版を上げたら、ここも同じ版に上げる。
+#
 # -p 1 でパッケージを直列に走らせる。全パッケージが同じ1つのDBを共有しているため、
 # 並列だと TRUNCATE やFK参照のロックが交差してデッドロック(SQLSTATE 40P01)になり、
 # 通ったり落ちたりする。
@@ -58,7 +61,8 @@ integration-test:
 	docker rm -f -v vsrecorder-test-db 2>/dev/null || true
 	docker run -d --name vsrecorder-test-db \
 		-e POSTGRES_USER=vsrecorder -e POSTGRES_PASSWORD=vsrecorder -e POSTGRES_DB=vsrecorder_test \
-		-e TZ=Asia/Tokyo -p 15432:5432 postgres:16-alpine
+		-e POSTGRES_INITDB_ARGS="--encoding=UTF8 --locale=C.UTF-8" \
+		-e TZ=Asia/Tokyo -p 15432:5432 postgres:16.16-bookworm
 	@until docker exec vsrecorder-test-db pg_isready -U vsrecorder >/dev/null 2>&1; do sleep 1; done
 	docker exec vsrecorder-test-db psql -q -v ON_ERROR_STOP=1 -U vsrecorder -d vsrecorder_test -c "CREATE ROLE grafana" \
 		|| { docker rm -f -v vsrecorder-test-db >/dev/null; exit 1; }

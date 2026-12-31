@@ -273,6 +273,70 @@ func test_CityleagueResultController_GetWinners(t *testing.T) {
 
 		require.Equal(t, http.StatusInternalServerError, w.Code)
 	})
+
+	// イベントIDを並べたときは、期間ではなくそのイベントの優勝者を引く(FindWinners は呼ばない)
+	t.Run("正常系_イベントIDで引いた優勝者を同じ形で返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindWinnersByOfficialEventIds(
+			gomock.Any(),
+			[]uint{1170116, 1170115, 952760},
+		).Return([]*entity.CityleagueResultWinner{
+			entity.NewCityleagueResultWinner(uint(1170115), "2027s2", "ソラ", "kVVFvV-Vn0Idc-fvvFwk"),
+			entity.NewCityleagueResultWinner(uint(1170116), "2027s2", "", "QnQgLn-2nEdSg-nHLQnL"),
+		}, nil)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(
+			http.MethodGet,
+			"/cityleague_results/winners?official_event_ids=1170116,1170115,952760",
+			nil,
+		)
+		r.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		require.JSONEq(t, `{"count":2,"winners":[
+			{"official_event_id":1170115,"cityleague_schedule_id":"2027s2","player_name":"ソラ","deck_code":"kVVFvV-Vn0Idc-fvvFwk"},
+			{"official_event_id":1170116,"cityleague_schedule_id":"2027s2","player_name":"","deck_code":"QnQgLn-2nEdSg-nHLQnL"}
+		]}`, w.Body.String())
+	})
+
+	t.Run("正常系_イベントIDで引いて該当が無ければ空の配列を返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindWinnersByOfficialEventIds(
+			gomock.Any(),
+			[]uint{999},
+		).Return([]*entity.CityleagueResultWinner{}, nil)
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodGet, "/cityleague_results/winners?official_event_ids=999", nil)
+		r.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		require.JSONEq(t, `{"count":0,"winners":[]}`, w.Body.String())
+	})
+
+	t.Run("異常系_イベントIDと期間を同時に指定したら400を返し、ユースケースを呼ばない", func(t *testing.T) {
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(
+			http.MethodGet,
+			"/cityleague_results/winners?official_event_ids=1170115&from_date=2026-12-05&to_date=2027-01-17",
+			nil,
+		)
+		r.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("異常系_イベントIDで引いてユースケースがエラーを返した場合は500を返す", func(t *testing.T) {
+		mockUsecase.EXPECT().FindWinnersByOfficialEventIds(
+			gomock.Any(),
+			[]uint{1170115},
+		).Return(nil, errors.New("unexpected error"))
+
+		w := httptest.NewRecorder()
+		req, _ := http.NewRequest(http.MethodGet, "/cityleague_results/winners?official_event_ids=1170115", nil)
+		r.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusInternalServerError, w.Code)
+	})
 }
 
 // 期間で引く結果(入賞者つき)は、期間幅に上限がある。

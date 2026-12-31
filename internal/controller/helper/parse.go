@@ -349,6 +349,42 @@ func ParseQueryOfficialEventId(ctx *gin.Context) (uint, error) {
 	return uint(officialEventId), nil
 }
 
+// ParseQueryOfficialEventIds は、カンマ区切りのイベントID(official_event_ids=1170115,1170116)を読む。
+// クエリが無いときは nil を返す。同じIDが重なっていたら1つにまとめ、最初に出てきた順に並べる。
+// 空の要素(1,,2・末尾のカンマ)、数値でないもの、0 は不正として扱う。件数の上限は呼び出す側で見る。
+func ParseQueryOfficialEventIds(ctx *gin.Context) ([]uint, error) {
+	query := GetQueryOfficialEventIds(ctx)
+
+	if query == "" {
+		return nil, nil
+	}
+
+	parts := strings.Split(query, ",")
+	ids := make([]uint, 0, len(parts))
+	seen := make(map[uint]struct{}, len(parts))
+
+	for _, part := range parts {
+		// 公式のイベントIDは 7 桁ほど。uint に収まる 32 ビットの範囲だけを受け付ける
+		id, err := strconv.ParseUint(part, 10, 32)
+		if err != nil {
+			return nil, err
+		}
+
+		if id == 0 {
+			return nil, errors.New("bad query parameter")
+		}
+
+		if _, ok := seen[uint(id)]; ok {
+			continue
+		}
+
+		seen[uint(id)] = struct{}{}
+		ids = append(ids, uint(id))
+	}
+
+	return ids, nil
+}
+
 func ParseQueryTypeId(ctx *gin.Context) (uint, error) {
 	query := GetQueryTypeId(ctx)
 

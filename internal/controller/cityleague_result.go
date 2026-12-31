@@ -89,7 +89,25 @@ func (c *CityleagueResult) GetEvents(ctx *gin.Context) {
 // GetWinners は期間内のイベントの優勝者(1位)だけを返す。
 // webapp の月・シーズン・環境ごとのまとめが、数百件のイベントの各行に優勝デッキを添えるために使う。
 // 入賞者つきの "" のハンドラは31日までしか引けず、イベントごとに引くと数百回の往復になる。
+//
+// official_event_ids でイベントIDを並べたときは、期間ではなくそのイベントの優勝者を返す。
+// webapp の大会ページの関連リンク・最新の大会の各行が、数件〜20件ほどのイベントに優勝者を添えるために使う。
+// 以前はイベントごとに入賞者つきの結果(official_event_id)を引いていて、大会ページ1枚で7回ほどの往復と、
+// 入賞者全員ぶんの読み込みになっていた(2026-12-30 に AI クローラが集中したとき、webapp のワーカーが落ちた)。
 func (c *CityleagueResult) GetWinners(ctx *gin.Context) {
+	if officialEventIds := helper.GetOfficialEventIds(ctx); len(officialEventIds) > 0 {
+		cityleagueResultWinners, err := c.usecase.FindWinnersByOfficialEventIds(ctx.Request.Context(), officialEventIds)
+		if err != nil {
+			apierror.ErrInternalServerError.JSON(ctx, err)
+			return
+		}
+
+		res := presenter.NewCityleagueResultGetWinnersResponse(len(cityleagueResultWinners), cityleagueResultWinners)
+
+		ctx.JSON(http.StatusOK, res)
+		return
+	}
+
 	leagueType := helper.GetLeagueType(ctx)
 	fromDate := helper.GetFromDate(ctx)
 	toDate := helper.GetToDate(ctx)

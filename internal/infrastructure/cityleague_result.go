@@ -115,9 +115,37 @@ func (i *CityleagueResult) FindWinners(
 	toDate time.Time,
 ) ([]*entity.CityleagueResultWinner, error) {
 	// 1位の行だけを event_date の索引(idx_cityleague_results_event_date)で期間から引く。
-	// 名前は players が持ち、取り込みが遅れて行が無いこともあるので LEFT JOIN にする(名前は空文字)。
-	// 同じイベントに1位が2行あっても(取り込みの不整合)並びがぶれないよう、player_id まで並べる
-	query := i.db.Table("cityleague_results").
+	query := i.winnersQuery().Where(
+		"cityleague_results.event_date >= ? AND cityleague_results.event_date <= ?",
+		fromDate, toDate,
+	)
+
+	if leagueType != 0 {
+		query = query.Where("cityleague_results.league_type = ?", leagueType)
+	}
+
+	return scanCityleagueResultWinners(ctx, query)
+}
+
+func (i *CityleagueResult) FindWinnersByOfficialEventIds(
+	ctx context.Context,
+	officialEventIds []uint,
+) ([]*entity.CityleagueResultWinner, error) {
+	// IN () は SQL として書けないので、空のときは問い合わせない
+	if len(officialEventIds) == 0 {
+		return []*entity.CityleagueResultWinner{}, nil
+	}
+
+	// 1位の行だけを official_event_id の索引(idx_cityleague_results_official_event_id)で引く。
+	query := i.winnersQuery().Where("cityleague_results.official_event_id IN ?", officialEventIds)
+
+	return scanCityleagueResultWinners(ctx, query)
+}
+
+// winnersQuery は、優勝者(1位)の行を players の名前と合わせて引く問い合わせの共通部分。
+// 名前は players が持ち、取り込みが遅れて行が無いこともあるので LEFT JOIN にする(名前は空文字)。
+func (i *CityleagueResult) winnersQuery() *gorm.DB {
+	return i.db.Table("cityleague_results").
 		Select(
 			"cityleague_results.official_event_id AS official_event_id,"+
 				"cityleague_results.cityleague_schedule_id AS cityleague_schedule_id,"+
@@ -125,16 +153,12 @@ func (i *CityleagueResult) FindWinners(
 				"cityleague_results.deck_code AS deck_code",
 		).
 		Joins("LEFT JOIN players ON players.id = cityleague_results.player_id").
-		Where("cityleague_results.rank = ?", 1).
-		Where(
-			"cityleague_results.event_date >= ? AND cityleague_results.event_date <= ?",
-			fromDate, toDate,
-		)
+		Where("cityleague_results.rank = ?", 1)
+}
 
-	if leagueType != 0 {
-		query = query.Where("cityleague_results.league_type = ?", leagueType)
-	}
-
+// scanCityleagueResultWinners は、winnersQuery に絞り込みを足した問い合わせを並べて読む。
+// 同じイベントに1位が2行あっても(取り込みの不整合)並びがぶれないよう、player_id まで並べる。
+func scanCityleagueResultWinners(ctx context.Context, query *gorm.DB) ([]*entity.CityleagueResultWinner, error) {
 	var rows []*cityleagueResultWinnerRow
 	if tx := query.Order(
 		"cityleague_results.event_date DESC, cityleague_results.official_event_id ASC, cityleague_results.player_id ASC",

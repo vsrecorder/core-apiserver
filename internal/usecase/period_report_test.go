@@ -81,10 +81,10 @@ func TestPeriodReportNotifier_NotifyMonthly(t *testing.T) {
 			}), nil)
 		saved := captureSave(m)
 
-		sent, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
+		outcome, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, PeriodReportNotified, outcome)
 		require.NotNil(t, *saved)
 		require.Equal(t, NotificationCategoryMonthlyReport, (*saved).Category)
 		require.Equal(t, "10月のバトルレポートができました", (*saved).Title)
@@ -108,10 +108,10 @@ func TestPeriodReportNotifier_NotifyMonthly(t *testing.T) {
 		m.deckUsageStat.EXPECT().FindDeckUsageStat(gomock.Any(), "user-1", december, uint(0), true).Return(nil, nil)
 		saved := captureSave(m)
 
-		sent, err := u.NotifyMonthly(context.Background(), "user-1", "2026-12", false)
+		outcome, err := u.NotifyMonthly(context.Background(), "user-1", "2026-12", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, PeriodReportNotified, outcome)
 		require.Equal(t, "12月のバトルレポートができました", (*saved).Title)
 		// デッキが取れなければ相棒デッキの文は付かない
 		require.Equal(t, "12月は3戦 2勝1敗（勝率 66.7%）。", (*saved).Body)
@@ -123,10 +123,10 @@ func TestPeriodReportNotifier_NotifyMonthly(t *testing.T) {
 		zero := entity.NewUserStat("user-1", 0, 0, 0, 0, 0, 0, 0, 0)
 		m.userStat.EXPECT().FindUserStat(gomock.Any(), "user-1", period, uint(0), true).Return(zero, nil)
 
-		sent, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
+		outcome, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, PeriodReportSkippedNoMatches, outcome)
 		require.Empty(t, m.pushNotifier.calls)
 	})
 
@@ -135,10 +135,10 @@ func TestPeriodReportNotifier_NotifyMonthly(t *testing.T) {
 
 		m.userStat.EXPECT().FindUserStat(gomock.Any(), "user-1", period, uint(0), true).Return(nil, apperror.ErrRecordNotFound)
 
-		sent, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
+		outcome, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, PeriodReportSkippedNoMatches, outcome)
 	})
 
 	t.Run("正常系_同じ月の通知が既にあれば作らない", func(t *testing.T) {
@@ -148,10 +148,10 @@ func TestPeriodReportNotifier_NotifyMonthly(t *testing.T) {
 		m.userStat.EXPECT().FindUserStat(gomock.Any(), "user-1", period, uint(0), true).Return(stat, nil)
 		m.notification.EXPECT().ExistsByUserIdAndCategoryAndLinkUrl(gomock.Any(), "user-1", NotificationCategoryMonthlyReport, wantLink).Return(true, nil)
 
-		sent, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
+		outcome, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, PeriodReportSkippedAlreadyNotified, outcome)
 		require.Empty(t, m.pushNotifier.calls)
 	})
 
@@ -162,10 +162,10 @@ func TestPeriodReportNotifier_NotifyMonthly(t *testing.T) {
 		m.userStat.EXPECT().FindUserStat(gomock.Any(), "user-1", period, uint(0), true).Return(stat, nil)
 		m.notification.EXPECT().ExistsByUserIdAndCategoryAndLinkUrl(gomock.Any(), "user-1", NotificationCategoryMonthlyReport, wantLink).Return(false, nil)
 
-		sent, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", true)
+		outcome, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", true)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, PeriodReportNotified, outcome)
 		require.Empty(t, m.pushNotifier.calls)
 	})
 
@@ -179,10 +179,10 @@ func TestPeriodReportNotifier_NotifyMonthly(t *testing.T) {
 		m.deckUsageStat.EXPECT().FindDeckUsageStat(gomock.Any(), "user-1", period, uint(0), true).Return(nil, nil)
 		captureSave(m)
 
-		sent, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
+		outcome, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, PeriodReportNotified, outcome)
 	})
 
 	t.Run("異常系_戦績の集計に失敗したらエラーを返す", func(t *testing.T) {
@@ -190,19 +190,19 @@ func TestPeriodReportNotifier_NotifyMonthly(t *testing.T) {
 
 		m.userStat.EXPECT().FindUserStat(gomock.Any(), "user-1", period, uint(0), true).Return(nil, errors.New("db down"))
 
-		sent, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
+		outcome, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
 
 		require.Error(t, err)
-		require.False(t, sent)
+		require.Empty(t, outcome)
 	})
 
 	t.Run("異常系_年月の形式が不正ならエラーを返す", func(t *testing.T) {
 		_, u := setup4PeriodReportNotifier(t)
 
-		sent, err := u.NotifyMonthly(context.Background(), "user-1", "2026-13", false)
+		outcome, err := u.NotifyMonthly(context.Background(), "user-1", "2026-13", false)
 
 		require.Error(t, err)
-		require.False(t, sent)
+		require.Empty(t, outcome)
 	})
 }
 
@@ -227,10 +227,10 @@ func TestPeriodReportNotifier_NotifyYearly(t *testing.T) {
 			}), nil)
 		saved := captureSave(m)
 
-		sent, err := u.NotifyYearly(context.Background(), "user-1", "2026", false)
+		outcome, err := u.NotifyYearly(context.Background(), "user-1", "2026", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, PeriodReportNotified, outcome)
 		require.NotNil(t, *saved)
 		require.Equal(t, NotificationCategoryYearlyReport, (*saved).Category)
 		require.Equal(t, "2026年のバトルレポートができました", (*saved).Title)
@@ -245,10 +245,10 @@ func TestPeriodReportNotifier_NotifyYearly(t *testing.T) {
 		m.userStat.EXPECT().FindUserStat(gomock.Any(), "user-1", period, uint(0), true).Return(
 			entity.NewUserStat("user-1", 0, 0, 0, 0, 0, 0, 0, 0), nil)
 
-		sent, err := u.NotifyYearly(context.Background(), "user-1", "2026", false)
+		outcome, err := u.NotifyYearly(context.Background(), "user-1", "2026", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, PeriodReportSkippedNoMatches, outcome)
 		require.Empty(t, m.pushNotifier.campaigns())
 	})
 
@@ -259,10 +259,10 @@ func TestPeriodReportNotifier_NotifyYearly(t *testing.T) {
 		m.userStat.EXPECT().FindUserStat(gomock.Any(), "user-1", period, uint(0), true).Return(stat, nil)
 		m.notification.EXPECT().ExistsByUserIdAndCategoryAndLinkUrl(gomock.Any(), "user-1", NotificationCategoryYearlyReport, wantLink).Return(true, nil)
 
-		sent, err := u.NotifyYearly(context.Background(), "user-1", "2026", false)
+		outcome, err := u.NotifyYearly(context.Background(), "user-1", "2026", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, PeriodReportSkippedAlreadyNotified, outcome)
 		require.Empty(t, m.pushNotifier.campaigns())
 	})
 
@@ -273,10 +273,10 @@ func TestPeriodReportNotifier_NotifyYearly(t *testing.T) {
 		m.userStat.EXPECT().FindUserStat(gomock.Any(), "user-1", period, uint(0), true).Return(stat, nil)
 		m.notification.EXPECT().ExistsByUserIdAndCategoryAndLinkUrl(gomock.Any(), "user-1", NotificationCategoryYearlyReport, wantLink).Return(false, nil)
 
-		sent, err := u.NotifyYearly(context.Background(), "user-1", "2026", true)
+		outcome, err := u.NotifyYearly(context.Background(), "user-1", "2026", true)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, PeriodReportNotified, outcome)
 		require.Empty(t, m.pushNotifier.campaigns())
 	})
 
@@ -285,10 +285,10 @@ func TestPeriodReportNotifier_NotifyYearly(t *testing.T) {
 
 		// 空文字を「今年」と読んで送ってしまわない
 		for _, year := range []string{"", "26", "2026-12", "abcd"} {
-			sent, err := u.NotifyYearly(context.Background(), "user-1", year, false)
+			outcome, err := u.NotifyYearly(context.Background(), "user-1", year, false)
 
 			require.Error(t, err, year)
-			require.False(t, sent, year)
+			require.Empty(t, outcome, year)
 		}
 	})
 }
@@ -324,10 +324,10 @@ func TestPeriodReportNotifier_NotifyEnvironment(t *testing.T) {
 			entity.NewDeckUsageStat("user-1", 1, []*entity.DeckUsage{{DeckId: "deck-1", Name: "ゲッコウガ・メガユキメノコ", Count: 20}}), nil)
 		saved := captureSave(m)
 
-		sent, err := u.NotifyEnvironment(context.Background(), "user-1", "m6a", false)
+		outcome, err := u.NotifyEnvironment(context.Background(), "user-1", "m6a", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, PeriodReportNotified, outcome)
 		require.Equal(t, NotificationCategoryEnvironmentReport, (*saved).Category)
 		require.Equal(t, "『30th CELEBRATION』環境のバトルレポートができました", (*saved).Title)
 		require.Equal(t, "この環境では20戦 12勝8敗（勝率 60.0%）。相棒デッキは『ゲッコウガ・メガユキメノコ』でした。", (*saved).Body)
@@ -346,9 +346,9 @@ func TestPeriodReportNotifier_NotifyEnvironment(t *testing.T) {
 		m.userStat.EXPECT().FindUserStat(gomock.Any(), gomock.Any(), period, uint(0), true).Return(zero, nil).Times(3)
 
 		for _, userId := range []string{"user-1", "user-2", "user-3"} {
-			sent, err := u.NotifyEnvironment(context.Background(), userId, "m6a", false)
+			outcome, err := u.NotifyEnvironment(context.Background(), userId, "m6a", false)
 			require.NoError(t, err)
-			require.False(t, sent)
+			require.Equal(t, PeriodReportSkippedNoMatches, outcome)
 		}
 	})
 
@@ -357,10 +357,10 @@ func TestPeriodReportNotifier_NotifyEnvironment(t *testing.T) {
 
 		m.environment.EXPECT().FindById(gomock.Any(), "zzz").Return(nil, apperror.ErrRecordNotFound)
 
-		sent, err := u.NotifyEnvironment(context.Background(), "user-1", "zzz", false)
+		outcome, err := u.NotifyEnvironment(context.Background(), "user-1", "zzz", false)
 
 		require.Error(t, err)
-		require.False(t, sent)
+		require.Empty(t, outcome)
 	})
 }
 

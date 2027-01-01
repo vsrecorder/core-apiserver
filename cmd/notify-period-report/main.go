@@ -194,15 +194,19 @@ func main() {
 
 		sent := 0
 		failed := 0
+		// 通知しなかった人数を理由ごとに数える。対象・通知・失敗の人数だけでは、
+		// 差の人数がなぜ送られなかったのかをあとから確かめられない
+		skippedNoMatches := 0
+		skippedAlreadyNotified := 0
 		for _, userId := range userIds {
-			var ok bool
+			var outcome usecase.PeriodReportOutcome
 			switch t.kind {
 			case "month":
-				ok, err = notifier.NotifyMonthly(ctx, userId, t.key, *dryRun)
+				outcome, err = notifier.NotifyMonthly(ctx, userId, t.key, *dryRun)
 			case "year":
-				ok, err = notifier.NotifyYearly(ctx, userId, t.key, *dryRun)
+				outcome, err = notifier.NotifyYearly(ctx, userId, t.key, *dryRun)
 			default:
-				ok, err = notifier.NotifyEnvironment(ctx, userId, t.key, *dryRun)
+				outcome, err = notifier.NotifyEnvironment(ctx, userId, t.key, *dryRun)
 			}
 			if err != nil {
 				slog.Error("failed to notify user",
@@ -210,14 +214,29 @@ func main() {
 				failed++
 				continue
 			}
-			if ok {
+
+			switch outcome {
+			case usecase.PeriodReportNotified:
 				sent++
 				slog.Info("notified user",
 					slog.String("user_id", userId), slog.String("kind", t.kind), slog.String("key", t.key), slog.Bool("dry_run", *dryRun))
+				continue
+			case usecase.PeriodReportSkippedNoMatches:
+				skippedNoMatches++
+			case usecase.PeriodReportSkippedAlreadyNotified:
+				skippedAlreadyNotified++
 			}
+			slog.Info("skipped user",
+				slog.String("user_id", userId), slog.String("kind", t.kind), slog.String("key", t.key),
+				slog.String("reason", string(outcome)), slog.Bool("dry_run", *dryRun))
 		}
 
-		slog.Info("completed", append(batchAttrs, slog.Int("notified_users", sent), slog.Int("failed_users", failed))...)
+		slog.Info("completed", append(batchAttrs,
+			slog.Int("notified_users", sent),
+			slog.Int("skipped_no_matches", skippedNoMatches),
+			slog.Int("skipped_already_notified", skippedAlreadyNotified),
+			slog.Int("failed_users", failed),
+		)...)
 		result.Failed += failed
 	}
 

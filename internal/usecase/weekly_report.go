@@ -49,8 +49,8 @@ type WeeklyReportNotifierInterface interface {
 	//   - 0戦なら「先週の環境ニュース」。push 購読者にだけ作る(届かない人のベルに未読を溜めないため)
 	// 同じ週の通知が既にあれば作らない(冪等)。環境データが無い週の環境ニュースは送らない。
 	// dryRun=true の場合は作成対象かどうかだけを返し、通知は作らない。
-	// 戻り値の bool は「作成した(dryRunなら作成対象だった)」かどうか。
-	NotifyUser(ctx context.Context, userId string, week string, dryRun bool) (bool, error)
+	// 作らなかった理由は NotifyOutcome で分かる。
+	NotifyUser(ctx context.Context, userId string, week string, dryRun bool) (NotifyOutcome, error)
 }
 
 // envNewsHeadline は環境ニュース本文の材料。1回のバッチでは週ごとに1度だけ集計する。
@@ -104,13 +104,13 @@ func NewWeeklyReportNotifier(
 	}
 }
 
-func (u *WeeklyReportNotifier) NotifyUser(ctx context.Context, userId string, week string, dryRun bool) (bool, error) {
+func (u *WeeklyReportNotifier) NotifyUser(ctx context.Context, userId string, week string, dryRun bool) (NotifyOutcome, error) {
 	now := timeNow()
 
 	fromDate, toDate, err := weekRange(week, now.Local())
 	if err != nil {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 	weekKey := fromDate.Format(weekDateLayout)
 
@@ -123,7 +123,7 @@ func (u *WeeklyReportNotifier) NotifyUser(ctx context.Context, userId string, we
 	stat, err := u.userStatRepo.FindUserStat(ctx, userId, statPeriodOf(fromDate, toDate), 0, true)
 	if err != nil && !errors.Is(err, apperror.ErrRecordNotFound) {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 
 	if stat != nil && stat.TotalMatches > 0 {
@@ -143,25 +143,25 @@ func (u *WeeklyReportNotifier) notifyReport(
 	fromDate, toDate time.Time,
 	now time.Time,
 	dryRun bool,
-) (bool, error) {
+) (NotifyOutcome, error) {
 	linkUrl := fmt.Sprintf(weeklyReportLinkFormat, weekKey)
 
 	already, err := u.alreadyNotified(ctx, userId, NotificationCategoryWeeklyReport, linkUrl)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	if already {
-		return false, nil
+		return NotifyOutcomeAlreadyNotified, nil
 	}
 
 	if dryRun {
-		return true, nil
+		return NotifyOutcomeNotified, nil
 	}
 
 	id, err := generateId()
 	if err != nil {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 
 	notification := entity.NewNotification(
@@ -176,7 +176,7 @@ func (u *WeeklyReportNotifier) notifyReport(
 
 	if err := u.notificationRepo.Save(ctx, notification); err != nil {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 
 	// B-1: アプリ内通知を作った上で push を撃つ(D2)。「記録の配当」を来ていない人にも押し出す。
@@ -185,7 +185,7 @@ func (u *WeeklyReportNotifier) notifyReport(
 		logWarn(ctx, err)
 	}
 
-	return true, nil
+	return NotifyOutcomeNotified, nil
 }
 
 // notifyEnvNews は「先週の環境ニュース」を作る。push 購読者だけが対象。
@@ -197,24 +197,24 @@ func (u *WeeklyReportNotifier) notifyEnvNews(
 	fromDate, toDate time.Time,
 	now time.Time,
 	dryRun bool,
-) (bool, error) {
+) (NotifyOutcome, error) {
 	subscriptions, err := u.pushSubscriptionRepo.FindLiveByUserId(ctx, userId)
 	if err != nil {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 	if len(subscriptions) == 0 {
-		return false, nil
+		return NotifyOutcomeNoMatchesNoPush, nil
 	}
 
 	linkUrl := fmt.Sprintf(envNewsLinkFormat, weekKey)
 
 	already, err := u.alreadyNotified(ctx, userId, NotificationCategoryEnvNews, linkUrl)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	if already {
-		return false, nil
+		return NotifyOutcomeAlreadyNotified, nil
 	}
 
 	// 反応の無い人には隔週だけ送る(週末リマインドと同じガードレール)。
@@ -223,7 +223,7 @@ func (u *WeeklyReportNotifier) notifyEnvNews(
 	streak, err := u.userStreakRepo.FindByUserId(ctx, userId)
 	if err != nil && !errors.Is(err, apperror.ErrRecordNotFound) {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 	if streak != nil {
 		lastRecordedWeek = streak.LastRecordedWeek
@@ -233,31 +233,31 @@ func (u *WeeklyReportNotifier) notifyEnvNews(
 	quiet, err := isPushUnresponsive(ctx, u.pushDeliveryRepo, userId, PushCampaignEnvNews, lastRecordedWeek, thisMonday)
 	if err != nil {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 	if quiet && !isEvenWeek(thisMonday) {
-		return false, nil
+		return NotifyOutcomePushUnresponsive, nil
 	}
 
 	headline, err := u.envNewsFor(ctx, weekKey, fromDate, toDate)
 	if err != nil {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 	if headline == nil {
 		// 環境データが無い週(全体で記録が無い・名前が引けない)にニュースは作れない
 		slog.InfoContext(ctx, "env news skipped: no environment data for the week", slog.String("week", weekKey))
-		return false, nil
+		return NotifyOutcomeNoEnvironmentData, nil
 	}
 
 	if dryRun {
-		return true, nil
+		return NotifyOutcomeNotified, nil
 	}
 
 	id, err := generateId()
 	if err != nil {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 
 	notification := entity.NewNotification(
@@ -272,14 +272,14 @@ func (u *WeeklyReportNotifier) notifyEnvNews(
 
 	if err := u.notificationRepo.Save(ctx, notification); err != nil {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 
 	if _, err := u.pushNotifier.Deliver(ctx, notification, PushCampaignEnvNews); err != nil {
 		logWarn(ctx, err)
 	}
 
-	return true, nil
+	return NotifyOutcomeNotified, nil
 }
 
 // alreadyNotified は、同じ週(=同じリンク先)の通知を既に作っているかを返す。

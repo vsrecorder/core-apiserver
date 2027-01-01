@@ -45,8 +45,8 @@ type WeekendReminderInterface interface {
 	// 通知を1件作成して push する。同じ週に既に送っていれば作らない(冪等)。
 	// 同じ週に B-5(連続記録の途切れ防止・日曜 20:00)を受け取った人にも送らない。
 	// dryRun=true の場合は作成対象かどうかだけを返し、通知は作らない。
-	// 戻り値の bool は「作成した(dryRunなら作成対象だった)」かどうか。
-	RemindUser(ctx context.Context, userId string, dryRun bool) (bool, error)
+	// 作らなかった理由は NotifyOutcome で分かる。
+	RemindUser(ctx context.Context, userId string, dryRun bool) (NotifyOutcome, error)
 }
 
 type WeekendReminder struct {
@@ -73,15 +73,15 @@ func NewWeekendReminder(
 	}
 }
 
-func (u *WeekendReminder) RemindUser(ctx context.Context, userId string, dryRun bool) (bool, error) {
+func (u *WeekendReminder) RemindUser(ctx context.Context, userId string, dryRun bool) (NotifyOutcome, error) {
 	streak, err := u.userStreakRepo.FindByUserId(ctx, userId)
 	if err != nil {
 		logError(ctx, err)
 		if errors.Is(err, apperror.ErrRecordNotFound) {
 			// まだ一度も記録していない人は「週末に記録を思い出させる」対象ではない
-			return false, nil
+			return NotifyOutcomeNeverRecorded, nil
 		}
-		return false, err
+		return "", err
 	}
 
 	now := timeNow()
@@ -89,7 +89,7 @@ func (u *WeekendReminder) RemindUser(ctx context.Context, userId string, dryRun 
 
 	// 今週(またはそれ以降)に既に記録済みなら想起は不要
 	if !streak.LastRecordedWeek.Before(thisMonday) {
-		return false, nil
+		return NotifyOutcomeRecordedThisWeek, nil
 	}
 
 	// 購読が無い人には物理的に届かない。アプリ内通知だけ作っても B-5 と同じ問題
@@ -97,39 +97,39 @@ func (u *WeekendReminder) RemindUser(ctx context.Context, userId string, dryRun 
 	subscriptions, err := u.pushSubscriptionRepo.FindLiveByUserId(ctx, userId)
 	if err != nil {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 	if len(subscriptions) == 0 {
-		return false, nil
+		return NotifyOutcomeNoPushSubscription, nil
 	}
 
-	already, err := u.alreadyNotifiedThisWeek(ctx, userId, thisMonday)
+	already, reason, err := u.alreadyNotifiedThisWeek(ctx, userId, thisMonday)
 	if err != nil {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 	if already {
-		return false, nil
+		return reason, nil
 	}
 
 	quiet, err := isPushUnresponsive(ctx, u.pushDeliveryRepo, userId, PushCampaignWeekendReminder, streak.LastRecordedWeek, thisMonday)
 	if err != nil {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 	// 反応の無い人には隔週だけ送る。毎週撃つのは許諾取り消しの最短経路
 	if quiet && !isEvenWeek(thisMonday) {
-		return false, nil
+		return NotifyOutcomePushUnresponsive, nil
 	}
 
 	if dryRun {
-		return true, nil
+		return NotifyOutcomeNotified, nil
 	}
 
 	id, err := generateId()
 	if err != nil {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 
 	notification := entity.NewNotification(
@@ -144,7 +144,7 @@ func (u *WeekendReminder) RemindUser(ctx context.Context, userId string, dryRun 
 
 	if err := u.notificationRepo.Save(ctx, notification); err != nil {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 
 	// D2: アプリ内通知を作った上で push を撃つ。push の失敗で通知作成は巻き戻さない
@@ -152,11 +152,11 @@ func (u *WeekendReminder) RemindUser(ctx context.Context, userId string, dryRun 
 		logWarn(ctx, err)
 	}
 
-	return true, nil
+	return NotifyOutcomeNotified, nil
 }
 
 // alreadyNotifiedThisWeek は、今週(月曜以降)に既にこのリマインドか B-5 の途切れ防止通知を
-// 作っているかを返す。
+// 作っているかを、どちらだったかと合わせて返す(両方あれば、先に見つかったほう)。
 //
 //   - このリマインド: 判定先を notifications にしているのは、push が上限や鍵未設定で送られなかった週でも
 //     同じ週に2通目のアプリ内通知を作らないため。見出しではなくカテゴリで見るのは、見出しを変えた週に
@@ -164,10 +164,10 @@ func (u *WeekendReminder) RemindUser(ctx context.Context, userId string, dryRun 
 //   - B-5: 日曜 20:00 に「連続記録がとぎれそうです」を受け取った人は、このリマインドの宛先
 //     (今週まだ記録が無い購読者)と重なる。1時間おいて同じことを2回言わない。B-5 のほうが
 //     その人に向けた具体的な内容なので、そちらを残す
-func (u *WeekendReminder) alreadyNotifiedThisWeek(ctx context.Context, userId string, thisMonday time.Time) (bool, error) {
+func (u *WeekendReminder) alreadyNotifiedThisWeek(ctx context.Context, userId string, thisMonday time.Time) (bool, NotifyOutcome, error) {
 	notifications, err := u.notificationRepo.FindByUserId(ctx, userId, weekendReminderDedupScanLimit)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 
 	for _, n := range notifications {
@@ -175,12 +175,12 @@ func (u *WeekendReminder) alreadyNotifiedThisWeek(ctx context.Context, userId st
 			continue
 		}
 		if n.Category == NotificationCategoryReminder {
-			return true, nil
+			return true, NotifyOutcomeAlreadyNotified, nil
 		}
 		if n.Category == NotificationCategoryStreak && n.Title == streakNudgeTitle {
-			return true, nil
+			return true, NotifyOutcomeStreakNudgeSent, nil
 		}
 	}
 
-	return false, nil
+	return false, "", nil
 }

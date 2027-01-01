@@ -84,7 +84,7 @@ func TestPeriodReportNotifier_NotifyMonthly(t *testing.T) {
 		outcome, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
 
 		require.NoError(t, err)
-		require.Equal(t, PeriodReportNotified, outcome)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.NotNil(t, *saved)
 		require.Equal(t, NotificationCategoryMonthlyReport, (*saved).Category)
 		require.Equal(t, "10月のバトルレポートができました", (*saved).Title)
@@ -111,7 +111,7 @@ func TestPeriodReportNotifier_NotifyMonthly(t *testing.T) {
 		outcome, err := u.NotifyMonthly(context.Background(), "user-1", "2026-12", false)
 
 		require.NoError(t, err)
-		require.Equal(t, PeriodReportNotified, outcome)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Equal(t, "12月のバトルレポートができました", (*saved).Title)
 		// デッキが取れなければ相棒デッキの文は付かない
 		require.Equal(t, "12月は3戦 2勝1敗（勝率 66.7%）。", (*saved).Body)
@@ -126,7 +126,7 @@ func TestPeriodReportNotifier_NotifyMonthly(t *testing.T) {
 		outcome, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
 
 		require.NoError(t, err)
-		require.Equal(t, PeriodReportSkippedNoMatches, outcome)
+		require.Equal(t, NotifyOutcomeNoMatches, outcome)
 		require.Empty(t, m.pushNotifier.calls)
 	})
 
@@ -138,7 +138,7 @@ func TestPeriodReportNotifier_NotifyMonthly(t *testing.T) {
 		outcome, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
 
 		require.NoError(t, err)
-		require.Equal(t, PeriodReportSkippedNoMatches, outcome)
+		require.Equal(t, NotifyOutcomeNoMatches, outcome)
 	})
 
 	t.Run("正常系_同じ月の通知が既にあれば作らない", func(t *testing.T) {
@@ -151,7 +151,7 @@ func TestPeriodReportNotifier_NotifyMonthly(t *testing.T) {
 		outcome, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
 
 		require.NoError(t, err)
-		require.Equal(t, PeriodReportSkippedAlreadyNotified, outcome)
+		require.Equal(t, NotifyOutcomeAlreadyNotified, outcome)
 		require.Empty(t, m.pushNotifier.calls)
 	})
 
@@ -165,7 +165,7 @@ func TestPeriodReportNotifier_NotifyMonthly(t *testing.T) {
 		outcome, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", true)
 
 		require.NoError(t, err)
-		require.Equal(t, PeriodReportNotified, outcome)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Empty(t, m.pushNotifier.calls)
 	})
 
@@ -182,7 +182,7 @@ func TestPeriodReportNotifier_NotifyMonthly(t *testing.T) {
 		outcome, err := u.NotifyMonthly(context.Background(), "user-1", "2026-10", false)
 
 		require.NoError(t, err)
-		require.Equal(t, PeriodReportNotified, outcome)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 	})
 
 	t.Run("異常系_戦績の集計に失敗したらエラーを返す", func(t *testing.T) {
@@ -230,7 +230,7 @@ func TestPeriodReportNotifier_NotifyYearly(t *testing.T) {
 		outcome, err := u.NotifyYearly(context.Background(), "user-1", "2026", false)
 
 		require.NoError(t, err)
-		require.Equal(t, PeriodReportNotified, outcome)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.NotNil(t, *saved)
 		require.Equal(t, NotificationCategoryYearlyReport, (*saved).Category)
 		require.Equal(t, "2026年のバトルレポートができました", (*saved).Title)
@@ -248,7 +248,7 @@ func TestPeriodReportNotifier_NotifyYearly(t *testing.T) {
 		outcome, err := u.NotifyYearly(context.Background(), "user-1", "2026", false)
 
 		require.NoError(t, err)
-		require.Equal(t, PeriodReportSkippedNoMatches, outcome)
+		require.Equal(t, NotifyOutcomeNoMatches, outcome)
 		require.Empty(t, m.pushNotifier.campaigns())
 	})
 
@@ -262,7 +262,7 @@ func TestPeriodReportNotifier_NotifyYearly(t *testing.T) {
 		outcome, err := u.NotifyYearly(context.Background(), "user-1", "2026", false)
 
 		require.NoError(t, err)
-		require.Equal(t, PeriodReportSkippedAlreadyNotified, outcome)
+		require.Equal(t, NotifyOutcomeAlreadyNotified, outcome)
 		require.Empty(t, m.pushNotifier.campaigns())
 	})
 
@@ -276,7 +276,7 @@ func TestPeriodReportNotifier_NotifyYearly(t *testing.T) {
 		outcome, err := u.NotifyYearly(context.Background(), "user-1", "2026", true)
 
 		require.NoError(t, err)
-		require.Equal(t, PeriodReportNotified, outcome)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Empty(t, m.pushNotifier.campaigns())
 	})
 
@@ -327,7 +327,7 @@ func TestPeriodReportNotifier_NotifyEnvironment(t *testing.T) {
 		outcome, err := u.NotifyEnvironment(context.Background(), "user-1", "m6a", false)
 
 		require.NoError(t, err)
-		require.Equal(t, PeriodReportNotified, outcome)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Equal(t, NotificationCategoryEnvironmentReport, (*saved).Category)
 		require.Equal(t, "『30th CELEBRATION』環境のバトルレポートができました", (*saved).Title)
 		require.Equal(t, "この環境では20戦 12勝8敗（勝率 60.0%）。相棒デッキは『ゲッコウガ・メガユキメノコ』でした。", (*saved).Body)
@@ -348,7 +348,7 @@ func TestPeriodReportNotifier_NotifyEnvironment(t *testing.T) {
 		for _, userId := range []string{"user-1", "user-2", "user-3"} {
 			outcome, err := u.NotifyEnvironment(context.Background(), userId, "m6a", false)
 			require.NoError(t, err)
-			require.Equal(t, PeriodReportSkippedNoMatches, outcome)
+			require.Equal(t, NotifyOutcomeNoMatches, outcome)
 		}
 	})
 

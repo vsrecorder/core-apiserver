@@ -81,10 +81,10 @@ func TestWeekendReminder_RemindUser(t *testing.T) {
 			},
 		)
 
-		sent, err := u.RemindUser(context.Background(), "user-1", false)
+		outcome, err := u.RemindUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		// 通知を作った上で、その通知を push で配達する(D2)
 		require.Len(t, m.pushNotifier.calls, 1)
 		require.Same(t, saved, m.pushNotifier.calls[0].notification)
@@ -103,10 +103,10 @@ func TestWeekendReminder_RemindUser(t *testing.T) {
 
 		m.userStreak.EXPECT().FindByUserId(gomock.Any(), "user-1").Return(entity.NewUserStreak("user-1", 4, 4, 0, 0, thisMonday, time.Now()), nil)
 
-		sent, err := u.RemindUser(context.Background(), "user-1", false)
+		outcome, err := u.RemindUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeRecordedThisWeek, outcome)
 	})
 
 	t.Run("対象外_購読が無ければ送らない(アプリ内通知だけ作っても届かない)", func(t *testing.T) {
@@ -115,10 +115,10 @@ func TestWeekendReminder_RemindUser(t *testing.T) {
 		m.userStreak.EXPECT().FindByUserId(gomock.Any(), "user-1").Return(entity.NewUserStreak("user-1", 3, 3, 0, 0, time.Date(2026, 8, 17, 0, 0, 0, 0, time.Local), time.Now()), nil)
 		m.pushSubscription.EXPECT().FindLiveByUserId(gomock.Any(), "user-1").Return(nil, nil)
 
-		sent, err := u.RemindUser(context.Background(), "user-1", false)
+		outcome, err := u.RemindUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeNoPushSubscription, outcome)
 	})
 
 	t.Run("対象外_今週すでに送信済みなら2通目を作らない", func(t *testing.T) {
@@ -133,10 +133,10 @@ func TestWeekendReminder_RemindUser(t *testing.T) {
 			entity.NewNotification("n-1", weekendReminderOddWeekNow.Add(-time.Hour), "user-1", NotificationCategoryReminder, weekendReminderTitle, "", weekendReminderLinkUrl),
 		}, nil)
 
-		sent, err := u.RemindUser(context.Background(), "user-1", false)
+		outcome, err := u.RemindUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeAlreadyNotified, outcome)
 	})
 
 	t.Run("対象外_今週に古い見出しのリマインドがあっても2通目を作らない(見出しを変えた週)", func(t *testing.T) {
@@ -149,10 +149,10 @@ func TestWeekendReminder_RemindUser(t *testing.T) {
 			entity.NewNotification("n-fri", weekendReminderOddWeekNow.AddDate(0, 0, -2).Add(-time.Hour), "user-1", NotificationCategoryReminder, "今週末、対戦の予定は？", "", weekendReminderLinkUrl),
 		}, nil)
 
-		sent, err := u.RemindUser(context.Background(), "user-1", false)
+		outcome, err := u.RemindUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeAlreadyNotified, outcome)
 	})
 
 	t.Run("対象外_今週B-5の途切れ防止通知を受け取った人には送らない", func(t *testing.T) {
@@ -165,10 +165,10 @@ func TestWeekendReminder_RemindUser(t *testing.T) {
 			entity.NewNotification("n-nudge", weekendReminderOddWeekNow.Add(-time.Hour), "user-1", NotificationCategoryStreak, streakNudgeTitle, "", streakNudgeLinkUrl),
 		}, nil)
 
-		sent, err := u.RemindUser(context.Background(), "user-1", false)
+		outcome, err := u.RemindUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeStreakNudgeSent, outcome)
 	})
 
 	t.Run("正常系_先週のB-5や今週のほかの連続記録の通知は妨げにならない", func(t *testing.T) {
@@ -183,13 +183,13 @@ func TestWeekendReminder_RemindUser(t *testing.T) {
 		m.pushDelivery.EXPECT().FindRecentByUserIdAndCampaign(gomock.Any(), "user-1", PushCampaignWeekendReminder, pushQuietRecentScanLimit).Return(nil, nil)
 		m.notification.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
-		sent, err := u.RemindUser(context.Background(), "user-1", false)
+		outcome, err := u.RemindUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 	})
 
-	t.Run("dry-run_対象でも通知は作成せずtrueを返す", func(t *testing.T) {
+	t.Run("dry-run_対象でも通知は作成せず「通知した」を返す", func(t *testing.T) {
 		m, u := setup4WeekendReminder(t, weekendReminderOddWeekNow)
 
 		m.userStreak.EXPECT().FindByUserId(gomock.Any(), "user-1").Return(entity.NewUserStreak("user-1", 3, 3, 0, 0, time.Date(2026, 8, 17, 0, 0, 0, 0, time.Local), time.Now()), nil)
@@ -198,10 +198,10 @@ func TestWeekendReminder_RemindUser(t *testing.T) {
 		m.pushDelivery.EXPECT().FindRecentByUserIdAndCampaign(gomock.Any(), "user-1", PushCampaignWeekendReminder, pushQuietRecentScanLimit).Return(nil, nil)
 		// Save も Deliver も呼ばれない
 
-		sent, err := u.RemindUser(context.Background(), "user-1", true)
+		outcome, err := u.RemindUser(context.Background(), "user-1", true)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Empty(t, m.pushNotifier.campaigns())
 	})
 
@@ -216,10 +216,10 @@ func TestWeekendReminder_RemindUser(t *testing.T) {
 		m.pushDelivery.EXPECT().FindRecentByUserIdAndCampaign(gomock.Any(), "user-1", PushCampaignWeekendReminder, pushQuietRecentScanLimit).
 			Return(unclickedDeliveries(weekendReminderOddWeekNow.AddDate(0, 0, -7), 4), nil)
 
-		sent, err := u.RemindUser(context.Background(), "user-1", false)
+		outcome, err := u.RemindUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomePushUnresponsive, outcome)
 	})
 
 	t.Run("隔週ガード_同じ条件でも偶数週なら送る", func(t *testing.T) {
@@ -233,10 +233,10 @@ func TestWeekendReminder_RemindUser(t *testing.T) {
 			Return(unclickedDeliveries(weekendReminderEvenWeekNow.AddDate(0, 0, -7), 4), nil)
 		m.notification.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
-		sent, err := u.RemindUser(context.Background(), "user-1", false)
+		outcome, err := u.RemindUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Equal(t, []string{PushCampaignWeekendReminder}, m.pushNotifier.campaigns())
 	})
 
@@ -253,10 +253,10 @@ func TestWeekendReminder_RemindUser(t *testing.T) {
 		m.pushDelivery.EXPECT().FindRecentByUserIdAndCampaign(gomock.Any(), "user-1", PushCampaignWeekendReminder, pushQuietRecentScanLimit).Return(deliveries, nil)
 		m.notification.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
-		sent, err := u.RemindUser(context.Background(), "user-1", false)
+		outcome, err := u.RemindUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Equal(t, []string{PushCampaignWeekendReminder}, m.pushNotifier.campaigns())
 	})
 
@@ -277,10 +277,10 @@ func TestWeekendReminder_RemindUser(t *testing.T) {
 		m.pushDelivery.EXPECT().FindRecentByUserIdAndCampaign(gomock.Any(), "user-1", PushCampaignWeekendReminder, pushQuietRecentScanLimit).Return(deliveries, nil)
 		m.notification.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
-		sent, err := u.RemindUser(context.Background(), "user-1", false)
+		outcome, err := u.RemindUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Equal(t, []string{PushCampaignWeekendReminder}, m.pushNotifier.campaigns())
 	})
 
@@ -296,10 +296,10 @@ func TestWeekendReminder_RemindUser(t *testing.T) {
 			Return(unclickedDeliveries(weekendReminderOddWeekNow.AddDate(0, 0, -7), 4), nil)
 		m.notification.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
-		sent, err := u.RemindUser(context.Background(), "user-1", false)
+		outcome, err := u.RemindUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Equal(t, []string{PushCampaignWeekendReminder}, m.pushNotifier.campaigns())
 	})
 
@@ -308,9 +308,9 @@ func TestWeekendReminder_RemindUser(t *testing.T) {
 
 		m.userStreak.EXPECT().FindByUserId(gomock.Any(), "user-1").Return(nil, apperror.ErrRecordNotFound)
 
-		sent, err := u.RemindUser(context.Background(), "user-1", false)
+		outcome, err := u.RemindUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeNeverRecorded, outcome)
 	})
 }

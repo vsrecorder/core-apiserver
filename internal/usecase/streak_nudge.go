@@ -33,8 +33,8 @@ type StreakNudgeInterface interface {
 	// NudgeUser は指定ユーザーの連続記録が「今週記録しないと途切れる瀬戸際」かを判定し、
 	// 該当し、かつ今週まだnudgeを送っていなければ途切れ防止のアプリ内通知を1件作成する。
 	// dryRun=true の場合は作成対象かどうかだけを返し、通知は作らない。
-	// 戻り値の bool は「作成した(dryRunなら作成対象だった)」かどうか。
-	NudgeUser(ctx context.Context, userId string, dryRun bool) (bool, error)
+	// 作らなかった理由は NotifyOutcome で分かる。
+	NudgeUser(ctx context.Context, userId string, dryRun bool) (NotifyOutcome, error)
 }
 
 type StreakNudge struct {
@@ -51,40 +51,40 @@ func NewStreakNudge(
 	return &StreakNudge{userStreakRepo, notificationRepo, pushNotifier}
 }
 
-func (u *StreakNudge) NudgeUser(ctx context.Context, userId string, dryRun bool) (bool, error) {
+func (u *StreakNudge) NudgeUser(ctx context.Context, userId string, dryRun bool) (NotifyOutcome, error) {
 	streak, err := u.userStreakRepo.FindByUserId(ctx, userId)
 	if err != nil {
 		logError(ctx, err)
 		if errors.Is(err, apperror.ErrRecordNotFound) {
 			// まだ一度も記録していない(=守るべき連続が無い)ユーザーは対象外
-			return false, nil
+			return NotifyOutcomeNeverRecorded, nil
 		}
-		return false, err
+		return "", err
 	}
 
 	now := timeNow()
 
-	if !isLastChanceThisWeek(streak.LastRecordedWeek, streak.FreezeUsedCount, now) {
-		return false, nil
+	if ok, reason := isLastChanceThisWeek(streak.LastRecordedWeek, streak.FreezeUsedCount, now); !ok {
+		return reason, nil
 	}
 
 	already, err := u.alreadyNudgedThisWeek(ctx, userId, now)
 	if err != nil {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 	if already {
-		return false, nil
+		return NotifyOutcomeAlreadyNotified, nil
 	}
 
 	if dryRun {
-		return true, nil
+		return NotifyOutcomeNotified, nil
 	}
 
 	id, err := generateId()
 	if err != nil {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 
 	// 連続記録は対戦結果の付いた記録の週だけを数える(BadgeEvaluation.recomputeStreak)。
@@ -104,7 +104,7 @@ func (u *StreakNudge) NudgeUser(ctx context.Context, userId string, dryRun bool)
 
 	if err := u.notificationRepo.Save(ctx, notification); err != nil {
 		logError(ctx, err)
-		return false, err
+		return "", err
 	}
 
 	// B-1: アプリ内通知を作った上で push を撃つ(D2)。宛先は定義上「今週サイトに来ていない人」なので、
@@ -113,7 +113,7 @@ func (u *StreakNudge) NudgeUser(ctx context.Context, userId string, dryRun bool)
 		logWarn(ctx, err)
 	}
 
-	return true, nil
+	return NotifyOutcomeNotified, nil
 }
 
 // alreadyNudgedThisWeek は、今週(月曜以降)に既に途切れ防止nudgeを送っているかを返す。
@@ -146,9 +146,11 @@ func (u *StreakNudge) alreadyNudgedThisWeek(ctx context.Context, userId string, 
 // 具体的には、最終記録週から今週までの空白週数(gap週-1)が残りフリーズ数とちょうど等しい
 // (今週も空けると埋め切れなくなる)ときだけ true。例: フリーズ満杯(残り0)なら先週が最後の人、
 // 残り1なら2週前が最後の人、残り2なら3週前が最後の人。
-func isLastChanceThisWeek(lastRecordedWeek time.Time, freezeUsedCount int, now time.Time) bool {
+//
+// false のときは、送らない理由も返す(バッチのログに出す)。
+func isLastChanceThisWeek(lastRecordedWeek time.Time, freezeUsedCount int, now time.Time) (bool, NotifyOutcome) {
 	if lastRecordedWeek.IsZero() {
-		return false
+		return false, NotifyOutcomeNeverRecorded
 	}
 
 	// lastRecordedWeek は DATE カラム由来(UTC の 0時)、now はローカル時刻なので、
@@ -157,16 +159,20 @@ func isLastChanceThisWeek(lastRecordedWeek time.Time, freezeUsedCount int, now t
 
 	// 今週(またはそれ以降の未来週)に既に記録済み → 対象外
 	if gapWeeks <= 0 {
-		return false
+		return false, NotifyOutcomeRecordedThisWeek
 	}
 
 	// 今週記録すれば連続を維持できるか(=今はまだ生きているか)。
 	// 維持できないなら既に空白週が残りフリーズを超えて途切れており、送っても手遅れ(復帰施策の領域)。
 	if !canKeepStreak(gapWeeks, freezeUsedCount) {
-		return false
+		return false, NotifyOutcomeStreakBroken
 	}
 
 	// 今週サボって次週(gapWeeks+1)に記録した場合、そのとき連続を維持できるか。
 	// 維持できる(=まだ猶予がある)なら今週は瀬戸際ではないので送らない。
-	return !canKeepStreak(gapWeeks+1, freezeUsedCount)
+	if canKeepStreak(gapWeeks+1, freezeUsedCount) {
+		return false, NotifyOutcomeStreakFreezeLeft
+	}
+
+	return true, ""
 }

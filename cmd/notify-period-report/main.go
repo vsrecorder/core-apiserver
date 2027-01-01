@@ -194,12 +194,12 @@ func main() {
 
 		sent := 0
 		failed := 0
-		// 通知しなかった人数を理由ごとに数える。対象・通知・失敗の人数だけでは、
-		// 差の人数がなぜ送られなかったのかをあとから確かめられない
-		skippedNoMatches := 0
-		skippedAlreadyNotified := 0
+		skipped := batchreport.NewSkipCounter(
+			usecase.NotifyOutcomeNoMatches,
+			usecase.NotifyOutcomeAlreadyNotified,
+		)
 		for _, userId := range userIds {
-			var outcome usecase.PeriodReportOutcome
+			var outcome usecase.NotifyOutcome
 			switch t.kind {
 			case "month":
 				outcome, err = notifier.NotifyMonthly(ctx, userId, t.key, *dryRun)
@@ -215,28 +215,22 @@ func main() {
 				continue
 			}
 
-			switch outcome {
-			case usecase.PeriodReportNotified:
-				sent++
-				slog.Info("notified user",
-					slog.String("user_id", userId), slog.String("kind", t.kind), slog.String("key", t.key), slog.Bool("dry_run", *dryRun))
+			if outcome != usecase.NotifyOutcomeNotified {
+				skipped.Add(outcome)
+				slog.Info("skipped user",
+					slog.String("user_id", userId), slog.String("kind", t.kind), slog.String("key", t.key),
+					slog.String("reason", string(outcome)), slog.Bool("dry_run", *dryRun))
 				continue
-			case usecase.PeriodReportSkippedNoMatches:
-				skippedNoMatches++
-			case usecase.PeriodReportSkippedAlreadyNotified:
-				skippedAlreadyNotified++
 			}
-			slog.Info("skipped user",
-				slog.String("user_id", userId), slog.String("kind", t.kind), slog.String("key", t.key),
-				slog.String("reason", string(outcome)), slog.Bool("dry_run", *dryRun))
+
+			sent++
+			slog.Info("notified user",
+				slog.String("user_id", userId), slog.String("kind", t.kind), slog.String("key", t.key), slog.Bool("dry_run", *dryRun))
 		}
 
-		slog.Info("completed", append(batchAttrs,
-			slog.Int("notified_users", sent),
-			slog.Int("skipped_no_matches", skippedNoMatches),
-			slog.Int("skipped_already_notified", skippedAlreadyNotified),
-			slog.Int("failed_users", failed),
-		)...)
+		completed := append(batchAttrs, slog.Int("notified_users", sent))
+		completed = append(completed, skipped.Attrs()...)
+		slog.Info("completed", append(completed, slog.Int("failed_users", failed))...)
 		result.Failed += failed
 	}
 

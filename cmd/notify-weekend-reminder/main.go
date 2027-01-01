@@ -155,20 +155,35 @@ func main() {
 
 	sent := 0
 	failed := 0
+	skipped := batchreport.NewSkipCounter(
+		usecase.NotifyOutcomeRecordedThisWeek,
+		usecase.NotifyOutcomePushUnresponsive,
+		usecase.NotifyOutcomeNeverRecorded,
+		usecase.NotifyOutcomeNoPushSubscription,
+		usecase.NotifyOutcomeStreakNudgeSent,
+		usecase.NotifyOutcomeAlreadyNotified,
+	)
 	for _, userId := range userIds {
-		ok, err := reminder.RemindUser(ctx, userId, *dryRun)
+		outcome, err := reminder.RemindUser(ctx, userId, *dryRun)
 		if err != nil {
 			slog.Error("failed to remind user", slog.String("user_id", userId), logging.Err(err))
 			failed++
 			continue
 		}
-		if ok {
-			sent++
-			slog.Info("reminded user", slog.String("user_id", userId), slog.Bool("dry_run", *dryRun))
+		if outcome != usecase.NotifyOutcomeNotified {
+			skipped.Add(outcome)
+			slog.Info("skipped user",
+				slog.String("user_id", userId), slog.String("reason", string(outcome)), slog.Bool("dry_run", *dryRun))
+			continue
 		}
+
+		sent++
+		slog.Info("reminded user", slog.String("user_id", userId), slog.Bool("dry_run", *dryRun))
 	}
 
-	slog.Info("completed", append(batchAttrs, slog.Int("reminded_users", sent), slog.Int("failed_users", failed))...)
+	completed := append(batchAttrs, slog.Int("reminded_users", sent))
+	completed = append(completed, skipped.Attrs()...)
+	slog.Info("completed", append(completed, slog.Int("failed_users", failed))...)
 
 	// 1 人でも失敗していたら、まとめを出して非 0 で終える(理由は internal/batchreport)
 	os.Exit(batchreport.Finish(

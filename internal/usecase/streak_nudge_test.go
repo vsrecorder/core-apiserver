@@ -52,10 +52,10 @@ func TestStreakNudge_NudgeUser(t *testing.T) {
 			},
 		)
 
-		sent, err := u.NudgeUser(context.Background(), "user-1", false)
+		outcome, err := u.NudgeUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.NotNil(t, saved)
 		require.Equal(t, NotificationCategoryStreak, saved.Category)
 		require.Equal(t, streakNudgeTitle, saved.Title)
@@ -85,10 +85,10 @@ func TestStreakNudge_NudgeUser(t *testing.T) {
 		notificationRepo.EXPECT().FindByUserId(gomock.Any(), "user-1", streakNudgeDedupScanLimit).Return(nil, nil)
 		notificationRepo.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
-		sent, err := u.NudgeUser(context.Background(), "user-1", false)
+		outcome, err := u.NudgeUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 	})
 
 	t.Run("正常系_1週あいてフリーズ満杯(今週が瀬戸際)なら通知を作成する", func(t *testing.T) {
@@ -105,10 +105,10 @@ func TestStreakNudge_NudgeUser(t *testing.T) {
 		notificationRepo.EXPECT().FindByUserId(gomock.Any(), "user-1", streakNudgeDedupScanLimit).Return(nil, nil)
 		notificationRepo.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
-		sent, err := u.NudgeUser(context.Background(), "user-1", false)
+		outcome, err := u.NudgeUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 	})
 
 	t.Run("対象外_1週あいてフリーズ空きあり(まだ猶予がある)なら送らない", func(t *testing.T) {
@@ -124,10 +124,10 @@ func TestStreakNudge_NudgeUser(t *testing.T) {
 		userStreakRepo.EXPECT().FindByUserId(gomock.Any(), "user-1").Return(stored, nil)
 		// isLastChanceThisWeek で早期に対象外となるため、通知の照会も保存も呼ばれない
 
-		sent, err := u.NudgeUser(context.Background(), "user-1", false)
+		outcome, err := u.NudgeUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeStreakFreezeLeft, outcome)
 	})
 
 	t.Run("対象外_2週あいてもフリーズが2つ以上残っていれば(来週も救える)送らない", func(t *testing.T) {
@@ -142,10 +142,10 @@ func TestStreakNudge_NudgeUser(t *testing.T) {
 		stored := entity.NewUserStreak("user-1", 3, 5, 0, 0, weeksAgoMonday(2), time.Now())
 		userStreakRepo.EXPECT().FindByUserId(gomock.Any(), "user-1").Return(stored, nil)
 
-		sent, err := u.NudgeUser(context.Background(), "user-1", false)
+		outcome, err := u.NudgeUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeStreakFreezeLeft, outcome)
 	})
 
 	t.Run("正常系_3週あいてフリーズ残り2(今週が瀬戸際)なら通知を作成する", func(t *testing.T) {
@@ -163,10 +163,10 @@ func TestStreakNudge_NudgeUser(t *testing.T) {
 		notificationRepo.EXPECT().FindByUserId(gomock.Any(), "user-1", streakNudgeDedupScanLimit).Return(nil, nil)
 		notificationRepo.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
-		sent, err := u.NudgeUser(context.Background(), "user-1", false)
+		outcome, err := u.NudgeUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 	})
 
 	t.Run("対象外_今週すでに記録済みなら送らない", func(t *testing.T) {
@@ -180,10 +180,10 @@ func TestStreakNudge_NudgeUser(t *testing.T) {
 		stored := entity.NewUserStreak("user-1", 4, 4, 0, 0, weeksAgoMonday(0), time.Now())
 		userStreakRepo.EXPECT().FindByUserId(gomock.Any(), "user-1").Return(stored, nil)
 
-		sent, err := u.NudgeUser(context.Background(), "user-1", false)
+		outcome, err := u.NudgeUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeRecordedThisWeek, outcome)
 	})
 
 	t.Run("対象外_既に途切れている(3週あき)なら送らない", func(t *testing.T) {
@@ -198,10 +198,10 @@ func TestStreakNudge_NudgeUser(t *testing.T) {
 		stored := entity.NewUserStreak("user-1", 5, 5, StreakMaxFreezeCount-1, 0, weeksAgoMonday(3), time.Now())
 		userStreakRepo.EXPECT().FindByUserId(gomock.Any(), "user-1").Return(stored, nil)
 
-		sent, err := u.NudgeUser(context.Background(), "user-1", false)
+		outcome, err := u.NudgeUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeStreakBroken, outcome)
 	})
 
 	t.Run("対象外_今週すでにnudge済みなら2通目を作らない", func(t *testing.T) {
@@ -224,10 +224,10 @@ func TestStreakNudge_NudgeUser(t *testing.T) {
 			Return([]*entity.Notification{existing}, nil)
 		// Save は呼ばれない
 
-		sent, err := u.NudgeUser(context.Background(), "user-1", false)
+		outcome, err := u.NudgeUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeAlreadyNotified, outcome)
 	})
 
 	t.Run("正常系_先週のnudgeと今週の別見出しの通知は同一週の判定に含めない(2通目を抑止しない)", func(t *testing.T) {
@@ -255,13 +255,13 @@ func TestStreakNudge_NudgeUser(t *testing.T) {
 			Return([]*entity.Notification{otherTitle, lastWeekNudge}, nil)
 		notificationRepo.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
-		sent, err := u.NudgeUser(context.Background(), "user-1", false)
+		outcome, err := u.NudgeUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 	})
 
-	t.Run("dry-run_対象でも通知は作成せずtrueを返す", func(t *testing.T) {
+	t.Run("dry-run_対象でも通知は作成せず「通知した」を返す", func(t *testing.T) {
 		withFixedNow(t)
 		mockCtrl := gomock.NewController(t)
 		userStreakRepo := mock_repository.NewMockUserStreakInterface(mockCtrl)
@@ -274,10 +274,10 @@ func TestStreakNudge_NudgeUser(t *testing.T) {
 		notificationRepo.EXPECT().FindByUserId(gomock.Any(), "user-1", streakNudgeDedupScanLimit).Return(nil, nil)
 		// Save は呼ばれない
 
-		sent, err := u.NudgeUser(context.Background(), "user-1", true)
+		outcome, err := u.NudgeUser(context.Background(), "user-1", true)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		// dry-run では push も撃たない
 		require.Empty(t, pushNotifier.campaigns())
 	})
@@ -292,9 +292,9 @@ func TestStreakNudge_NudgeUser(t *testing.T) {
 
 		userStreakRepo.EXPECT().FindByUserId(gomock.Any(), "user-1").Return(nil, apperror.ErrRecordNotFound)
 
-		sent, err := u.NudgeUser(context.Background(), "user-1", false)
+		outcome, err := u.NudgeUser(context.Background(), "user-1", false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeNeverRecorded, outcome)
 	})
 }

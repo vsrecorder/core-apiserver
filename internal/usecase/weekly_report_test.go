@@ -98,10 +98,10 @@ func TestWeeklyReportNotifier_NotifyUser(t *testing.T) {
 			},
 		)
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.NotNil(t, saved)
 		require.Equal(t, NotificationCategoryWeeklyReport, saved.Category)
 		require.Equal(t, weeklyReportTitle, saved.Title)
@@ -132,10 +132,10 @@ func TestWeeklyReportNotifier_NotifyUser(t *testing.T) {
 		)
 
 		// 水曜を渡す
-		sent, err := u.NotifyUser(context.Background(), "user-1", "2026-08-19", false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", "2026-08-19", false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Equal(t, wantLink, saved.LinkUrl)
 		// デッキが1つも無ければ相棒デッキの文は付かない
 		require.Equal(t, "先週は3戦 2勝1敗（勝率 66.7%）。", saved.Body)
@@ -158,10 +158,10 @@ func TestWeeklyReportNotifier_NotifyUser(t *testing.T) {
 			},
 		)
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Equal(t, "先週は10戦 6勝3敗1分（勝率 60.0%）。相棒デッキは『サーナイトex』でした。", saved.Body)
 	})
 
@@ -181,10 +181,10 @@ func TestWeeklyReportNotifier_NotifyUser(t *testing.T) {
 			},
 		)
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Equal(t, "先週は5戦 3勝2敗（勝率 60.0%）。", saved.Body)
 	})
 
@@ -196,10 +196,10 @@ func TestWeeklyReportNotifier_NotifyUser(t *testing.T) {
 		m.notification.EXPECT().ExistsByUserIdAndCategoryAndLinkUrl(gomock.Any(), "user-1", NotificationCategoryWeeklyReport, wantLink).Return(false, nil)
 		// デッキ集計も保存も呼ばれない
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, true)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, true)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Empty(t, m.pushNotifier.campaigns())
 	})
 
@@ -211,19 +211,19 @@ func TestWeeklyReportNotifier_NotifyUser(t *testing.T) {
 		// 同じ週(同じリンク先)のレポート通知が既にあれば送信済み(直近N件ではなく全期間で見る)
 		notificationRepo.EXPECT().ExistsByUserIdAndCategoryAndLinkUrl(gomock.Any(), "user-1", NotificationCategoryWeeklyReport, wantLink).Return(true, nil)
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeAlreadyNotified, outcome)
 	})
 
 	t.Run("異常系_weekの形式が不正ならエラーを返す", func(t *testing.T) {
 		_, _, _, u := setup4WeeklyReportNotifier(t)
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", "2026/08/17", false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", "2026/08/17", false)
 
 		require.Error(t, err)
-		require.False(t, sent)
+		require.Empty(t, outcome)
 	})
 
 	t.Run("異常系_戦績集計のエラーはそのまま返す", func(t *testing.T) {
@@ -231,10 +231,10 @@ func TestWeeklyReportNotifier_NotifyUser(t *testing.T) {
 
 		userStatRepo.EXPECT().FindUserStat(gomock.Any(), "user-1", statPeriodOf(fromDate, toDate), uint(0), true).Return(nil, errors.New("db down"))
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
 
 		require.Error(t, err)
-		require.False(t, sent)
+		require.Empty(t, outcome)
 	})
 }
 
@@ -309,10 +309,10 @@ func TestWeeklyReportNotifier_NotifyUser_EnvNews(t *testing.T) {
 			},
 		)
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Equal(t, NotificationCategoryEnvNews, saved.Category)
 		require.Equal(t, envNewsTitle, saved.Title)
 		require.Equal(t, wantLink, saved.LinkUrl)
@@ -339,10 +339,10 @@ func TestWeeklyReportNotifier_NotifyUser_EnvNews(t *testing.T) {
 			return nil
 		})
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Equal(t, "先週の環境: 使用率1位は『メガレックウザ＋ホウオウ』(10.0%・前週比+6.0pt)。今週1戦記録すると、来週はあなたのバトルレポートが届きます", saved.Body)
 	})
 
@@ -361,10 +361,10 @@ func TestWeeklyReportNotifier_NotifyUser_EnvNews(t *testing.T) {
 			return nil
 		})
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Equal(t, "先週の環境: 使用率1位は『ドラパルト＋ヨノワール』(12.0%)。今週1戦記録すると、来週はあなたのバトルレポートが届きます", saved.Body)
 	})
 
@@ -379,10 +379,10 @@ func TestWeeklyReportNotifier_NotifyUser_EnvNews(t *testing.T) {
 		m.pokemonSpriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(testSpriteNames, nil)
 		m.notification.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil)
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 	})
 
 	t.Run("正常系_環境データは週ごとに1回だけ集計し複数ユーザーで使い回す", func(t *testing.T) {
@@ -399,9 +399,9 @@ func TestWeeklyReportNotifier_NotifyUser_EnvNews(t *testing.T) {
 		m.notification.EXPECT().Save(gomock.Any(), gomock.Any()).Return(nil).Times(2)
 
 		for _, uid := range []string{"user-1", "user-2"} {
-			sent, err := u.NotifyUser(context.Background(), uid, weeklyReportTestWeek, false)
+			outcome, err := u.NotifyUser(context.Background(), uid, weeklyReportTestWeek, false)
 			require.NoError(t, err)
-			require.True(t, sent)
+			require.Equal(t, NotifyOutcomeNotified, outcome)
 		}
 	})
 
@@ -411,10 +411,10 @@ func TestWeeklyReportNotifier_NotifyUser_EnvNews(t *testing.T) {
 		m.weeklyDeckUsageStat.EXPECT().FindWeeklyDeckUsageStat(gomock.Any(), fromDate, toDate, entity.DeckUsageGroupingExact).Return(testEnvStat(), nil)
 		m.pokemonSpriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(testSpriteNames, nil)
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, true)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, true)
 
 		require.NoError(t, err)
-		require.True(t, sent)
+		require.Equal(t, NotifyOutcomeNotified, outcome)
 		require.Empty(t, m.pushNotifier.campaigns())
 	})
 
@@ -424,10 +424,10 @@ func TestWeeklyReportNotifier_NotifyUser_EnvNews(t *testing.T) {
 		m.pushSubscription.EXPECT().FindLiveByUserId(gomock.Any(), "user-1").Return(nil, nil)
 		// 以降は何も呼ばれない
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeNoMatchesNoPush, outcome)
 	})
 
 	t.Run("対象外_同じ週の環境ニュースが既にあれば作らない", func(t *testing.T) {
@@ -436,10 +436,10 @@ func TestWeeklyReportNotifier_NotifyUser_EnvNews(t *testing.T) {
 		m.pushSubscription.EXPECT().FindLiveByUserId(gomock.Any(), "user-1").Return(live, nil)
 		m.notification.EXPECT().ExistsByUserIdAndCategoryAndLinkUrl(gomock.Any(), "user-1", NotificationCategoryEnvNews, wantLink).Return(true, nil)
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeAlreadyNotified, outcome)
 	})
 
 	t.Run("対象外_環境データが無い週(票が0)は送らない", func(t *testing.T) {
@@ -447,10 +447,10 @@ func TestWeeklyReportNotifier_NotifyUser_EnvNews(t *testing.T) {
 		expectEnvNewsPreconditions(m)
 		m.weeklyDeckUsageStat.EXPECT().FindWeeklyDeckUsageStat(gomock.Any(), fromDate, toDate, entity.DeckUsageGroupingExact).Return(entity.NewWeeklyDeckUsageStat(fromDate, entity.DeckUsageGroupingExact, 0, 0, nil), nil)
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeNoEnvironmentData, outcome)
 	})
 
 	t.Run("対象外_1位のスプライト名が引けなければ送らない", func(t *testing.T) {
@@ -459,10 +459,10 @@ func TestWeeklyReportNotifier_NotifyUser_EnvNews(t *testing.T) {
 		m.weeklyDeckUsageStat.EXPECT().FindWeeklyDeckUsageStat(gomock.Any(), fromDate, toDate, entity.DeckUsageGroupingExact).Return(testEnvStat(), nil)
 		m.pokemonSpriteName.EXPECT().FindNamesByIds(gomock.Any(), gomock.Any()).Return(map[string]string{}, nil)
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomeNoEnvironmentData, outcome)
 	})
 
 	t.Run("隔週ガード_直近4回未タップかつ4週以上記録なしなら奇数週は送らない", func(t *testing.T) {
@@ -479,10 +479,10 @@ func TestWeeklyReportNotifier_NotifyUser_EnvNews(t *testing.T) {
 		m.pushDelivery.EXPECT().FindRecentByUserIdAndCampaign(gomock.Any(), "user-1", PushCampaignEnvNews, pushQuietRecentScanLimit).Return(deliveries, nil)
 		// 奇数週なので環境データの集計にも進まない
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
 
 		require.NoError(t, err)
-		require.False(t, sent)
+		require.Equal(t, NotifyOutcomePushUnresponsive, outcome)
 	})
 
 	t.Run("異常系_環境集計のエラーはそのまま返す", func(t *testing.T) {
@@ -490,10 +490,10 @@ func TestWeeklyReportNotifier_NotifyUser_EnvNews(t *testing.T) {
 		expectEnvNewsPreconditions(m)
 		m.weeklyDeckUsageStat.EXPECT().FindWeeklyDeckUsageStat(gomock.Any(), fromDate, toDate, entity.DeckUsageGroupingExact).Return(nil, errors.New("db down"))
 
-		sent, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
+		outcome, err := u.NotifyUser(context.Background(), "user-1", weeklyReportTestWeek, false)
 
 		require.Error(t, err)
-		require.False(t, sent)
+		require.Empty(t, outcome)
 	})
 }
 

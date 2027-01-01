@@ -164,22 +164,35 @@ func main() {
 
 	sent := 0
 	failed := 0
+	skipped := batchreport.NewSkipCounter(
+		usecase.NotifyOutcomeNoMatchesNoPush,
+		usecase.NotifyOutcomePushUnresponsive,
+		usecase.NotifyOutcomeNoEnvironmentData,
+		usecase.NotifyOutcomeAlreadyNotified,
+	)
 	for _, userId := range userIds {
-		ok, err := notifier.NotifyUser(ctx, userId, week, *dryRun)
+		outcome, err := notifier.NotifyUser(ctx, userId, week, *dryRun)
 		if err != nil {
 			slog.Error("failed to notify user",
 				slog.String("user_id", userId), slog.String("week", week), logging.Err(err))
 			failed++
 			continue
 		}
-		if ok {
-			sent++
-			slog.Info("notified user",
-				slog.String("user_id", userId), slog.String("week", week), slog.Bool("dry_run", *dryRun))
+		if outcome != usecase.NotifyOutcomeNotified {
+			skipped.Add(outcome)
+			slog.Info("skipped user",
+				slog.String("user_id", userId), slog.String("week", week), slog.String("reason", string(outcome)), slog.Bool("dry_run", *dryRun))
+			continue
 		}
+
+		sent++
+		slog.Info("notified user",
+			slog.String("user_id", userId), slog.String("week", week), slog.Bool("dry_run", *dryRun))
 	}
 
-	slog.Info("completed", append(batchAttrs, slog.Int("notified_users", sent), slog.Int("failed_users", failed))...)
+	completed := append(batchAttrs, slog.Int("notified_users", sent))
+	completed = append(completed, skipped.Attrs()...)
+	slog.Info("completed", append(completed, slog.Int("failed_users", failed))...)
 
 	// 1 人でも失敗していたら、まとめを出して非 0 で終える(理由は internal/batchreport)
 	os.Exit(batchreport.Finish(

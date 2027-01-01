@@ -37,44 +37,26 @@ const (
 	yearMonthLayout = "2006-01"
 )
 
-// PeriodReportOutcome は利用者1人ぶんの処理の結末。通知しなかったときに、その理由をバッチのログへ
-// 書けるようにする(以前は bool だけを返していて、0戦と通知済みの区別が付かなかった)。
-// 値はそのままログに出る。エラーを返すときは空文字。
-type PeriodReportOutcome string
-
-const (
-	// PeriodReportNotified は通知を作った(dryRun=true なら、作る対象だった)。
-	PeriodReportNotified PeriodReportOutcome = "notified"
-
-	// PeriodReportSkippedNoMatches は、期間内に数える対戦が1戦も無かった。
-	// 対象者は「期間内に記録がある人」で選ぶので、対戦結果の無い記録だけの人と、
-	// 不戦勝・不戦敗など集計から外れる対戦だけの人がここに入る。
-	PeriodReportSkippedNoMatches PeriodReportOutcome = "no_matches"
-
-	// PeriodReportSkippedAlreadyNotified は、同じ期間の通知が既にあった(再実行や多重起動)。
-	PeriodReportSkippedAlreadyNotified PeriodReportOutcome = "already_notified"
-)
-
 type PeriodReportNotifierInterface interface {
 	// NotifyMonthly は yearMonth(YYYY-MM)の月について、その月に1戦以上記録したユーザーへ
 	// 「10月のバトルレポートができました」の通知を1件作成し、push 購読者には push も送る。
 	// 0戦なら何もしない(週次と違い、環境ニュースの代替は無い)。同じ月の通知が既にあれば作らない(冪等)。
 	// dryRun=true の場合は作成対象かどうかだけを返し、通知は作らない。
-	// 作らなかった理由は PeriodReportOutcome で分かる(ほかの2つも同じ)。
-	NotifyMonthly(ctx context.Context, userId string, yearMonth string, dryRun bool) (PeriodReportOutcome, error)
+	// 作らなかった理由は NotifyOutcome で分かる(ほかの2つも同じ)。
+	NotifyMonthly(ctx context.Context, userId string, yearMonth string, dryRun bool) (NotifyOutcome, error)
 
 	// NotifyEnvironment は environmentId の環境について、その環境で1戦以上記録したユーザーへ
 	// 「『○○』環境のバトルレポートができました」の通知を1件作成し、push 購読者には push も送る。
 	// 集計は webapp の環境別レポートと同じく、開催日と環境がズレる公式イベントの例外を含める。
 	// 0戦なら何もしない。同じ環境の通知が既にあれば作らない(冪等)。
-	NotifyEnvironment(ctx context.Context, userId string, environmentId string, dryRun bool) (PeriodReportOutcome, error)
+	NotifyEnvironment(ctx context.Context, userId string, environmentId string, dryRun bool) (NotifyOutcome, error)
 
 	// NotifyYearly は year(YYYY)の暦年について、その年に1戦以上記録したユーザーへ
 	// 「2026年のバトルレポートができました」の通知を1件作成し、push 購読者には push も送る。
 	// 0戦なら何もしない。同じ年の通知が既にあれば作らない(冪等)。
 	// 月・環境と違って年はまだ終わっていない時期(12月)に送るので、送る日は運用で決める
 	// (cmd/notify-period-report の -year。日付からは自動で送らない)。
-	NotifyYearly(ctx context.Context, userId string, year string, dryRun bool) (PeriodReportOutcome, error)
+	NotifyYearly(ctx context.Context, userId string, year string, dryRun bool) (NotifyOutcome, error)
 }
 
 // periodReportTarget は通知1種類ぶんの材料。対象者ごとに変わらないので、
@@ -121,7 +103,7 @@ func NewPeriodReportNotifier(
 	}
 }
 
-func (u *PeriodReportNotifier) NotifyMonthly(ctx context.Context, userId string, yearMonth string, dryRun bool) (PeriodReportOutcome, error) {
+func (u *PeriodReportNotifier) NotifyMonthly(ctx context.Context, userId string, yearMonth string, dryRun bool) (NotifyOutcome, error) {
 	t, err := time.Parse(yearMonthLayout, yearMonth)
 	if err != nil {
 		logError(ctx, err)
@@ -143,7 +125,7 @@ func (u *PeriodReportNotifier) NotifyMonthly(ctx context.Context, userId string,
 	}, dryRun)
 }
 
-func (u *PeriodReportNotifier) NotifyYearly(ctx context.Context, userId string, year string, dryRun bool) (PeriodReportOutcome, error) {
+func (u *PeriodReportNotifier) NotifyYearly(ctx context.Context, userId string, year string, dryRun bool) (NotifyOutcome, error) {
 	// 期間の取り方は API の year(usecase.UserStat.GetUserStat)と同じ yearRange を使う。
 	// ずれると、通知の数字と開いたレポートの数字が食い違う。空文字は「今年」と読まれるので弾く
 	if year == "" {
@@ -167,7 +149,7 @@ func (u *PeriodReportNotifier) NotifyYearly(ctx context.Context, userId string, 
 	}, dryRun)
 }
 
-func (u *PeriodReportNotifier) NotifyEnvironment(ctx context.Context, userId string, environmentId string, dryRun bool) (PeriodReportOutcome, error) {
+func (u *PeriodReportNotifier) NotifyEnvironment(ctx context.Context, userId string, environmentId string, dryRun bool) (NotifyOutcome, error) {
 	target, err := u.environmentTarget(ctx, environmentId)
 	if err != nil {
 		return "", err
@@ -207,7 +189,7 @@ func (u *PeriodReportNotifier) environmentTarget(ctx context.Context, environmen
 }
 
 // notify は期間の戦績を集計し、1戦以上あれば通知を作って push を送る。
-func (u *PeriodReportNotifier) notify(ctx context.Context, userId string, target *periodReportTarget, dryRun bool) (PeriodReportOutcome, error) {
+func (u *PeriodReportNotifier) notify(ctx context.Context, userId string, target *periodReportTarget, dryRun bool) (NotifyOutcome, error) {
 	// 全レギュレーション合算(regulationId=0)・不戦勝/不戦敗を除外(excludeDefaultMatches=true)。
 	// リンク先のレポートと同じ条件にして、通知を開いた瞬間に数字が変わらないようにする。
 	stat, err := u.userStatRepo.FindUserStat(ctx, userId, target.period, 0, true)
@@ -216,7 +198,7 @@ func (u *PeriodReportNotifier) notify(ctx context.Context, userId string, target
 		return "", err
 	}
 	if stat == nil || stat.TotalMatches == 0 {
-		return PeriodReportSkippedNoMatches, nil
+		return NotifyOutcomeNoMatches, nil
 	}
 
 	// 月・環境・年(=リンク先)をキーにしているため、cron の多重起動や再実行でも二重には作らない
@@ -226,11 +208,11 @@ func (u *PeriodReportNotifier) notify(ctx context.Context, userId string, target
 		return "", err
 	}
 	if already {
-		return PeriodReportSkippedAlreadyNotified, nil
+		return NotifyOutcomeAlreadyNotified, nil
 	}
 
 	if dryRun {
-		return PeriodReportNotified, nil
+		return NotifyOutcomeNotified, nil
 	}
 
 	id, err := generateId()
@@ -260,5 +242,5 @@ func (u *PeriodReportNotifier) notify(ctx context.Context, userId string, target
 		logWarn(ctx, err)
 	}
 
-	return PeriodReportNotified, nil
+	return NotifyOutcomeNotified, nil
 }
